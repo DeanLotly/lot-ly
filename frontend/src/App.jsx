@@ -173,8 +173,17 @@ export default function App() {
         </div>
       </div>
 
+      <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
+        {['Home', 'Auctions', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
+          <div key={item} style={{ textAlign: 'center', color: i === 0 ? '#111' : '#aaa', fontSize: 11 }}>
+            <div style={{ fontSize: 20, marginBottom: 2 }}>{['🏠', '🔨', '+', '♡', '👤'][i]}</div>
+            {item}
+          </div>
+        ))}
+      </div>
+
       <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
-      {toast && <div style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
+      {toast && <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
     </div>
   )
 }
