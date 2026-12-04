@@ -329,6 +329,18 @@ export default function App() {
       </div>
 
       <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '16px 12px 100px' }}>
+        {tab === 'account' && user && (
+          <div style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 16, border: '1px solid #eee' }}>
+            <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
+            <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
+          </div>
+        )}
+        {tab === 'account' && !user && (
+          <div style={{ textAlign: 'center', padding: 40, color: '#888' }}>
+            <div style={{ marginBottom: 12 }}>Sign in to see your account</div>
+            <button onClick={() => setShowAuth(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '12px 24px', borderRadius: 10, fontSize: 14, fontWeight: 600 }}>Sign in</button>
+          </div>
+        )}
         {tab === 'home' && filtered[0] && (
           <div onClick={() => setSelected(filtered[0])} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
             <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0 }}>
