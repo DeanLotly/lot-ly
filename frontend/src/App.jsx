@@ -206,6 +206,7 @@ export default function App() {
   const [orders, setOrders] = useState([])
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
+  const [typeFilter, setTypeFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [watch, setWatch] = useState(() => {
     try { return JSON.parse(localStorage.getItem('lotly-watch') || '[]') } catch { return [] }
@@ -299,6 +300,7 @@ export default function App() {
   let filtered = lots.filter(l => {
     const text = (l.title + ' ' + (l.brand || '')).toLowerCase()
     const matchSearch = !search || text.includes(search.toLowerCase())
+    if (typeFilter !== 'all' && l.listing_type !== typeFilter) return false
     if (cat === 'All') return matchSearch
     const keywords = CAT_KEYWORDS[cat] || []
     return matchSearch && keywords.some(k => text.includes(k))
@@ -336,6 +338,11 @@ export default function App() {
         </div>
       </header>
 
+      <div style={{ background: '#0f0f0f', padding: '0 20px 8px', display: 'flex', gap: 12 }}>
+        {['all', 'auction', 'fixed'].map(t => (
+          <div key={t} onClick={() => setTypeFilter(t)} style={{ color: typeFilter === t ? '#fff' : '#666', fontSize: 13, fontWeight: typeFilter === t ? 600 : 400, cursor: 'pointer', textTransform: 'capitalize' }}>{t === 'all' ? 'All' : t}</div>
+        ))}
+      </div>
       <div style={{ background: '#0f0f0f', padding: '0 20px 16px', display: 'flex', gap: 20, overflowX: 'auto' }}>
         {CATS.map(c => (
           <div key={c} onClick={() => setCat(c)} style={{ color: c === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c === cat ? '2px solid #fff' : 'none' }}>
