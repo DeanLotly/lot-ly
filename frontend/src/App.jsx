@@ -57,7 +57,10 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, watche
           <div style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>{lot.title}</div>
           {lot.brand && <div style={{ fontSize: 14, color: '#888', marginBottom: 4 }}>{lot.brand}</div>}
           {lot.condition && <div style={{ fontSize: 12, color: '#a67c52', marginBottom: 8, textTransform: 'capitalize' }}>{lot.condition.replace('-', ' ')}</div>}
-          {lot.description && <div style={{ fontSize: 14, color: '#555', marginBottom: 16, lineHeight: 1.5 }}>{lot.description}</div>}
+          {lot.description && <div style={{ fontSize: 14, color: '#555', marginBottom: 12, lineHeight: 1.5 }}>{lot.description}</div>}
+          <div style={{ fontSize: 13, color: '#666', marginBottom: 16, padding: '10px 12px', background: '#f8f8f8', borderRadius: 8 }}>
+            Shipping: Prepaid label included · Buyer protection · 2-day confirm window
+          </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 20 }}>
             <div>
               <div style={{ fontSize: 12, color: '#999' }}>Current bid</div>
