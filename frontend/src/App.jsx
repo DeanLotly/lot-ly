@@ -179,7 +179,9 @@ export default function App() {
   useEffect(() => {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
-    fetch(API + '/api/my-bids?bidder=demo').then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
+    // My bids disabled until real accounts
+    // fetch(API + '/api/my-bids?bidder=demo').then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
+    setMyBids([])
   }, [])
 
   const toggleWatch = (id) => {
