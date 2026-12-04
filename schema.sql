@@ -1,0 +1,37 @@
+-- Lot-ly D1 Schema (SQLite)
+
+CREATE TABLE users (
+  id TEXT PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  username TEXT UNIQUE,
+  created_at INTEGER DEFAULT (strftime('%s','now'))
+);
+
+CREATE TABLE lots (
+  id TEXT PRIMARY KEY,
+  seller_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  brand TEXT,
+  category TEXT,
+  starting_bid INTEGER NOT NULL, -- cents
+  current_bid INTEGER DEFAULT 0,
+  ends_at INTEGER NOT NULL, -- unix timestamp
+  status TEXT DEFAULT 'active', -- active, ended, sold
+  image_keys TEXT, -- JSON array of R2 keys
+  created_at INTEGER DEFAULT (strftime('%s','now')),
+  FOREIGN KEY (seller_id) REFERENCES users(id)
+);
+
+CREATE TABLE bids (
+  id TEXT PRIMARY KEY,
+  lot_id TEXT NOT NULL,
+  bidder_id TEXT NOT NULL,
+  amount INTEGER NOT NULL, -- cents
+  created_at INTEGER DEFAULT (strftime('%s','now')),
+  FOREIGN KEY (lot_id) REFERENCES lots(id),
+  FOREIGN KEY (bidder_id) REFERENCES users(id)
+);
+
+CREATE INDEX idx_lots_status_ends ON lots(status, ends_at);
+CREATE INDEX idx_bids_lot ON bids(lot_id, created_at DESC);
