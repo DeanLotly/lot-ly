@@ -40,6 +40,19 @@ function statusFor(lot) {
   return null
 }
 
+function Toast({ msg, onDone }) {
+  useEffect(() => {
+    const t = setTimeout(onDone, 2200)
+    return () => clearTimeout(t)
+  }, [onDone])
+  if (!msg) return null
+  return (
+    <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, fontSize: 14, fontWeight: 500, zIndex: 300, boxShadow: '0 8px 24px rgba(0,0,0,0.2)' }}>
+      {msg}
+    </div>
+  )
+}
+
 function LotDetail({ lot, onClose, onBid }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
@@ -172,7 +185,7 @@ function CreateModal({ onClose, onCreate }) {
   )
 }
 
-function LotCard({ lot, onClick }) {
+function LotCard({ lot, onClick, watched, onWatch }) {
   const [hover, setHover] = useState(false)
   const h = 110 + (lot.id.charCodeAt(lot.id.length - 1) % 100)
   const ph = PLACEHOLDERS[lot.id.charCodeAt(0) % PLACEHOLDERS.length]
@@ -191,12 +204,16 @@ function LotCard({ lot, onClick }) {
         cursor: 'pointer',
         transform: hover ? 'translateY(-3px)' : 'none',
         boxShadow: hover ? '0 12px 32px rgba(0,0,0,0.1)' : '0 1px 3px rgba(0,0,0,0.04)',
-        transition: 'transform 0.15s, box-shadow 0.15s'
+        transition: 'transform 0.15s, box-shadow 0.15s',
+        position: 'relative'
       }}
     >
       <div style={{ height: h, background: '#f0ebe6', position: 'relative' }}>
         <img src={imgSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
         {status && <div style={{ position: 'absolute', top: 8, left: 8, background: status.color, color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>{status.label}</div>}
+        <button onClick={e => { e.stopPropagation(); onWatch(lot.id) }} style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 28, height: 28, fontSize: 14, cursor: 'pointer' }}>
+          {watched ? '♥' : '♡'}
+        </button>
       </div>
       <div style={{ padding: '10px 10px 12px' }}>
         <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2, letterSpacing: '-0.1px' }}>{lot.title}</div>
@@ -216,6 +233,11 @@ export default function App() {
   const [cat, setCat] = useState('All')
   const [search, setSearch] = useState('')
   const [showCreate, setShowCreate] = useState(false)
+  const [toast, setToast] = useState('')
+  const [sort, setSort] = useState('ending')
+  const [watch, setWatch] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('lotly-watch') || '[]') } catch { return [] }
+  })
 
   const loadLots = () => {
     fetch(API + '/api/lots')
@@ -225,6 +247,14 @@ export default function App() {
   }
 
   useEffect(() => { loadLots() }, [])
+
+  const toggleWatch = (id) => {
+    setWatch(w => {
+      const next = w.includes(id) ? w.filter(x => x !== id) : [...w, id]
+      localStorage.setItem('lotly-watch', JSON.stringify(next))
+      return next
+    })
+  }
 
   const createLot = async ({ title, brand, bid, hours, images }) => {
     try {
@@ -249,9 +279,10 @@ export default function App() {
         })
       })
       setShowCreate(false)
+      setToast('Lot listed')
       loadLots()
     } catch (err) {
-      alert('Error: ' + err.message)
+      setToast('Error listing')
     }
   }
 
@@ -263,14 +294,15 @@ export default function App() {
       body: JSON.stringify({ lot_id: lotId, amount })
     })
     const data = await res.json()
-    if (data.error) alert(data.error)
+    if (data.error) setToast(data.error)
     else {
+      setToast('Bid placed')
       loadLots()
       setSelected(null)
     }
   }
 
-  const filtered = lots.filter(l => {
+  let filtered = lots.filter(l => {
     const text = (l.title + ' ' + (l.brand || '')).toLowerCase()
     const matchSearch = !search || text.includes(search.toLowerCase())
     if (cat === 'All') return matchSearch
@@ -278,6 +310,10 @@ export default function App() {
     const matchCat = keywords.some(k => text.includes(k))
     return matchSearch && matchCat
   })
+
+  if (sort === 'ending') filtered = [...filtered].sort((a, b) => a.ends_at - b.ends_at)
+  if (sort === 'new') filtered = [...filtered].sort((a, b) => b.created_at - a.created_at)
+  if (sort === 'price') filtered = [...filtered].sort((a, b) => b.current_bid - a.current_bid)
 
   const featured = filtered[0]
   const rest = filtered.slice(1)
@@ -316,11 +352,22 @@ export default function App() {
         ))}
       </div>
 
-      <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '20px 12px 100px', minHeight: '60vh' }}>
+      <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '16px 12px 100px', minHeight: '60vh' }}>
+        <div style={{ display: 'flex', gap: 12, marginBottom: 14, fontSize: 13 }}>
+          {[['ending', 'Ending soon'], ['new', 'Newest'], ['price', 'Highest bid']].map(([k, label]) => (
+            <div key={k} onClick={() => setSort(k)} style={{ color: sort === k ? '#111' : '#999', fontWeight: sort === k ? 600 : 400, cursor: 'pointer', paddingBottom: 2, borderBottom: sort === k ? '2px solid #111' : 'none' }}>
+              {label}
+            </div>
+          ))}
+        </div>
+
         {featured && (
           <div onClick={() => setSelected(featured)} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
-            <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0 }}>
+            <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0, position: 'relative' }}>
               <img src={featured.image_keys ? `${API}/api/image/${featured.image_keys.split(',')[0]}` : PLACEHOLDERS[0]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <button onClick={e => { e.stopPropagation(); toggleWatch(featured.id) }} style={{ position: 'absolute', top: 10, right: 10, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 16, cursor: 'pointer' }}>
+                {watch.includes(featured.id) ? '♥' : '♡'}
+              </button>
             </div>
             <div style={{ padding: '20px 20px 20px 0', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
               <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 6, letterSpacing: '0.5px' }}>FEATURED</div>
@@ -339,7 +386,7 @@ export default function App() {
           {cols.map((col, ci) => (
             <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {col.map(lot => (
-                <LotCard key={lot.id} lot={lot} onClick={() => setSelected(lot)} />
+                <LotCard key={lot.id} lot={lot} onClick={() => setSelected(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} />
               ))}
             </div>
           ))}
@@ -347,8 +394,10 @@ export default function App() {
 
         {filtered.length === 0 && (
           <div style={{ textAlign: 'center', padding: '80px 20px' }}>
-            <img src={PLACEHOLDERS[0]} alt="" style={{ width: 160, height: 160, objectFit: 'cover', borderRadius: 16, marginBottom: 16, opacity: 0.8 }} />
-            <div style={{ color: '#999', fontSize: 15 }}>No lots yet</div>
+            <img src={PLACEHOLDERS[0]} alt="" style={{ width: 140, height: 140, objectFit: 'cover', borderRadius: 16, marginBottom: 16, opacity: 0.7 }} />
+            <div style={{ color: '#666', fontSize: 16, fontWeight: 500, marginBottom: 8 }}>No lots right now</div>
+            <div style={{ color: '#aaa', fontSize: 14, marginBottom: 16 }}>Be the first to list something</div>
+            <button onClick={() => setShowCreate(true)} style={{ padding: '10px 20px', background: '#111', color: '#fff', border: 'none', borderRadius: 20, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sell a lot</button>
           </div>
         )}
       </div>
@@ -364,6 +413,7 @@ export default function App() {
 
       <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} />
       {showCreate && <CreateModal onClose={() => setShowCreate(false)} onCreate={createLot} />}
+      <Toast msg={toast} onDone={() => setToast('')} />
     </div>
   )
 }
