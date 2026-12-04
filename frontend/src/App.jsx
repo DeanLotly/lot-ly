@@ -109,6 +109,7 @@ export default function App() {
   })
   const [toast, setToast] = useState('')
   const [tab, setTab] = useState('home')
+  const [showCreate, setShowCreate] = useState(false)
 
   useEffect(() => {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
@@ -184,7 +185,7 @@ export default function App() {
 
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
         {['Home', 'Auctions', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} onClick={() => setTab(item.toLowerCase())} style={{ textAlign: 'center', color: tab === item.toLowerCase() ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
+          <div key={item} onClick={() => i === 2 ? setShowCreate(true) : setTab(item.toLowerCase())} style={{ textAlign: 'center', color: (i !== 2 && tab === item.toLowerCase()) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
             <div style={{ fontSize: 20, marginBottom: 2 }}>{['🏠', '🔨', '+', '♡', '👤'][i]}</div>
             {item}
           </div>
@@ -193,6 +194,26 @@ export default function App() {
 
       <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
       {toast && <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
+      {showCreate && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowCreate(false)}>
+          <div style={{ background: '#fff', borderRadius: 20, maxWidth: 400, width: '100%', padding: 24 }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 16 }}>List a lot</div>
+            <input id="sell-title" placeholder="Title" style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
+            <input id="sell-brand" placeholder="Brand" style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
+            <input id="sell-bid" type="number" placeholder="Starting bid" defaultValue="10" style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 16, fontSize: 15 }} />
+            <button onClick={async () => {
+              const title = document.getElementById('sell-title').value
+              const brand = document.getElementById('sell-brand').value
+              const bid = document.getElementById('sell-bid').value
+              if (!title) return
+              await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, brand, starting_bid: Math.round(parseFloat(bid) * 100) }) })
+              setShowCreate(false)
+              setToast('Lot listed')
+              setTimeout(() => location.reload(), 1000)
+            }} style={{ width: '100%', padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600 }}>List lot</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
