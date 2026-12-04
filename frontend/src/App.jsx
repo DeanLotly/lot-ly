@@ -67,7 +67,7 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, watched, onWatch 
           </div>
           {lot.listing_type === 'fixed' && (
             <div style={{ fontSize: 13, color: '#888', marginBottom: 12 }}>
-              Buyer pays: item + 5% fee + $0.70 + shipping
+              Buyer pays: item + 5% fee + $0.70 · Prepaid shipping label included
             </div>
           )}
           <div style={{ display: 'flex', gap: 10 }}>
