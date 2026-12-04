@@ -130,9 +130,9 @@ export default function App() {
     }
   }
 
-  // Split into columns for masonry
-  const cols = [[], [], []]
-  lots.forEach((lot, i) => cols[i % 3].push(lot))
+  const colCount = 4
+  const cols = Array.from({ length: colCount }, () => [])
+  lots.forEach((lot, i) => cols[i % colCount].push(lot))
 
   return (
     <div style={{ fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', background: '#fafafa', minHeight: '100vh', color: '#111' }}>
@@ -160,7 +160,7 @@ export default function App() {
         ))}
       </div>
 
-      <div style={{ background: '#fff', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '24px 16px 100px', minHeight: '60vh' }}>
+      <div style={{ background: '#fff', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '20px 12px 100px', minHeight: '60vh' }}>
         {showCreate && (
           <form onSubmit={createLot} style={{ background: '#fafafa', padding: 20, borderRadius: 16, marginBottom: 20 }}>
             <div style={{ display: 'grid', gap: 10 }}>
@@ -183,26 +183,23 @@ export default function App() {
           </form>
         )}
 
-        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>Auctions Ending Soon</div>
-
-        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
-            <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {col.map(lot => (
-                <div key={lot.id} onClick={() => setSelected(lot)} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, overflow: 'hidden', cursor: 'pointer' }}>
-                  <div style={{ height: 140 + (lot.id.charCodeAt(0) % 60), background: '#f5f5f5' }}>
-                    {lot.image_keys && <img src={`${API}/api/image/${lot.image_keys.split(',')[0]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
-                  </div>
-                  <div style={{ padding: 12 }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 2 }}>{lot.title}</div>
-                    {lot.brand && <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>{lot.brand}</div>}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <div style={{ fontSize: 16, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(2)}</div>
-                      <div style={{ fontSize: 11, color: '#b45309' }}><Countdown endsAt={lot.ends_at} /></div>
+            <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {col.map(lot => {
+                const h = 100 + (lot.id.charCodeAt(lot.id.length - 1) % 120)
+                return (
+                  <div key={lot.id} onClick={() => setSelected(lot)} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, overflow: 'hidden', cursor: 'pointer' }}>
+                    <div style={{ height: h, background: '#f5f5f5' }}>
+                      {lot.image_keys && <img src={`${API}/api/image/${lot.image_keys.split(',')[0]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+                    </div>
+                    <div style={{ padding: 8 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2 }}>{lot.title}</div>
+                      <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}>${(lot.current_bid / 100).toFixed(0)}</div>
                     </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           ))}
         </div>
