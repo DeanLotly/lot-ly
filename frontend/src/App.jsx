@@ -48,15 +48,15 @@ export default function App() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.5px' }}>Lot-ly</div>
-            <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>Bid. Win. Own.</div>
+            <div style={{ fontSize: 12, color: '#aaa', marginTop: 2 }}>Bid. Win. Own.</div>
           </div>
           <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginTop: 6 }}>
             <div style={{ fontSize: 20 }}>🔔</div>
             <div style={{ fontSize: 20 }}>☰</div>
           </div>
         </div>
-        <div style={{ marginTop: 16, background: '#222', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ color: '#666' }}>🔍</span>
+        <div style={{ marginTop: 16, background: '#2a2a2a', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ color: '#888' }}>🔍</span>
           <input placeholder="Search auctions, categories, or items..." style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 14, outline: 'none' }} />
         </div>
       </header>
@@ -64,7 +64,7 @@ export default function App() {
       {/* Categories */}
       <div style={{ background: '#111', padding: '0 20px 16px', display: 'flex', gap: 20, overflowX: 'auto' }}>
         {CATS.map(c => (
-          <div key={c} onClick={() => setCat(c)} style={{ color: c === cat ? '#fff' : '#666', fontSize: 14, fontWeight: c === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c === cat ? '2px solid #fff' : 'none' }}>
+          <div key={c} onClick={() => setCat(c)} style={{ color: c === cat ? '#fff' : '#999', fontSize: 14, fontWeight: c === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c === cat ? '2px solid #fff' : 'none' }}>
             {c}
           </div>
         ))}
@@ -75,8 +75,8 @@ export default function App() {
         <div style={{ background: '#1a1a1a', borderRadius: 16, padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <div style={{ background: '#c9a96e', color: '#111', fontSize: 11, fontWeight: 700, padding: '4px 10px', borderRadius: 20, display: 'inline-block', marginBottom: 12 }}>LIVE AUCTION</div>
-            <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.2, marginBottom: 8 }}>Timeless Pieces.<br/>Today's Bids.</div>
-            <div style={{ fontSize: 13, color: '#888', marginBottom: 16 }}>Exceptional items. Expertly curated.<br/>Auctions ending soon.</div>
+            <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.2, marginBottom: 8, color: '#fff' }}>Timeless Pieces.<br/>Today's Bids.</div>
+            <div style={{ fontSize: 13, color: '#bbb', marginBottom: 16 }}>Exceptional items. Expertly curated.<br/>Auctions ending soon.</div>
             <button style={{ background: '#c9a96e', color: '#111', border: 'none', borderRadius: 20, padding: '10px 18px', fontSize: 13, fontWeight: 600 }}>Explore Live Auctions →</button>
           </div>
           <img src="https://images.unsplash.com/photo-1523170335258-f5ed11844a49?w=200" alt="" style={{ width: 120, height: 120, objectFit: 'cover', borderRadius: 12 }} />
@@ -84,7 +84,7 @@ export default function App() {
       </div>
 
       {/* List */}
-      <div style={{ background: '#fff', borderRadius: '24px 24px 0 0', marginTop: -12, padding: '24px 20px', minHeight: '60vh' }}>
+      <div style={{ background: '#fff', borderRadius: '24px 24px 0 0', marginTop: -12, padding: '24px 20px 100px', minHeight: '60vh' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 16 }}>
           <div style={{ fontSize: 18, fontWeight: 700 }}>Auctions Ending Soon</div>
           <div style={{ fontSize: 13, color: '#888' }}>View all ›</div>
