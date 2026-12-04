@@ -104,6 +104,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('lotly-watch') || '[]') } catch { return [] }
   })
   const [toast, setToast] = useState('')
+  const [tab, setTab] = useState('home')
 
   useEffect(() => {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
@@ -133,6 +134,8 @@ export default function App() {
     const keywords = CAT_KEYWORDS[cat] || []
     return matchSearch && keywords.some(k => text.includes(k))
   })
+
+  if (tab === 'watchlist') filtered = filtered.filter(l => watch.includes(l.id))
 
   const colCount = 4
   const cols = Array.from({ length: colCount }, () => [])
@@ -175,7 +178,7 @@ export default function App() {
 
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
         {['Home', 'Auctions', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} style={{ textAlign: 'center', color: i === 0 ? '#111' : '#aaa', fontSize: 11 }}>
+          <div key={item} onClick={() => setTab(item.toLowerCase())} style={{ textAlign: 'center', color: tab === item.toLowerCase() ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
             <div style={{ fontSize: 20, marginBottom: 2 }}>{['🏠', '🔨', '+', '♡', '👤'][i]}</div>
             {item}
           </div>
