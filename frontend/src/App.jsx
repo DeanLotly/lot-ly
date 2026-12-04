@@ -98,14 +98,7 @@ function LotDetail({ lot, onClose, onBid, watched, onWatch }) {
             <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
           </div>
           <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Your bid"
-              value={amount}
-              onChange={e => setAmount(e.target.value)}
-              style={{ flex: 1, padding: '16px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, outline: 'none' }}
-            />
+            <input type="number" step="0.01" placeholder="Your bid" value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, outline: 'none' }} />
             <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '16px 32px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600, cursor: 'pointer' }}>Bid</button>
           </div>
           {bids.length > 0 && (
@@ -123,4 +116,8 @@ function LotDetail({ lot, onClose, onBid, watched, onWatch }) {
       </div>
     </div>
   )
+}
+
+export default function App() {
+  return <div>Loading full app...</div>
 }
