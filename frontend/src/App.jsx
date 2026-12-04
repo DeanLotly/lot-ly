@@ -214,6 +214,7 @@ export default function App() {
   })
   const [toast, setToast] = useState('')
   const [tab, setTab] = useState('home')
+  const [accountSection, setAccountSection] = useState('overview')
   const [showCreate, setShowCreate] = useState(false)
   const [user, setUser] = useState(null)
   const [showAuth, setShowAuth] = useState(false)
@@ -360,12 +361,19 @@ export default function App() {
 
       <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '16px 12px 100px' }}>
         {tab === 'account' && user && (
-          <div style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 16, border: '1px solid #eee' }}>
-            <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
-            <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
+          <div>
+            <div style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #eee' }}>
+              <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
+              <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
+              {['overview', 'bids', 'offers', 'messages', 'favorites'].map(s => (
+                <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}</div>
+              ))}
+            </div>
           </div>
         )}
-        {tab === 'account' && user && messages.length > 0 && (
+        {tab === 'account' && user && accountSection === 'messages' && messages.length > 0 && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Messages</div>
             {messages.slice(0, 5).map(m => (
@@ -376,7 +384,7 @@ export default function App() {
             ))}
           </div>
         )}
-        {tab === 'account' && user && orders.length > 0 && (
+        {tab === 'account' && user && accountSection === 'overview' && orders.length > 0 && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Sold</div>
             {orders.map(o => (
@@ -387,7 +395,7 @@ export default function App() {
             ))}
           </div>
         )}
-        {tab === 'account' && user && offers.length > 0 && (
+        {tab === 'account' && user && accountSection === 'offers' && offers.length > 0 && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Your offers</div>
             {offers.map(o => (
