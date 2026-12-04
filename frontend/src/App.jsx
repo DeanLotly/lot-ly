@@ -118,6 +118,64 @@ function LotDetail({ lot, onClose, onBid, watched, onWatch }) {
   )
 }
 
+function CreateModal({ onClose, onCreate }) {
+  const [title, setTitle] = useState('')
+  const [brand, setBrand] = useState('')
+  const [bid, setBid] = useState('10')
+  const [hours, setHours] = useState('24')
+  const [images, setImages] = useState([])
+  const [previews, setPreviews] = useState([])
+  const [uploading, setUploading] = useState(false)
+  const onFiles = (e) => {
+    const files = [...e.target.files]
+    setImages(files)
+    setPreviews(files.map(f => URL.createObjectURL(f)))
+  }
+  const submit = async (e) => {
+    e.preventDefault()
+    setUploading(true)
+    await onCreate({ title, brand, bid, hours, images })
+    setUploading(false)
+  }
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
+      <form onSubmit={submit} onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 20, maxWidth: 440, width: '100%', maxHeight: '90vh', overflow: 'auto', padding: 24 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+          <div style={{ fontSize: 20, fontWeight: 700 }}>List a lot</div>
+          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
+        </div>
+        <div style={{ display: 'grid', gap: 12 }}>
+          <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <div>
+            <label style={{ display: 'block', padding: '14px 16px', border: '1px dashed #ccc', borderRadius: 12, textAlign: 'center', cursor: 'pointer', fontSize: 14, color: '#666' }}>
+              {images.length ? `${images.length} photo${images.length > 1 ? 's' : ''} selected` : 'Add photos'}
+              <input type="file" accept="image/*" multiple onChange={onFiles} style={{ display: 'none' }} />
+            </label>
+            {previews.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 10, overflowX: 'auto' }}>
+                {previews.map((p, i) => <img key={i} src={p} alt="" style={{ width: 60, height: 60, objectFit: 'cover', borderRadius: 8 }} />)}
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <input type="number" step="0.01" placeholder="Starting bid" value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+            <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="1">1h</option>
+              <option value="24">24h</option>
+              <option value="72">3d</option>
+              <option value="168">7d</option>
+            </select>
+          </div>
+          <button type="submit" disabled={uploading} style={{ padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
+            {uploading ? 'Uploading...' : 'List lot'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 export default function App() {
-  return <div>Loading full app...</div>
+  return <div style={{ padding: 40, textAlign: 'center' }}>App loaded. Heart is in the detail popup.</div>
 }
