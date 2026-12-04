@@ -29,6 +29,7 @@ export default function App() {
   const [image, setImage] = useState(null)
   const [bidAmounts, setBidAmounts] = useState({})
   const [showCreate, setShowCreate] = useState(false)
+  const [uploading, setUploading] = useState(false)
 
   const loadLots = () => {
     fetch(API + '/api/lots')
@@ -41,31 +42,44 @@ export default function App() {
 
   const createLot = async (e) => {
     e.preventDefault()
-    const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
-    let image_key = null
-    if (image) {
-      const form = new FormData()
-      form.append('file', image)
-      const up = await fetch(API + '/api/upload', { method: 'POST', body: form })
-      const upData = await up.json()
-      image_key = upData.key
-    }
-    await fetch(API + '/api/lots', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title,
-        brand,
-        starting_bid: Math.round(parseFloat(bid) * 100),
-        ends_at,
-        image_key
+    setUploading(true)
+    try {
+      const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
+      let image_key = null
+      if (image) {
+        const form = new FormData()
+        form.append('file', image)
+        const up = await fetch(API + '/api/upload', { method: 'POST', body: form })
+        const upData = await up.json()
+        if (upData.error) {
+          alert('Upload failed: ' + upData.error)
+          setUploading(false)
+          return
+        }
+        image_key = upData.key
+      }
+      const res = await fetch(API + '/api/lots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          brand,
+          starting_bid: Math.round(parseFloat(bid) * 100),
+          ends_at,
+          image_key
+        })
       })
-    })
-    setTitle('')
-    setBrand('')
-    setImage(null)
-    setShowCreate(false)
-    loadLots()
+      const data = await res.json()
+      if (data.error) alert('Create failed: ' + data.error)
+      setTitle('')
+      setBrand('')
+      setImage(null)
+      setShowCreate(false)
+      loadLots()
+    } catch (err) {
+      alert('Error: ' + err.message)
+    }
+    setUploading(false)
   }
 
   const placeBid = async (lotId) => {
@@ -98,6 +112,7 @@ export default function App() {
               <input placeholder="What are you selling?" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
               <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
               <input type="file" accept="image/*" onChange={e => setImage(e.target.files[0])} style={{ padding: '10px', fontSize: 14 }} />
+              {image && <div style={{ fontSize: 13, color: '#666' }}>Selected: {image.name}</div>}
               <div style={{ display: 'flex', gap: 12 }}>
                 <input type="number" step="0.01" placeholder="Starting bid" value={bid} onChange={e => setBid(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, flex: 1 }} />
                 <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }}>
@@ -107,7 +122,9 @@ export default function App() {
                   <option value="168">7d</option>
                 </select>
               </div>
-              <button type="submit" style={{ padding: '14px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600 }}>List lot</button>
+              <button type="submit" disabled={uploading} style={{ padding: '14px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600 }}>
+                {uploading ? 'Uploading...' : 'List lot'}
+              </button>
             </div>
           </form>
         )}
@@ -116,8 +133,8 @@ export default function App() {
           {lots.map(lot => (
             <div key={lot.id} style={{ border: '1px solid #eee', borderRadius: 16, overflow: 'hidden' }}>
               <div style={{ height: 200, background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: 13 }}>
-                {lot.image_key ? (
-                  <img src={`${API}/api/image/${lot.image_key}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                {lot.image_keys ? (
+                  <img src={`${API}/api/image/${lot.image_keys}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : 'No image'}
               </div>
               <div style={{ padding: 16 }}>
