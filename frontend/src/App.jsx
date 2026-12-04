@@ -90,6 +90,7 @@ function LotCard({ lot, onClick, watched, onWatch }) {
           <div style={{ fontSize: 15, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(0)}</div>
           <div style={{ fontSize: 11, color: '#a67c52' }}><Countdown endsAt={lot.ends_at} /></div>
         </div>
+        {lot.bid_count > 0 && <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.bid_count} bid{lot.bid_count > 1 ? 's' : ''}</div>}
       </div>
     </div>
   )
@@ -157,6 +158,7 @@ function CreateModal({ onClose, onCreate }) {
 export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
+  const [myBids, setMyBids] = useState([])
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
   const [search, setSearch] = useState('')
@@ -170,6 +172,7 @@ export default function App() {
   useEffect(() => {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
+    fetch(API + '/api/my-bids?bidder=demo').then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
   }, [])
 
   const toggleWatch = (id) => {
@@ -201,6 +204,7 @@ export default function App() {
   const cols = Array.from({ length: colCount }, () => [])
   if (tab === 'watchlist') filtered = filtered.filter(l => watch.includes(l.id))
   if (tab === 'auctions') filtered = ended
+  if (tab === 'account') filtered = myBids
   filtered.forEach((lot, i) => cols[i % colCount].push(lot))
 
   return (
@@ -227,6 +231,19 @@ export default function App() {
       </div>
 
       <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '16px 12px 100px' }}>
+        {tab === 'home' && filtered[0] && (
+          <div onClick={() => setSelected(filtered[0])} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
+            <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0 }}>
+              <img src={filtered[0].image_keys ? `${API}/api/image/${filtered[0].image_keys.split(',')[0]}` : PLACEHOLDERS[0]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            </div>
+            <div style={{ padding: '20px 20px 20px 0', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 4 }}>FEATURED</div>
+              <div style={{ fontSize: 18, fontWeight: 700 }}>{filtered[0].title}</div>
+              <div style={{ fontSize: 24, fontWeight: 700, marginTop: 8 }}>${(filtered[0].current_bid / 100).toFixed(0)}</div>
+              {filtered[0].bid_count > 0 && <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>{filtered[0].bid_count} bids</div>}
+            </div>
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
             <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
