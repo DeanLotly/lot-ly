@@ -330,6 +330,7 @@ export default function App() {
                 <div style={{ fontSize: 24, fontWeight: 700 }}>${(featured.current_bid / 100).toFixed(0)}</div>
                 <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 500 }}><Countdown endsAt={featured.ends_at} /></div>
               </div>
+              {featured.bid_count > 0 && <div style={{ fontSize: 13, color: '#999', marginTop: 6 }}>{featured.bid_count} bid{featured.bid_count > 1 ? 's' : ''}</div>}
             </div>
           </div>
         )}
