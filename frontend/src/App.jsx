@@ -158,6 +158,39 @@ function CreateModal({ onClose, onCreate }) {
   )
 }
 
+function LotCard({ lot, onClick }) {
+  const [hover, setHover] = useState(false)
+  const h = 100 + (lot.id.charCodeAt(lot.id.length - 1) % 120)
+  return (
+    <div
+      onClick={onClick}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        background: '#fff',
+        border: '1px solid #eee',
+        borderRadius: 10,
+        overflow: 'hidden',
+        cursor: 'pointer',
+        transform: hover ? 'translateY(-3px)' : 'none',
+        boxShadow: hover ? '0 8px 24px rgba(0,0,0,0.08)' : 'none',
+        transition: 'transform 0.15s, box-shadow 0.15s'
+      }}
+    >
+      <div style={{ height: h, background: '#f5f5f5' }}>
+        {lot.image_keys && <img src={`${API}/api/image/${lot.image_keys.split(',')[0]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+      </div>
+      <div style={{ padding: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2 }}>{lot.title}</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(0)}</div>
+          <div style={{ fontSize: 11, color: '#b45309' }}><Countdown endsAt={lot.ends_at} /></div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   const [lots, setLots] = useState([])
   const [selected, setSelected] = useState(null)
@@ -266,20 +299,9 @@ export default function App() {
         <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
             <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {col.map(lot => {
-                const h = 100 + (lot.id.charCodeAt(lot.id.length - 1) % 120)
-                return (
-                  <div key={lot.id} onClick={() => setSelected(lot)} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, overflow: 'hidden', cursor: 'pointer' }}>
-                    <div style={{ height: h, background: '#f5f5f5' }}>
-                      {lot.image_keys && <img src={`${API}/api/image/${lot.image_keys.split(',')[0]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
-                    </div>
-                    <div style={{ padding: 8 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2 }}>{lot.title}</div>
-                      <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}>${(lot.current_bid / 100).toFixed(0)}</div>
-                    </div>
-                  </div>
-                )
-              })}
+              {col.map(lot => (
+                <LotCard key={lot.id} lot={lot} onClick={() => setSelected(lot)} />
+              ))}
             </div>
           ))}
         </div>
