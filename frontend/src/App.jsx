@@ -229,6 +229,8 @@ export default function App() {
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
     const token = localStorage.getItem('lotly-token')
     if (token) {
+      fetch(API + '/api/my-bids', { headers: { Authorization: 'Bearer ' + token } })
+        .then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
       fetch(API + '/api/messages', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMessages(d.messages || [])).catch(() => {})
       fetch(API + '/api/orders', { headers: { Authorization: 'Bearer ' + token } })
@@ -391,6 +393,30 @@ export default function App() {
               <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between' }}>
                 <div style={{ fontSize: 14 }}>{o.title}</div>
                 <div style={{ fontSize: 14, fontWeight: 600, color: '#2a7' }}>${(o.current_bid / 100).toFixed(2)}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        {tab === 'account' && user && accountSection === 'favorites' && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Favorites</div>
+            {lots.filter(l => watch.includes(l.id)).length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No favorites yet</div>}
+            {lots.filter(l => watch.includes(l.id)).map(l => (
+              <div key={l.id} onClick={() => setSelected(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
+                <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
+                <div style={{ fontSize: 13, color: '#888' }}>${(l.current_bid / 100).toFixed(2)}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        {tab === 'account' && user && accountSection === 'bids' && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Your bids</div>
+            {myBids.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No bids yet</div>}
+            {myBids.map(l => (
+              <div key={l.id} onClick={() => setSelected(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
+                <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
+                <div style={{ fontSize: 13, color: '#888' }}>Your bid: ${(l.my_bid / 100).toFixed(2)} · Current: ${(l.current_bid / 100).toFixed(2)}</div>
               </div>
             ))}
           </div>
