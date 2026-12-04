@@ -31,7 +31,7 @@ function Countdown({ endsAt }) {
   return <span>{time}</span>
 }
 
-function LotDetail({ lot, onClose, onBid, watched, onWatch }) {
+function LotDetail({ lot, onClose, onBid, onOffer, watched, onWatch }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
   if (!lot) return null
@@ -64,8 +64,12 @@ function LotDetail({ lot, onClose, onBid, watched, onWatch }) {
             <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
-            <input type="number" step="0.01" placeholder="Your bid" value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />
-            <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '16px 32px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
+            <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />
+            {lot.listing_type === 'fixed' ? (
+              <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ padding: '16px 32px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
+            ) : (
+              <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '16px 32px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
+            )}
           </div>
         </div>
       </div>
@@ -242,6 +246,17 @@ export default function App() {
     })
   }
 
+  const placeOffer = async (lotId, amount) => {
+    if (!amount) return
+    const token = localStorage.getItem('lotly-token')
+    if (!token) { setShowAuth(true); return }
+    const res = await fetch(API + '/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, amount }) })
+    const data = await res.json()
+    setToast(data.error || 'Offer sent')
+    setTimeout(() => setToast(''), 2000)
+    setSelected(null)
+  }
+
   const placeBid = async (lotId, amount) => {
     if (!amount) return
     const res = await fetch(API + '/api/bids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lot_id: lotId, amount }) })
@@ -333,7 +348,7 @@ export default function App() {
         ))}
       </div>
 
-      <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
+      <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} onOffer={placeOffer} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
       {toast && <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowAuth(false)}>
