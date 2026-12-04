@@ -2,6 +2,12 @@ import { useEffect, useState } from 'react'
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 const CATS = ['All', 'Home & Design', 'Watches', 'Art', 'Fashion']
+const CAT_KEYWORDS = {
+  'Home & Design': ['chair', 'table', 'lamp', 'vase', 'desk', 'tray', 'bowl'],
+  'Watches': ['watch', 'rolex', 'submariner'],
+  'Art': ['art', 'abstract', 'print', 'composition', 'canvas'],
+  'Fashion': ['jacket', 'coat', 'scarf', 'shirt', 'ring', 'necklace'],
+}
 
 function Countdown({ endsAt }) {
   const [time, setTime] = useState('')
@@ -132,8 +138,11 @@ export default function App() {
   }
 
   const filtered = lots.filter(l => {
-    const matchSearch = !search || l.title.toLowerCase().includes(search.toLowerCase()) || (l.brand || '').toLowerCase().includes(search.toLowerCase())
-    const matchCat = cat === 'All' || (l.category || 'general') === cat.toLowerCase().replace(' & ', '-')
+    const text = (l.title + ' ' + (l.brand || '')).toLowerCase()
+    const matchSearch = !search || text.includes(search.toLowerCase())
+    if (cat === 'All') return matchSearch
+    const keywords = CAT_KEYWORDS[cat] || []
+    const matchCat = keywords.some(k => text.includes(k))
     return matchSearch && matchCat
   })
 
