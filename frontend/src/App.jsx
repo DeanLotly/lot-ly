@@ -175,14 +175,43 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [tab, setTab] = useState('home')
   const [showCreate, setShowCreate] = useState(false)
+  const [user, setUser] = useState(null)
+  const [showAuth, setShowAuth] = useState(false)
+  const [authMode, setAuthMode] = useState('login')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authName, setAuthName] = useState('')
+  const [authError, setAuthError] = useState('')
 
   useEffect(() => {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
-    // My bids disabled until real accounts
-    // fetch(API + '/api/my-bids?bidder=demo').then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
-    setMyBids([])
+    const token = localStorage.getItem('lotly-token')
+    if (token) {
+      fetch(API + '/api/me', { headers: { Authorization: 'Bearer ' + token } })
+        .then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
+    }
   }, [])
+
+  const doAuth = async () => {
+    setAuthError('')
+    const endpoint = authMode === 'login' ? '/api/login' : '/api/register'
+    const body = authMode === 'login' 
+      ? { email: authEmail, password: authPassword }
+      : { email: authEmail, password: authPassword, name: authName }
+    const res = await fetch(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const data = await res.json()
+    if (data.error) { setAuthError(data.error); return }
+    localStorage.setItem('lotly-token', data.token)
+    setUser(data.user)
+    setShowAuth(false)
+    setAuthEmail(''); setAuthPassword(''); setAuthName('')
+  }
+
+  const logout = () => {
+    localStorage.removeItem('lotly-token')
+    setUser(null)
+  }
 
   const toggleWatch = (id) => {
     setWatch(w => {
@@ -223,6 +252,16 @@ export default function App() {
           <div>
             <div style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.8px' }}>Lot-ly</div>
             <div style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>BID. WIN. OWN.</div>
+          </div>
+          <div>
+            {user ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ fontSize: 14, color: '#ccc' }}>{user.name || user.email}</span>
+                <button onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '6px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>Log out</button>
+              </div>
+            ) : (
+              <button onClick={() => { setShowAuth(true); setAuthMode('login') }} style={{ background: '#fff', color: '#111', border: 'none', padding: '10px 18px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>
+            )}
           </div>
         </div>
         <div style={{ marginTop: 16, background: '#1c1c1c', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -275,6 +314,25 @@ export default function App() {
 
       <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
       {toast && <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
+      {showAuth && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowAuth(false)}>
+          <div style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
+            <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
+            {authMode === 'register' && (
+              <input placeholder="Name" value={authName} onChange={e => setAuthName(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
+            )}
+            <input type="email" placeholder="Email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
+            <input type="password" placeholder="Password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 16, fontSize: 15 }} />
+            {authError && <div style={{ color: '#c00', fontSize: 13, marginBottom: 12 }}>{authError}</div>}
+            <button onClick={doAuth} style={{ width: '100%', padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, marginBottom: 12 }}>{authMode === 'login' ? 'Sign in' : 'Create account'}</button>
+            <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}>
+              {authMode === 'login' ? "Don't have an account? " : 'Already have an account? '}
+              <span onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')} style={{ color: '#111', fontWeight: 600, cursor: 'pointer' }}>{authMode === 'login' ? 'Sign up' : 'Sign in'}</span>
+            </div>
+          </div>
+        </div>
+      )}
       {showCreate && <CreateModal onClose={() => setShowCreate(false)} onCreate={async ({ title, brand, bid, hours, images }) => {
         const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
         const keys = []
