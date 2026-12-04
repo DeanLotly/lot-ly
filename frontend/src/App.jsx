@@ -20,21 +20,55 @@ function Countdown({ endsAt }) {
   return <span>{time}</span>
 }
 
-function ImageGallery({ keys }) {
+function ImageGallery({ keys, height = 220 }) {
   const [idx, setIdx] = useState(0)
-  if (!keys) return <div style={{ height: 220, background: '#f7f7f7', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: 13 }}>No image</div>
+  if (!keys) return <div style={{ height, background: '#f7f7f7', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: 13 }}>No image</div>
   const list = keys.split(',').filter(Boolean)
-  if (list.length === 0) return <div style={{ height: 220, background: '#f7f7f7' }} />
+  if (list.length === 0) return <div style={{ height, background: '#f7f7f7' }} />
   return (
-    <div style={{ position: 'relative', height: 220, background: '#f7f7f7' }}>
+    <div style={{ position: 'relative', height, background: '#f7f7f7' }}>
       <img src={`${API}/api/image/${list[idx]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       {list.length > 1 && (
         <div style={{ position: 'absolute', bottom: 8, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 4 }}>
           {list.map((_, i) => (
-            <div key={i} onClick={() => setIdx(i)} style={{ width: 6, height: 6, borderRadius: '50%', background: i === idx ? '#111' : '#fff', border: '1px solid #ccc', cursor: 'pointer' }} />
+            <div key={i} onClick={e => { e.stopPropagation(); setIdx(i) }} style={{ width: 6, height: 6, borderRadius: '50%', background: i === idx ? '#111' : '#fff', border: '1px solid #ccc', cursor: 'pointer' }} />
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+function LotDetail({ lot, onClose, onBid }) {
+  const [amount, setAmount] = useState('')
+  if (!lot) return null
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
+      <div style={{ background: '#fff', borderRadius: 16, maxWidth: 560, width: '100%', maxHeight: '90vh', overflow: 'auto' }} onClick={e => e.stopPropagation()}>
+        <ImageGallery keys={lot.image_keys} height={360} />
+        <div style={{ padding: 24 }}>
+          <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 4 }}>{lot.title}</div>
+          {lot.brand && <div style={{ fontSize: 15, color: '#666', marginBottom: 16 }}>{lot.brand}</div>}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 20 }}>
+            <div style={{ fontSize: 28, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(2)}</div>
+            <div style={{ fontSize: 15, color: '#c2410c', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Your bid"
+              value={amount}
+              onChange={e => setAmount(e.target.value)}
+              style={{ padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 15, flex: 1 }}
+            />
+            <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '12px 24px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 15, fontWeight: 600 }}>
+              Place bid
+            </button>
+          </div>
+          <button onClick={onClose} style={{ marginTop: 16, padding: '10px', background: 'transparent', border: 'none', color: '#888', fontSize: 14, cursor: 'pointer', width: '100%' }}>Close</button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -49,6 +83,7 @@ export default function App() {
   const [bidAmounts, setBidAmounts] = useState({})
   const [showCreate, setShowCreate] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [selected, setSelected] = useState(null)
 
   const loadLots = () => {
     fetch(API + '/api/lots')
@@ -94,8 +129,7 @@ export default function App() {
     setUploading(false)
   }
 
-  const placeBid = async (lotId) => {
-    const amount = bidAmounts[lotId]
+  const placeBid = async (lotId, amount) => {
     if (!amount) return
     const res = await fetch(API + '/api/bids', {
       method: 'POST',
@@ -104,8 +138,10 @@ export default function App() {
     })
     const data = await res.json()
     if (data.error) alert(data.error)
-    else loadLots()
-    setBidAmounts({ ...bidAmounts, [lotId]: '' })
+    else {
+      loadLots()
+      setSelected(null)
+    }
   }
 
   return (
@@ -145,27 +181,14 @@ export default function App() {
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 24 }}>
           {lots.map(lot => (
-            <div key={lot.id} style={{ border: '1px solid #eee', borderRadius: 16, overflow: 'hidden', background: '#fff' }}>
+            <div key={lot.id} onClick={() => setSelected(lot)} style={{ border: '1px solid #eee', borderRadius: 16, overflow: 'hidden', background: '#fff', cursor: 'pointer' }}>
               <ImageGallery keys={lot.image_keys} />
               <div style={{ padding: 16 }}>
                 <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 2 }}>{lot.title}</div>
                 {lot.brand && <div style={{ fontSize: 13, color: '#888', marginBottom: 10 }}>{lot.brand}</div>}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                   <div style={{ fontSize: 22, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(2)}</div>
                   <div style={{ fontSize: 13, color: '#c2410c', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
-                </div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Bid"
-                    value={bidAmounts[lot.id] || ''}
-                    onChange={e => setBidAmounts({ ...bidAmounts, [lot.id]: e.target.value })}
-                    style={{ padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14, flex: 1 }}
-                  />
-                  <button onClick={() => placeBid(lot.id)} style={{ padding: '10px 18px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600 }}>
-                    Bid
-                  </button>
                 </div>
               </div>
             </div>
@@ -178,6 +201,8 @@ export default function App() {
           </div>
         )}
       </div>
+
+      <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} />
     </div>
   )
 }
