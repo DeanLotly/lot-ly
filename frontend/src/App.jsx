@@ -33,6 +33,13 @@ function Countdown({ endsAt }) {
   return <span>{time}</span>
 }
 
+function statusFor(lot) {
+  const left = lot.ends_at * 1000 - Date.now()
+  if (left < 3600000) return { label: 'Ending soon', color: '#b45309' }
+  if (left > 86400000 * 2) return { label: 'New', color: '#166534' }
+  return null
+}
+
 function LotDetail({ lot, onClose, onBid }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
@@ -170,6 +177,7 @@ function LotCard({ lot, onClick }) {
   const h = 110 + (lot.id.charCodeAt(lot.id.length - 1) % 100)
   const ph = PLACEHOLDERS[lot.id.charCodeAt(0) % PLACEHOLDERS.length]
   const imgSrc = lot.image_keys ? `${API}/api/image/${lot.image_keys.split(',')[0]}` : ph
+  const status = statusFor(lot)
   return (
     <div
       onClick={onClick}
@@ -186,8 +194,9 @@ function LotCard({ lot, onClick }) {
         transition: 'transform 0.15s, box-shadow 0.15s'
       }}
     >
-      <div style={{ height: h, background: '#f0ebe6' }}>
+      <div style={{ height: h, background: '#f0ebe6', position: 'relative' }}>
         <img src={imgSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        {status && <div style={{ position: 'absolute', top: 8, left: 8, background: status.color, color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>{status.label}</div>}
       </div>
       <div style={{ padding: '10px 10px 12px' }}>
         <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2, letterSpacing: '-0.1px' }}>{lot.title}</div>
@@ -195,6 +204,7 @@ function LotCard({ lot, onClick }) {
           <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.3px' }}>${(lot.current_bid / 100).toFixed(0)}</div>
           <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 500 }}><Countdown endsAt={lot.ends_at} /></div>
         </div>
+        {lot.bid_count > 0 && <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.bid_count} bid{lot.bid_count > 1 ? 's' : ''}</div>}
       </div>
     </div>
   )
@@ -269,17 +279,19 @@ export default function App() {
     return matchSearch && matchCat
   })
 
+  const featured = filtered[0]
+  const rest = filtered.slice(1)
   const colCount = 4
   const cols = Array.from({ length: colCount }, () => [])
-  filtered.forEach((lot, i) => cols[i % colCount].push(lot))
+  rest.forEach((lot, i) => cols[i % colCount].push(lot))
 
   return (
     <div style={{ fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', background: '#faf9f7', minHeight: '100vh', color: '#1a1a1a' }}>
       <header style={{ background: '#0f0f0f', color: '#fff', padding: '20px 20px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.5px' }}>Lot-ly</div>
-            <div style={{ fontSize: 12, color: '#999', marginTop: 2, letterSpacing: '0.5px' }}>Bid. Win. Own.</div>
+            <div style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.8px' }}>Lot-ly</div>
+            <div style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px', fontWeight: 500 }}>BID. WIN. OWN.</div>
           </div>
           <button onClick={() => setShowCreate(true)} style={{ padding: '9px 16px', background: '#fff', color: '#111', border: 'none', borderRadius: 20, fontSize: 13, fontWeight: 600 }}>
             Sell
@@ -305,6 +317,23 @@ export default function App() {
       </div>
 
       <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '20px 12px 100px', minHeight: '60vh' }}>
+        {featured && (
+          <div onClick={() => setSelected(featured)} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
+            <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0 }}>
+              <img src={featured.image_keys ? `${API}/api/image/${featured.image_keys.split(',')[0]}` : PLACEHOLDERS[0]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            </div>
+            <div style={{ padding: '20px 20px 20px 0', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 6, letterSpacing: '0.5px' }}>FEATURED</div>
+              <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.3px', marginBottom: 4 }}>{featured.title}</div>
+              {featured.brand && <div style={{ fontSize: 14, color: '#888', marginBottom: 12 }}>{featured.brand}</div>}
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
+                <div style={{ fontSize: 24, fontWeight: 700 }}>${(featured.current_bid / 100).toFixed(0)}</div>
+                <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 500 }}><Countdown endsAt={featured.ends_at} /></div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
             <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
