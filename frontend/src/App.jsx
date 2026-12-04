@@ -272,6 +272,14 @@ export default function App() {
     })
   }
 
+  const respondOffer = async (offerId, action) => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) return
+    await fetch(API + '/api/offers/respond', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ offer_id: offerId, action }) })
+    setToast(action === 'accepted' ? 'Offer accepted' : 'Offer declined')
+    setTimeout(() => setToast(''), 2000)
+  }
+
   const sendMessage = async (lot) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
@@ -425,9 +433,17 @@ export default function App() {
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Your offers</div>
             {offers.map(o => (
-              <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between' }}>
-                <div style={{ fontSize: 14 }}>{o.title}</div>
-                <div style={{ fontSize: 14, fontWeight: 600 }}>${(o.amount / 100).toFixed(2)} <span style={{ fontSize: 12, color: '#888' }}>{o.status}</span></div>
+              <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div style={{ fontSize: 14 }}>{o.title}</div>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>${(o.amount / 100).toFixed(2)} <span style={{ fontSize: 12, color: '#888' }}>{o.status}</span></div>
+                </div>
+                {o.status === 'pending' && user && (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button onClick={() => respondOffer(o.id, 'accepted')} style={{ padding: '6px 12px', background: '#2a7', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12 }}>Accept</button>
+                    <button onClick={() => respondOffer(o.id, 'declined')} style={{ padding: '6px 12px', background: '#c00', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12 }}>Decline</button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
