@@ -29,26 +29,47 @@ function Countdown({ endsAt }) {
 
 function LotDetail({ lot, onClose, onBid }) {
   const [amount, setAmount] = useState('')
+  const [idx, setIdx] = useState(0)
+  const [bids, setBids] = useState([])
+  useEffect(() => {
+    if (!lot) return
+    setIdx(0)
+    fetch(API + '/api/lots/' + lot.id + '/bids')
+      .then(r => r.json())
+      .then(d => setBids(d.bids || []))
+      .catch(() => setBids([]))
+  }, [lot])
   if (!lot) return null
   const list = (lot.image_keys || '').split(',').filter(Boolean)
+  const prev = () => setIdx(i => (i - 1 + list.length) % list.length)
+  const next = () => setIdx(i => (i + 1) % list.length)
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
-      <div style={{ background: '#fff', borderRadius: 20, maxWidth: 420, width: '100%', maxHeight: '90vh', overflow: 'auto', boxShadow: '0 24px 80px rgba(0,0,0,0.3)' }} onClick={e => e.stopPropagation()}>
-        <div style={{ height: 320, background: '#f5f5f5', position: 'relative' }}>
-          {list.length > 0 && <img src={`${API}/api/image/${list[0]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+      <div style={{ background: '#fff', borderRadius: 20, maxWidth: 440, width: '100%', maxHeight: '90vh', overflow: 'auto', boxShadow: '0 24px 80px rgba(0,0,0,0.3)' }} onClick={e => e.stopPropagation()}>
+        <div style={{ height: 340, background: '#f5f5f5', position: 'relative' }}>
+          {list.length > 0 && <img src={`${API}/api/image/${list[idx]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
           <button onClick={onClose} style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 18, cursor: 'pointer' }}>×</button>
+          {list.length > 1 && (
+            <>
+              <button onClick={prev} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 18, cursor: 'pointer' }}>‹</button>
+              <button onClick={next} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 18, cursor: 'pointer' }}>›</button>
+              <div style={{ position: 'absolute', bottom: 10, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 4 }}>
+                {list.map((_, i) => <div key={i} style={{ width: 6, height: 6, borderRadius: '50%', background: i === idx ? '#111' : 'rgba(255,255,255,0.7)' }} />)}
+              </div>
+            </>
+          )}
         </div>
         <div style={{ padding: 24 }}>
           <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.3px', marginBottom: 4 }}>{lot.title}</div>
-          {lot.brand && <div style={{ fontSize: 14, color: '#888', marginBottom: 24 }}>{lot.brand}</div>}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 24 }}>
+          {lot.brand && <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{lot.brand}</div>}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 20 }}>
             <div>
               <div style={{ fontSize: 12, color: '#999', marginBottom: 2 }}>Current bid</div>
               <div style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.5px' }}>${(lot.current_bid / 100).toFixed(2)}</div>
             </div>
             <div style={{ fontSize: 14, color: '#b45309', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
             <input
               type="number"
               step="0.01"
@@ -59,6 +80,17 @@ function LotDetail({ lot, onClose, onBid }) {
             />
             <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '16px 32px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600, cursor: 'pointer' }}>Bid</button>
           </div>
+          {bids.length > 0 && (
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: '#666' }}>Recent bids</div>
+              {bids.slice(0, 5).map(b => (
+                <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '6px 0', borderBottom: '1px solid #f5f5f5' }}>
+                  <span style={{ color: '#888' }}>{b.bidder_id}</span>
+                  <span style={{ fontWeight: 600 }}>${(b.amount / 100).toFixed(2)}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
