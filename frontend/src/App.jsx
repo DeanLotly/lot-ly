@@ -58,15 +58,17 @@ function LotDetail({ lot, onClose, onBid, watched, onWatch }) {
           {lot.brand && <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{lot.brand}</div>}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 20 }}>
             <div>
-              <div style={{ fontSize: 12, color: '#999' }}>Current bid</div>
+              <div style={{ fontSize: 12, color: '#999' }}>{lot.status === 'ended' ? 'Sold for' : 'Current bid'}</div>
               <div style={{ fontSize: 32, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(2)}</div>
             </div>
-            <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
+            {lot.status !== 'ended' && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>}
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <input type="number" step="0.01" placeholder="Your bid" value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />
-            <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '16px 32px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
-          </div>
+          {lot.status !== 'ended' && (
+            <div style={{ display: 'flex', gap: 10 }}>
+              <input type="number" step="0.01" placeholder="Your bid" value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />
+              <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '16px 32px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -80,6 +82,7 @@ function LotCard({ lot, onClick, watched, onWatch }) {
     <div onClick={onClick} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer' }}>
       <div style={{ height: h, background: '#f0ebe6', position: 'relative' }}>
         <img src={imgSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        {lot.status === 'ended' && <div style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Sold</div>}
         <button onClick={e => { e.stopPropagation(); onWatch(lot.id) }} style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 28, height: 28, fontSize: 14, cursor: 'pointer' }}>
           {watched ? '♥' : '♡'}
         </button>
@@ -88,7 +91,7 @@ function LotCard({ lot, onClick, watched, onWatch }) {
         <div style={{ fontSize: 13, fontWeight: 600 }}>{lot.title}</div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
           <div style={{ fontSize: 15, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(0)}</div>
-          <div style={{ fontSize: 11, color: '#a67c52' }}><Countdown endsAt={lot.ends_at} /></div>
+          {lot.status !== 'ended' && <div style={{ fontSize: 11, color: '#a67c52' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
       </div>
     </div>
@@ -97,6 +100,7 @@ function LotCard({ lot, onClick, watched, onWatch }) {
 
 export default function App() {
   const [lots, setLots] = useState([])
+  const [ended, setEnded] = useState([])
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
   const [search, setSearch] = useState('')
@@ -108,6 +112,7 @@ export default function App() {
 
   useEffect(() => {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
+    fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
   }, [])
 
   const toggleWatch = (id) => {
@@ -136,6 +141,7 @@ export default function App() {
   })
 
   if (tab === 'watchlist') filtered = filtered.filter(l => watch.includes(l.id))
+  if (tab === 'auctions') filtered = ended
 
   const colCount = 4
   const cols = Array.from({ length: colCount }, () => [])
