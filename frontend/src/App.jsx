@@ -63,6 +63,7 @@ export default function App() {
   const [lots, setLots] = useState([])
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
+  const [search, setSearch] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [title, setTitle] = useState('')
   const [brand, setBrand] = useState('')
@@ -130,9 +131,15 @@ export default function App() {
     }
   }
 
+  const filtered = lots.filter(l => {
+    const matchSearch = !search || l.title.toLowerCase().includes(search.toLowerCase()) || (l.brand || '').toLowerCase().includes(search.toLowerCase())
+    const matchCat = cat === 'All' || (l.category || 'general') === cat.toLowerCase().replace(' & ', '-')
+    return matchSearch && matchCat
+  })
+
   const colCount = 4
   const cols = Array.from({ length: colCount }, () => [])
-  lots.forEach((lot, i) => cols[i % colCount].push(lot))
+  filtered.forEach((lot, i) => cols[i % colCount].push(lot))
 
   return (
     <div style={{ fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', background: '#fafafa', minHeight: '100vh', color: '#111' }}>
@@ -148,7 +155,12 @@ export default function App() {
         </div>
         <div style={{ marginTop: 16, background: '#2a2a2a', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ color: '#888' }}>🔍</span>
-          <input placeholder="Search auctions..." style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 14, outline: 'none' }} />
+          <input
+            placeholder="Search auctions..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 14, outline: 'none' }}
+          />
         </div>
       </header>
 
@@ -204,8 +216,8 @@ export default function App() {
           ))}
         </div>
 
-        {lots.length === 0 && !showCreate && (
-          <div style={{ textAlign: 'center', padding: '60px 20px', color: '#ccc' }}>No lots yet</div>
+        {filtered.length === 0 && !showCreate && (
+          <div style={{ textAlign: 'center', padding: '60px 20px', color: '#ccc' }}>No lots</div>
         )}
       </div>
 
