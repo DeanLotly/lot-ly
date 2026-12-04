@@ -102,6 +102,7 @@ function CreateModal({ onClose, onCreate }) {
   const [brand, setBrand] = useState('')
   const [bid, setBid] = useState('10')
   const [hours, setHours] = useState('24')
+  const [listingType, setListingType] = useState('auction')
   const [images, setImages] = useState([])
   const [previews, setPreviews] = useState([])
   const [uploading, setUploading] = useState(false)
@@ -113,7 +114,7 @@ function CreateModal({ onClose, onCreate }) {
   const submit = async (e) => {
     e.preventDefault()
     setUploading(true)
-    await onCreate({ title, brand, bid, hours, images })
+    await onCreate({ title, brand, bid, hours, images, listingType })
     setUploading(false)
   }
   return (
@@ -137,14 +138,20 @@ function CreateModal({ onClose, onCreate }) {
               </div>
             )}
           </div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
+            <button type="button" onClick={() => setListingType('auction')} style={{ flex: 1, padding: '12px', border: listingType === 'auction' ? '2px solid #111' : '1px solid #e5e5e5', borderRadius: 10, background: listingType === 'auction' ? '#111' : '#fff', color: listingType === 'auction' ? '#fff' : '#111', fontSize: 13, fontWeight: 600 }}>Auction</button>
+            <button type="button" onClick={() => setListingType('fixed')} style={{ flex: 1, padding: '12px', border: listingType === 'fixed' ? '2px solid #111' : '1px solid #e5e5e5', borderRadius: 10, background: listingType === 'fixed' ? '#111' : '#fff', color: listingType === 'fixed' ? '#fff' : '#111', fontSize: 13, fontWeight: 600 }}>Fixed price</button>
+          </div>
           <div style={{ display: 'flex', gap: 10 }}>
-            <input type="number" step="0.01" placeholder="Starting bid" value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
-            <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-              <option value="1">1h</option>
-              <option value="24">24h</option>
-              <option value="72">3d</option>
-              <option value="168">7d</option>
-            </select>
+            <input type="number" step="0.01" placeholder={listingType === 'fixed' ? 'Price' : 'Starting bid'} value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+            {listingType === 'auction' && (
+              <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+                <option value="1">1h</option>
+                <option value="24">24h</option>
+                <option value="72">3d</option>
+                <option value="168">7d</option>
+              </select>
+            )}
           </div>
           <button type="submit" disabled={uploading} style={{ padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
             {uploading ? 'Uploading...' : 'List lot'}
@@ -276,7 +283,7 @@ export default function App() {
           const upData = await up.json()
           if (upData.key) keys.push(upData.key)
         }
-        await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, brand, starting_bid: Math.round(parseFloat(bid) * 100), ends_at, image_key: keys.join(',') }) })
+        await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, brand, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType }) })
         setShowCreate(false)
         setToast('Lot listed')
         setTimeout(() => location.reload(), 1000)
