@@ -2,6 +2,24 @@ import { useEffect, useState } from 'react'
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 
+function Countdown({ endsAt }) {
+  const [time, setTime] = useState('')
+  useEffect(() => {
+    const update = () => {
+      const diff = endsAt * 1000 - Date.now()
+      if (diff <= 0) return setTime('Ended')
+      const h = Math.floor(diff / 3600000)
+      const m = Math.floor((diff % 3600000) / 60000)
+      const s = Math.floor((diff % 60000) / 1000)
+      setTime(`${h}h ${m}m ${s}s`)
+    }
+    update()
+    const id = setInterval(update, 1000)
+    return () => clearInterval(id)
+  }, [endsAt])
+  return <span style={{ fontWeight: 600, color: '#c2410c' }}>{time}</span>
+}
+
 export default function App() {
   const [lots, setLots] = useState([])
   const [title, setTitle] = useState('')
@@ -52,62 +70,69 @@ export default function App() {
   }
 
   return (
-    <div style={{ fontFamily: 'system-ui', maxWidth: 800, margin: '0 auto', padding: 24 }}>
-      <header style={{ marginBottom: 32 }}>
-        <h1 style={{ margin: 0 }}>Lot-ly</h1>
-        <p style={{ color: '#666' }}>Timed auctions for collectibles. Prepaid shipping. Real bids.</p>
-      </header>
+    <div style={{ fontFamily: 'system-ui, -apple-system, sans-serif', background: '#fafafa', minHeight: '100vh' }}>
+      <div style={{ maxWidth: 720, margin: '0 auto', padding: '32px 20px' }}>
+        <header style={{ marginBottom: 40 }}>
+          <h1 style={{ margin: 0, fontSize: 32, fontWeight: 700, letterSpacing: '-0.5px' }}>Lot-ly</h1>
+          <p style={{ color: '#666', margin: '6px 0 0', fontSize: 15 }}>Timed auctions for collectibles</p>
+        </header>
 
-      <form onSubmit={createLot} style={{ background: '#f5f5f5', padding: 16, borderRadius: 8, marginBottom: 32 }}>
-        <h3 style={{ marginTop: 0 }}>Create a lot</h3>
-        <div style={{ display: 'grid', gap: 8 }}>
-          <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: 8 }} />
-          <input placeholder="Brand (optional)" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: 8 }} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input type="number" step="0.01" placeholder="Starting bid ($)" value={bid} onChange={e => setBid(e.target.value)} style={{ padding: 8, flex: 1 }} />
-            <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: 8 }}>
-              <option value="1">1 hour</option>
-              <option value="24">24 hours</option>
-              <option value="72">3 days</option>
-              <option value="168">7 days</option>
-            </select>
-          </div>
-          <button type="submit" style={{ padding: 10, background: '#111', color: '#fff', border: 'none', borderRadius: 4 }}>Create lot</button>
-        </div>
-      </form>
-
-      <section>
-        <h2>Live lots</h2>
-        {lots.length === 0 ? (
-          <p>No active lots yet. Create the first one.</p>
-        ) : (
-          lots.map(lot => (
-            <div key={lot.id} style={{ border: '1px solid #eee', borderRadius: 8, padding: 16, marginBottom: 12 }}>
-              <strong>{lot.title}</strong>
-              <div style={{ fontSize: 14, color: '#555', margin: '4px 0' }}>
-                Current bid: ${(lot.current_bid / 100).toFixed(2)} · Ends {new Date(lot.ends_at * 1000).toLocaleString()}
-              </div>
-              {lot.brand && <div style={{ fontSize: 13, marginBottom: 8 }}>Brand: {lot.brand}</div>}
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="Your bid ($)"
-                  value={bidAmounts[lot.id] || ''}
-                  onChange={e => setBidAmounts({ ...bidAmounts, [lot.id]: e.target.value })}
-                  style={{ padding: 8, flex: 1 }}
-                />
-                <button
-                  onClick={() => placeBid(lot.id)}
-                  style={{ padding: '8px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 4 }}
-                >
-                  Bid
-                </button>
-              </div>
+        <form onSubmit={createLot} style={{ background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.08)', marginBottom: 32 }}>
+          <h3 style={{ margin: '0 0 16px', fontSize: 16 }}>Create a lot</h3>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14 }} />
+            <input placeholder="Brand (optional)" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14 }} />
+            <div style={{ display: 'flex', gap: 10 }}>
+              <input type="number" step="0.01" placeholder="Starting bid ($)" value={bid} onChange={e => setBid(e.target.value)} style={{ padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14, flex: 1 }} />
+              <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14 }}>
+                <option value="1">1 hour</option>
+                <option value="24">24 hours</option>
+                <option value="72">3 days</option>
+                <option value="168">7 days</option>
+              </select>
             </div>
-          ))
-        )}
-      </section>
+            <button type="submit" style={{ padding: '12px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Create lot</button>
+          </div>
+        </form>
+
+        <section>
+          <h2 style={{ fontSize: 18, margin: '0 0 16px' }}>Live lots</h2>
+          {lots.length === 0 ? (
+            <p style={{ color: '#888' }}>No active lots yet. Create the first one.</p>
+          ) : (
+            <div style={{ display: 'grid', gap: 12 }}>
+              {lots.map(lot => (
+                <div key={lot.id} style={{ background: '#fff', borderRadius: 12, padding: 16, boxShadow: '0 1px 3px rgba(0,0,0,0.08)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 16 }}>{lot.title}</div>
+                      {lot.brand && <div style={{ fontSize: 13, color: '#666', marginTop: 2 }}>{lot.brand}</div>}
+                    </div>
+                    <Countdown endsAt={lot.ends_at} />
+                  </div>
+                  <div style={{ fontSize: 20, fontWeight: 700, margin: '8px 0 12px' }}>${(lot.current_bid / 100).toFixed(2)}</div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="Bid amount"
+                      value={bidAmounts[lot.id] || ''}
+                      onChange={e => setBidAmounts({ ...bidAmounts, [lot.id]: e.target.value })}
+                      style={{ padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14, flex: 1 }}
+                    />
+                    <button
+                      onClick={() => placeBid(lot.id)}
+                      style={{ padding: '10px 20px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      Bid
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   )
 }
