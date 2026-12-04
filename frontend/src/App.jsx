@@ -256,9 +256,9 @@ export default function App() {
       </div>
 
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
-        {['Home', 'Auctions', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} onClick={() => i === 2 ? setShowCreate(true) : setTab(item.toLowerCase())} style={{ textAlign: 'center', color: (i !== 2 && tab === item.toLowerCase()) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
-            <div style={{ fontSize: 20, marginBottom: 2 }}>{['🏠', '🔨', '+', '♡', '👤'][i]}</div>
+        {['Home', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
+          <div key={item} onClick={() => i === 1 ? setShowCreate(true) : setTab(item.toLowerCase())} style={{ textAlign: 'center', color: (i !== 1 && tab === item.toLowerCase()) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
+            <div style={{ fontSize: 20, marginBottom: 2 }}>{['🏠', '+', '♡', '👤'][i]}</div>
             {item}
           </div>
         ))}
