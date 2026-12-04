@@ -8,6 +8,12 @@ const CAT_KEYWORDS = {
   'Art': ['art', 'abstract', 'print', 'composition', 'canvas'],
   'Fashion': ['jacket', 'coat', 'scarf', 'shirt', 'ring', 'necklace'],
 }
+const PLACEHOLDERS = [
+  'https://images.unsplash.com/photo-1618220179428-22790b461013?w=600',
+  'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?w=600',
+  'https://images.unsplash.com/photo-1503602642458-232111445657?w=600',
+  'https://images.unsplash.com/photo-1493663284031-b7e3aefcae8e?w=600',
+]
 
 function Countdown({ endsAt }) {
   const [time, setTime] = useState('')
@@ -41,13 +47,14 @@ function LotDetail({ lot, onClose, onBid }) {
   }, [lot])
   if (!lot) return null
   const list = (lot.image_keys || '').split(',').filter(Boolean)
-  const prev = () => setIdx(i => (i - 1 + list.length) % list.length)
-  const next = () => setIdx(i => (i + 1) % list.length)
+  const prev = () => setIdx(i => (i - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1))
+  const next = () => setIdx(i => (i + 1) % Math.max(list.length, 1))
+  const imgSrc = list.length > 0 ? `${API}/api/image/${list[idx]}` : PLACEHOLDERS[0]
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
       <div style={{ background: '#fff', borderRadius: 20, maxWidth: 440, width: '100%', maxHeight: '90vh', overflow: 'auto', boxShadow: '0 24px 80px rgba(0,0,0,0.3)' }} onClick={e => e.stopPropagation()}>
         <div style={{ height: 340, background: '#f5f5f5', position: 'relative' }}>
-          {list.length > 0 && <img src={`${API}/api/image/${list[idx]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+          <img src={imgSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
           <button onClick={onClose} style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 18, cursor: 'pointer' }}>×</button>
           {list.length > 1 && (
             <>
@@ -67,7 +74,7 @@ function LotDetail({ lot, onClose, onBid }) {
               <div style={{ fontSize: 12, color: '#999', marginBottom: 2 }}>Current bid</div>
               <div style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.5px' }}>${(lot.current_bid / 100).toFixed(2)}</div>
             </div>
-            <div style={{ fontSize: 14, color: '#b45309', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
+            <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
           </div>
           <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
             <input
@@ -120,7 +127,7 @@ function CreateModal({ onClose, onCreate }) {
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
       <form onSubmit={submit} onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 20, maxWidth: 440, width: '100%', maxHeight: '90vh', overflow: 'auto', padding: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
           <div style={{ fontSize: 20, fontWeight: 700 }}>List a lot</div>
@@ -160,7 +167,9 @@ function CreateModal({ onClose, onCreate }) {
 
 function LotCard({ lot, onClick }) {
   const [hover, setHover] = useState(false)
-  const h = 100 + (lot.id.charCodeAt(lot.id.length - 1) % 120)
+  const h = 110 + (lot.id.charCodeAt(lot.id.length - 1) % 100)
+  const ph = PLACEHOLDERS[lot.id.charCodeAt(0) % PLACEHOLDERS.length]
+  const imgSrc = lot.image_keys ? `${API}/api/image/${lot.image_keys.split(',')[0]}` : ph
   return (
     <div
       onClick={onClick}
@@ -169,22 +178,22 @@ function LotCard({ lot, onClick }) {
       style={{
         background: '#fff',
         border: '1px solid #eee',
-        borderRadius: 10,
+        borderRadius: 12,
         overflow: 'hidden',
         cursor: 'pointer',
         transform: hover ? 'translateY(-3px)' : 'none',
-        boxShadow: hover ? '0 8px 24px rgba(0,0,0,0.08)' : 'none',
+        boxShadow: hover ? '0 12px 32px rgba(0,0,0,0.1)' : '0 1px 3px rgba(0,0,0,0.04)',
         transition: 'transform 0.15s, box-shadow 0.15s'
       }}
     >
-      <div style={{ height: h, background: '#f5f5f5' }}>
-        {lot.image_keys && <img src={`${API}/api/image/${lot.image_keys.split(',')[0]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+      <div style={{ height: h, background: '#f0ebe6' }}>
+        <img src={imgSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       </div>
-      <div style={{ padding: 8 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2 }}>{lot.title}</div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
-          <div style={{ fontSize: 14, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(0)}</div>
-          <div style={{ fontSize: 11, color: '#b45309' }}><Countdown endsAt={lot.ends_at} /></div>
+      <div style={{ padding: '10px 10px 12px' }}>
+        <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2, letterSpacing: '-0.1px' }}>{lot.title}</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 6 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.3px' }}>${(lot.current_bid / 100).toFixed(0)}</div>
+          <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 500 }}><Countdown endsAt={lot.ends_at} /></div>
         </div>
       </div>
     </div>
@@ -265,19 +274,19 @@ export default function App() {
   filtered.forEach((lot, i) => cols[i % colCount].push(lot))
 
   return (
-    <div style={{ fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', background: '#fafafa', minHeight: '100vh', color: '#111' }}>
-      <header style={{ background: '#111', color: '#fff', padding: '20px 20px 16px' }}>
+    <div style={{ fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', background: '#faf9f7', minHeight: '100vh', color: '#1a1a1a' }}>
+      <header style={{ background: '#0f0f0f', color: '#fff', padding: '20px 20px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.5px' }}>Lot-ly</div>
-            <div style={{ fontSize: 12, color: '#aaa', marginTop: 2 }}>Bid. Win. Own.</div>
+            <div style={{ fontSize: 12, color: '#999', marginTop: 2, letterSpacing: '0.5px' }}>Bid. Win. Own.</div>
           </div>
           <button onClick={() => setShowCreate(true)} style={{ padding: '9px 16px', background: '#fff', color: '#111', border: 'none', borderRadius: 20, fontSize: 13, fontWeight: 600 }}>
             Sell
           </button>
         </div>
-        <div style={{ marginTop: 16, background: '#2a2a2a', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ color: '#888' }}>🔍</span>
+        <div style={{ marginTop: 16, background: '#1c1c1c', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ color: '#666' }}>🔍</span>
           <input
             placeholder="Search auctions..."
             value={search}
@@ -287,18 +296,18 @@ export default function App() {
         </div>
       </header>
 
-      <div style={{ background: '#111', padding: '0 20px 16px', display: 'flex', gap: 20, overflowX: 'auto' }}>
+      <div style={{ background: '#0f0f0f', padding: '0 20px 16px', display: 'flex', gap: 20, overflowX: 'auto' }}>
         {CATS.map(c => (
-          <div key={c} onClick={() => setCat(c)} style={{ color: c === cat ? '#fff' : '#999', fontSize: 14, fontWeight: c === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c === cat ? '2px solid #fff' : 'none' }}>
+          <div key={c} onClick={() => setCat(c)} style={{ color: c === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c === cat ? '2px solid #fff' : 'none' }}>
             {c}
           </div>
         ))}
       </div>
 
-      <div style={{ background: '#fff', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '20px 12px 100px', minHeight: '60vh' }}>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+      <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '20px 12px 100px', minHeight: '60vh' }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
-            <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {col.map(lot => (
                 <LotCard key={lot.id} lot={lot} onClick={() => setSelected(lot)} />
               ))}
@@ -307,7 +316,10 @@ export default function App() {
         </div>
 
         {filtered.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '60px 20px', color: '#ccc' }}>No lots</div>
+          <div style={{ textAlign: 'center', padding: '80px 20px' }}>
+            <img src={PLACEHOLDERS[0]} alt="" style={{ width: 160, height: 160, objectFit: 'cover', borderRadius: 16, marginBottom: 16, opacity: 0.8 }} />
+            <div style={{ color: '#999', fontSize: 15 }}>No lots yet</div>
+          </div>
         )}
       </div>
 
