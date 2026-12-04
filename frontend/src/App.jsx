@@ -103,6 +103,9 @@ function CreateModal({ onClose, onCreate }) {
   const [bid, setBid] = useState('10')
   const [hours, setHours] = useState('24')
   const [listingType, setListingType] = useState('auction')
+  const [description, setDescription] = useState('')
+  const [category, setCategory] = useState('general')
+  const [condition, setCondition] = useState('good')
   const [images, setImages] = useState([])
   const [previews, setPreviews] = useState([])
   const [uploading, setUploading] = useState(false)
@@ -114,7 +117,7 @@ function CreateModal({ onClose, onCreate }) {
   const submit = async (e) => {
     e.preventDefault()
     setUploading(true)
-    await onCreate({ title, brand, bid, hours, images, listingType })
+    await onCreate({ title, brand, bid, hours, images, listingType, description, category, condition })
     setUploading(false)
   }
   return (
@@ -127,6 +130,24 @@ function CreateModal({ onClose, onCreate }) {
         <div style={{ display: 'grid', gap: 12 }}>
           <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <textarea placeholder="Description" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
+          <div style={{ display: 'flex', gap: 10 }}>
+            <select value={category} onChange={e => setCategory(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="general">General</option>
+              <option value="fashion">Fashion</option>
+              <option value="watches">Watches</option>
+              <option value="home">Home & Design</option>
+              <option value="art">Art</option>
+              <option value="collectibles">Collectibles</option>
+              <option value="electronics">Electronics</option>
+            </select>
+            <select value={condition} onChange={e => setCondition(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="new">New</option>
+              <option value="like-new">Like new</option>
+              <option value="good">Good</option>
+              <option value="fair">Fair</option>
+            </select>
+          </div>
           <div>
             <label style={{ display: 'block', padding: '14px 16px', border: '1px dashed #ccc', borderRadius: 12, textAlign: 'center', cursor: 'pointer', fontSize: 14, color: '#666' }}>
               {images.length ? `${images.length} photo${images.length > 1 ? 's' : ''} selected` : 'Add photos'}
@@ -343,7 +364,7 @@ export default function App() {
           const upData = await up.json()
           if (upData.key) keys.push(upData.key)
         }
-        await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, brand, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType }) })
+        await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }, body: JSON.stringify({ title, brand, description, category, condition, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType }) })
         setShowCreate(false)
         setToast('Lot listed')
         setTimeout(() => location.reload(), 1000)
