@@ -26,6 +26,7 @@ export default function App() {
   const [brand, setBrand] = useState('')
   const [bid, setBid] = useState('10')
   const [hours, setHours] = useState('24')
+  const [image, setImage] = useState(null)
   const [bidAmounts, setBidAmounts] = useState({})
   const [showCreate, setShowCreate] = useState(false)
 
@@ -41,6 +42,14 @@ export default function App() {
   const createLot = async (e) => {
     e.preventDefault()
     const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
+    let image_key = null
+    if (image) {
+      const form = new FormData()
+      form.append('file', image)
+      const up = await fetch(API + '/api/upload', { method: 'POST', body: form })
+      const upData = await up.json()
+      image_key = upData.key
+    }
     await fetch(API + '/api/lots', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -48,11 +57,13 @@ export default function App() {
         title,
         brand,
         starting_bid: Math.round(parseFloat(bid) * 100),
-        ends_at
+        ends_at,
+        image_key
       })
     })
     setTitle('')
     setBrand('')
+    setImage(null)
     setShowCreate(false)
     loadLots()
   }
@@ -86,6 +97,7 @@ export default function App() {
             <div style={{ display: 'grid', gap: 12 }}>
               <input placeholder="What are you selling?" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
               <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
+              <input type="file" accept="image/*" onChange={e => setImage(e.target.files[0])} style={{ padding: '10px', fontSize: 14 }} />
               <div style={{ display: 'flex', gap: 12 }}>
                 <input type="number" step="0.01" placeholder="Starting bid" value={bid} onChange={e => setBid(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, flex: 1 }} />
                 <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }}>
@@ -103,8 +115,10 @@ export default function App() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 20 }}>
           {lots.map(lot => (
             <div key={lot.id} style={{ border: '1px solid #eee', borderRadius: 16, overflow: 'hidden' }}>
-              <div style={{ height: 180, background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: 13 }}>
-                No image
+              <div style={{ height: 200, background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: 13 }}>
+                {lot.image_key ? (
+                  <img src={`${API}/api/image/${lot.image_key}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                ) : 'No image'}
               </div>
               <div style={{ padding: 16 }}>
                 <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>{lot.title}</div>
