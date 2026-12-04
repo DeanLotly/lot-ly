@@ -391,6 +391,13 @@ export default function App() {
             </div>
           </div>
         )}
+        {filtered.length === 0 && tab === 'home' && (
+          <div style={{ textAlign: 'center', padding: '60px 20px', color: '#888' }}>
+            <div style={{ fontSize: 18, fontWeight: 600, color: '#333', marginBottom: 8 }}>No auctions yet</div>
+            <div style={{ marginBottom: 16 }}>Be the first to list something</div>
+            <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600 }}>List a lot</button>
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
             <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
