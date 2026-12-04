@@ -1,0 +1,8 @@
+{
+  "name": "lot-ly",
+  "private": true,
+  "scripts": {
+    "build": "cd frontend && npm install && npm run build",
+    "deploy": "npm run build && npx wrangler deploy"
+  }
+}
