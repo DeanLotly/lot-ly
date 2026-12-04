@@ -25,15 +25,21 @@ function ImageGallery({ keys, height = 220 }) {
   if (!keys) return <div style={{ height, background: '#f7f7f7', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: 13 }}>No image</div>
   const list = keys.split(',').filter(Boolean)
   if (list.length === 0) return <div style={{ height, background: '#f7f7f7' }} />
+  const prev = (e) => { e.stopPropagation(); setIdx(i => (i - 1 + list.length) % list.length) }
+  const next = (e) => { e.stopPropagation(); setIdx(i => (i + 1) % list.length) }
   return (
     <div style={{ position: 'relative', height, background: '#f7f7f7' }}>
       <img src={`${API}/api/image/${list[idx]}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       {list.length > 1 && (
-        <div style={{ position: 'absolute', bottom: 8, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 4 }}>
-          {list.map((_, i) => (
-            <div key={i} onClick={e => { e.stopPropagation(); setIdx(i) }} style={{ width: 6, height: 6, borderRadius: '50%', background: i === idx ? '#111' : '#fff', border: '1px solid #ccc', cursor: 'pointer' }} />
-          ))}
-        </div>
+        <>
+          <button onClick={prev} style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 16, cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,0.15)' }}>‹</button>
+          <button onClick={next} style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 16, cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,0.15)' }}>›</button>
+          <div style={{ position: 'absolute', bottom: 8, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 4 }}>
+            {list.map((_, i) => (
+              <div key={i} style={{ width: 6, height: 6, borderRadius: '50%', background: i === idx ? '#111' : 'rgba(255,255,255,0.8)', border: '1px solid rgba(0,0,0,0.2)' }} />
+            ))}
+          </div>
+        </>
       )}
     </div>
   )
@@ -80,7 +86,6 @@ export default function App() {
   const [bid, setBid] = useState('10')
   const [hours, setHours] = useState('24')
   const [images, setImages] = useState([])
-  const [bidAmounts, setBidAmounts] = useState({})
   const [showCreate, setShowCreate] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [selected, setSelected] = useState(null)
