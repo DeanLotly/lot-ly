@@ -65,6 +65,11 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, watched, onWatch 
             </div>
             <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
           </div>
+          {lot.listing_type === 'fixed' && (
+            <div style={{ fontSize: 13, color: '#888', marginBottom: 12 }}>
+              Buyer pays: item + 5% fee + $0.70 + shipping
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 10 }}>
             <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />
             {lot.listing_type === 'fixed' ? (
