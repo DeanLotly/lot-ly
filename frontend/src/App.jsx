@@ -201,6 +201,7 @@ export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
   const [myBids, setMyBids] = useState([])
+  const [offers, setOffers] = useState([])
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
   const [search, setSearch] = useState('')
@@ -222,6 +223,10 @@ export default function App() {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
     const token = localStorage.getItem('lotly-token')
+    if (token) {
+      fetch(API + '/api/offers', { headers: { Authorization: 'Bearer ' + token } })
+        .then(r => r.json()).then(d => setOffers(d.offers || [])).catch(() => {})
+    }
     if (token) {
       fetch(API + '/api/me', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
@@ -340,6 +345,17 @@ export default function App() {
           <div style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 16, border: '1px solid #eee' }}>
             <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
             <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
+          </div>
+        )}
+        {tab === 'account' && user && offers.length > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Your offers</div>
+            {offers.map(o => (
+              <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between' }}>
+                <div style={{ fontSize: 14 }}>{o.title}</div>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>${(o.amount / 100).toFixed(2)} <span style={{ fontSize: 12, color: '#888' }}>{o.status}</span></div>
+              </div>
+            ))}
           </div>
         )}
         {tab === 'account' && !user && (
