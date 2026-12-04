@@ -8,6 +8,7 @@ export default function App() {
   const [brand, setBrand] = useState('')
   const [bid, setBid] = useState('10')
   const [hours, setHours] = useState('24')
+  const [bidAmounts, setBidAmounts] = useState({})
 
   const loadLots = () => {
     fetch(API + '/api/lots')
@@ -34,6 +35,20 @@ export default function App() {
     setTitle('')
     setBrand('')
     loadLots()
+  }
+
+  const placeBid = async (lotId) => {
+    const amount = bidAmounts[lotId]
+    if (!amount) return
+    const res = await fetch(API + '/api/bids', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lot_id: lotId, amount })
+    })
+    const data = await res.json()
+    if (data.error) alert(data.error)
+    else loadLots()
+    setBidAmounts({ ...bidAmounts, [lotId]: '' })
   }
 
   return (
@@ -69,10 +84,26 @@ export default function App() {
           lots.map(lot => (
             <div key={lot.id} style={{ border: '1px solid #eee', borderRadius: 8, padding: 16, marginBottom: 12 }}>
               <strong>{lot.title}</strong>
-              <div style={{ fontSize: 14, color: '#555' }}>
+              <div style={{ fontSize: 14, color: '#555', margin: '4px 0' }}>
                 Current bid: ${(lot.current_bid / 100).toFixed(2)} · Ends {new Date(lot.ends_at * 1000).toLocaleString()}
               </div>
-              {lot.brand && <div style={{ fontSize: 13 }}>Brand: {lot.brand}</div>}
+              {lot.brand && <div style={{ fontSize: 13, marginBottom: 8 }}>Brand: {lot.brand}</div>}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Your bid ($)"
+                  value={bidAmounts[lot.id] || ''}
+                  onChange={e => setBidAmounts({ ...bidAmounts, [lot.id]: e.target.value })}
+                  style={{ padding: 8, flex: 1 }}
+                />
+                <button
+                  onClick={() => placeBid(lot.id)}
+                  style={{ padding: '8px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 4 }}
+                >
+                  Bid
+                </button>
+              </div>
             </div>
           ))
         )}
