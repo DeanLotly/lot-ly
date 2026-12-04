@@ -31,7 +31,7 @@ function Countdown({ endsAt }) {
   return <span>{time}</span>
 }
 
-function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, watched, onWatch }) {
+function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, watched, onWatch }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
   if (!lot) return null
@@ -72,7 +72,8 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, watched, onWatch 
           )}
           <div style={{ display: 'flex', gap: 10 }}>
             <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />
-            {lot.listing_type === 'fixed' ? (
+            <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14, marginBottom: 10 }}>Message seller</button>
+          {lot.listing_type === 'fixed' ? (
               <>
                 <button onClick={() => onPurchase && onPurchase(lot.id)} style={{ padding: '16px 24px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Buy</button>
                 <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ padding: '16px 20px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
@@ -204,6 +205,7 @@ export default function App() {
   const [myBids, setMyBids] = useState([])
   const [offers, setOffers] = useState([])
   const [orders, setOrders] = useState([])
+  const [messages, setMessages] = useState([])
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
   const [search, setSearch] = useState('')
@@ -226,6 +228,8 @@ export default function App() {
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
     const token = localStorage.getItem('lotly-token')
     if (token) {
+      fetch(API + '/api/messages', { headers: { Authorization: 'Bearer ' + token } })
+        .then(r => r.json()).then(d => setMessages(d.messages || [])).catch(() => {})
       fetch(API + '/api/orders', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setOrders(d.orders || [])).catch(() => {})
       fetch(API + '/api/offers', { headers: { Authorization: 'Bearer ' + token } })
@@ -263,6 +267,16 @@ export default function App() {
       localStorage.setItem('lotly-watch', JSON.stringify(next))
       return next
     })
+  }
+
+  const sendMessage = async (lot) => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) { setShowAuth(true); return }
+    const body = prompt('Message to seller:')
+    if (!body) return
+    await fetch(API + '/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lot.id, to_user: lot.seller_id, body }) })
+    setToast('Message sent')
+    setTimeout(() => setToast(''), 2000)
   }
 
   const placePurchase = async (lotId) => {
@@ -351,6 +365,17 @@ export default function App() {
             <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
           </div>
         )}
+        {tab === 'account' && user && messages.length > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Messages</div>
+            {messages.slice(0, 5).map(m => (
+              <div key={m.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
+                <div style={{ fontSize: 12, color: '#888' }}>{m.from_name || 'User'}</div>
+                <div style={{ fontSize: 14 }}>{m.body}</div>
+              </div>
+            ))}
+          </div>
+        )}
         {tab === 'account' && user && orders.length > 0 && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Sold</div>
@@ -419,7 +444,7 @@ export default function App() {
         ))}
       </div>
 
-      <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
+      <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
       {toast && <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowAuth(false)}>
