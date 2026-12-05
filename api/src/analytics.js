@@ -400,12 +400,24 @@ export const rollupDay = async (env, dayStart, includeDemo) => {
 export const rollupAnalytics = async (env, nowSec) => {
   const now = Number(nowSec) || Math.floor(Date.now() / 1000);
   const today = startOfUtcDay(now);
-  // Refresh today and yesterday (late confirms) for both demo modes; backfill up to 90 days if empty.
-  const have = await first(env, "SELECT COUNT(*) AS n FROM analytics_daily");
-  const oldest = have && have.n ? today - 2 * 86400 : today - 90 * 86400;
-  for (let t = oldest; t <= today; t += 86400) {
+  // Always refresh today and yesterday (late confirms) for both demo modes.
+  for (const t of [today - 86400, today]) {
     await rollupDay(env, t, false);
     await rollupDay(env, t, true);
+  }
+  // Backfill at most 10 older days per cron tick so a single run stays short.
+  const oldest = today - 90 * 86400;
+  let existing = [];
+  try {
+    existing = (await env.DB.prepare("SELECT DISTINCT day FROM analytics_daily WHERE include_demo = 0 AND day >= ?").bind(dayKey(oldest)).all()).results || [];
+  } catch (_e) { existing = []; }
+  const have = new Set(existing.map((r) => r.day));
+  let filled = 0;
+  for (let t = oldest; t < today - 86400 && filled < 10; t += 86400) {
+    if (have.has(dayKey(t))) continue;
+    await rollupDay(env, t, false);
+    await rollupDay(env, t, true);
+    filled++;
   }
 };
 

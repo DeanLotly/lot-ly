@@ -530,7 +530,6 @@ const runMaintenance = async (env, now) => {
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
   try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ }
   try { await backfillLotImageDims(env, now); } catch (_e) { /* image dims are best-effort */ }
-  try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
   try {
     await pollUspsShipments(env, now, {
       hooks: {
@@ -1323,7 +1322,10 @@ const listLots = async (env, url, userId = null) => {
 export default {
   async scheduled(_event, env, ctx) {
     const now = Math.floor(Date.now() / 1000);
-    try { await runMaintenance(env, now); } finally { drain(ctx); }
+    try {
+      await runMaintenance(env, now);
+      try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
+    } finally { drain(ctx); }
   },
   async fetch(request, env, ctx) {
     try {
