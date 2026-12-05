@@ -84,8 +84,8 @@ for (const l of data.listings) {
     ? now + 90 * 86400
     : now + Math.round((l.ends_in_hours || 48) * 3600);
   await query(
-    `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, ends_at, image_keys, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+    `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, ends_at, image_keys, status, created_at, color, material, measurements)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        seller_id = excluded.seller_id,
        title = excluded.title,
@@ -100,8 +100,11 @@ for (const l of data.listings) {
        current_bid = MAX(lots.current_bid, excluded.current_bid),
        ends_at = excluded.ends_at,
        image_keys = excluded.image_keys,
-       status = 'active'`,
-    [l.id, l.seller_id, l.title, l.description, l.brand || "", l.category, l.condition, l.size || "", l.shipping || "", l.listing_type, l.price, l.price, ends, l.image_keys, now]
+       status = 'active',
+       color = excluded.color,
+       material = excluded.material,
+       measurements = excluded.measurements`,
+    [l.id, l.seller_id, l.title, l.description, l.brand || "", l.category, l.condition, l.size || "", l.shipping || "", l.listing_type, l.price, l.price, ends, l.image_keys, now, l.color || "", l.material || "", l.measurements || ""]
   );
 }
 
