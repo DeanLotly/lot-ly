@@ -1617,9 +1617,9 @@ export default function App() {
         )}
         </Suspense>
         </div>
+      </div>
       </main>
         <SiteFooter onGo={go} />
-      </div>
 
       {phone && <nav className="tabbar" aria-label="Primary" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
         {['Home', 'Following', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
