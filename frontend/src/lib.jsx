@@ -974,7 +974,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   if (err) return <div style={{ padding: 24, color: '#888' }}>{err}</div>
   if (!data || !seller) return (
     <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px' }} aria-busy="true" aria-label="Loading shop">
-      <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 168 }}>
+      <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
         <div style={{ width: 88, height: 88, borderRadius: '50%', background: '#efe6d0', flexShrink: 0 }} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ height: 28, width: '40%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
@@ -1029,7 +1029,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   ].filter(Boolean)
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px', marginBottom: inBundleMode ? 200 : undefined }}>
-      <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee' }}>
+      <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
         <div style={{ width: 88, height: 88, borderRadius: '50%', overflow: 'hidden', background: '#efe6d0', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, fontWeight: 700, color: '#6b4f2a' }}>
           {avatarSrc ? <img src={avatarSrc} alt="" width={88} height={88} style={{ width: 88, height: 88, objectFit: 'cover', display: 'block' }} /> : initial}
         </div>
@@ -1064,7 +1064,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
           ) : null}
           {canBundle && !inBundleMode && tab === 'listings' ? <div style={{ marginTop: 10 }}><button type="button" onClick={startBundle} style={{ padding: '10px 16px', minHeight: 44, borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Shop bundle</button></div> : null}
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start', flex: narrow ? '1 1 100%' : '0 0 auto' }}>
           <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} />
           {!mine ? <button type="button" disabled={busy} onClick={follow} style={{ padding: '10px 14px', minHeight: 44, borderRadius: 10, border: 'none', background: seller.following ? '#eee' : '#111', color: seller.following ? '#111' : '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{seller.following ? 'Following' : 'Follow'}</button> : null}
           {!mine ? <button type="button" onClick={messageShop} style={{ padding: '10px 14px', minHeight: 44, borderRadius: 10, border: '1px solid #111', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Message</button> : null}
@@ -1262,7 +1262,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
     const desk = width >= 900
     return (
       <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'center', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }}>
-        <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desk ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : undefined, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desk ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           <div style={{ display: 'flex', flexDirection: desk ? 'row' : 'column', gap: desk ? 28 : 0, padding: desk ? 24 : 0, minHeight: desk ? 640 : undefined }}>
             <div style={{ flex: desk ? '1 1 48%' : 'none', width: desk ? '48%' : '100%' }}>
               <div style={{ width: '100%', height: desk ? 'min(64vh, 640px)' : (narrow ? 320 : 280), minHeight: desk ? 360 : undefined, background: '#f0ebe6', borderRadius: desk ? 16 : 0 }} />
@@ -1565,8 +1565,8 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
   )
 
   return (
-    <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'center', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }} onClick={onClose} onWheel={e => { if (e.target === e.currentTarget) e.preventDefault() }}>
-      <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desktop ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : undefined, display: 'flex', flexDirection: 'column', overflow: 'hidden', overscrollBehavior: 'contain' }} onClick={e => e.stopPropagation()}>
+    <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'flex-start', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }} onClick={onClose} onWheel={e => { if (e.target === e.currentTarget) e.preventDefault() }}>
+      <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desktop ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', display: 'flex', flexDirection: 'column', overflow: 'hidden', overscrollBehavior: 'contain' }} onClick={e => e.stopPropagation()}>
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
           <div style={{ display: 'flex', flexDirection: desktop ? 'row' : 'column', alignItems: 'flex-start', gap: desktop ? 28 : 0, padding: desktop ? 24 : 0 }}>
             <div style={{ flex: desktop ? '1 1 48%' : 'none', width: desktop ? '48%' : '100%', position: desktop ? 'sticky' : 'static', top: 0 }}>
