@@ -34,7 +34,7 @@ function HelpHome({ go }) {
       </ul>
 
       <h2 style={h2}>Bundles</h2>
-      <p style={p}>If a seller offers bundle discounts, you can pick several of their buy-now items (from their page or via “Shop bundle” on a listing). The discount is based on how many items you pick (for example 2+ at 10%, 3+ at 15%, 5+ at 20%, if the seller uses those tiers).</p>
+      <p style={p}>If a seller offers bundle discounts, you can pick several of their buy-now items (from their page or via “Shop bundle” on a listing). The discount is based on how many items you pick (for example 2+ at 10%, 3+ at 15%, 5+ at 20%, if the seller uses those tiers). You can check out the bundle at the discounted total, or send a Request bundle offer on the whole set through Messages (accept, counter, or decline, same as a single-item offer).</p>
       <p style={p}>A bundle is one order: one combined shipping charge (the seller's flat bundle rate, or the highest shipping among the items), and one Buyer Protection fee on the discounted subtotal. If any item sells or changes price before you confirm, the bundle doesn't go through.</p>
 
       <h2 style={h2}>Selling</h2>
