@@ -32,6 +32,7 @@ import {
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes } from "./e2e-admin.js";
 import { servePublic, isD1Failure } from "./snapshot.js";
+import { isLegacyHost, legacyHostAllows, bodyTooLarge, validImageKey, turnstileEnabled, verifyTurnstile, isQaRequest, TURNSTILE_ERROR } from "./abuse.js";
 import { handleAnalyticsRoutes, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
@@ -1180,8 +1181,8 @@ const listLots = async (env, url, userId = null) => {
   const q = url.searchParams;
   const requestedStatus = q.get("status") || "active";
   const status = ["active", "sold", "ended"].includes(requestedStatus) ? requestedStatus : "active";
-  const category = (q.get("category") || "").trim();
-  const sellerId = (q.get("seller_id") || q.get("seller") || "").trim();
+  const category = (q.get("category") || "").trim().slice(0, 60);
+  const sellerId = (q.get("seller_id") || q.get("seller") || "").trim().slice(0, 64);
   const conditions = parseMultiParam(q, "condition");
   const sizes = parseMultiParam(q, "size");
   const brands = parseMultiParam(q, "brand");
@@ -1189,12 +1190,12 @@ const listLots = async (env, url, userId = null) => {
   const materials = parseMultiParam(q, "material");
   let type = (q.get("type") || q.get("listing_type") || "").trim().toLowerCase();
   if (type === "buy_now" || type === "buynow" || type === "buy-now") type = "fixed";
-  const text = (q.get("q") || q.get("query") || "").trim();
+  const text = (q.get("q") || q.get("query") || "").trim().slice(0, 80);
   const requestedSort = (q.get("sort") || "newest").trim().toLowerCase();
   const minPrice = q.get("min_price") != null && q.get("min_price") !== "" ? parseInt(q.get("min_price"), 10) : null;
   const maxPrice = q.get("max_price") != null && q.get("max_price") !== "" ? parseInt(q.get("max_price"), 10) : null;
   const limit = Math.min(60, Math.max(1, parseInt(q.get("limit") || "24", 10) || 24));
-  let page = Math.max(1, parseInt(q.get("page") || "1", 10) || 1);
+  let page = Math.min(200, Math.max(1, parseInt(q.get("page") || "1", 10) || 1)); // deep OFFSETs read every skipped row
 
   const SORT = {
     newest: { sql: "l.created_at DESC, l.id DESC", col: "created_at", dir: "desc" },
@@ -1347,6 +1348,12 @@ const handleRequest = async (request, env, ctx) => {
     const url = new URL(request.url);
     const path = url.pathname;
     const cors = corsHeaders(request.headers.get("Origin"));
+    // The public workers.dev address bypasses the zone's WAF and rate limits, so it only serves what old emails and
+    // webhooks still point at. Everything else is reached through https://lot-ly.com/api (the site Worker guards it).
+    if (isLegacyHost(url.hostname) && !legacyHostAllows(request.method, path)) {
+      return Response.json({ error: "This address is no longer used for the app. Please use https://lot-ly.com." }, { status: 403, headers: cors });
+    }
+    if (bodyTooLarge(request, path)) return Response.json({ error: "That request is too large." }, { status: 413, headers: cors });
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const json = (data, status = 200, extraHeaders = {}) => Response.json(data, { status, headers: { ...cors, "Content-Type": "application/json", ...extraHeaders } });
     const PUBLIC_CATALOG_CACHE = { "Cache-Control": "public, max-age=45, s-maxage=45, stale-while-revalidate=180" };
@@ -1504,7 +1511,7 @@ const handleRequest = async (request, env, ctx) => {
     }
 
     if (path === "/api/config" && request.method === "GET") {
-      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ...stripePublicConfig(env) });
+      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ...stripePublicConfig(env), ...(turnstileEnabled(env) ? { turnstile_site_key: env.TURNSTILE_SITE_KEY } : {}) });
     }
     if (path === "/api/sitemap" && request.method === "GET") {
       return publicGet(600, async () => {
@@ -1560,6 +1567,7 @@ const handleRequest = async (request, env, ctx) => {
       const generic = json({ ok: true, message: "If that email has a Lot-ly account, a reset link is on its way." });
       try {
         const body = await readJson();
+        if (!isQaRequest(env, request) && !(await verifyTurnstile(env, body.turnstile_token, clientIp)).ok) return json({ error: TURNSTILE_ERROR, turnstile: true }, 400);
         const email = String(body.email || "").trim().toLowerCase();
         if (!email || email.length > 254 || !email.includes("@")) return generic;
         if (!(await rateAllow(env, `forgot:ip:${clientIp}`, 10, 3600, now))) return generic;
@@ -1668,6 +1676,8 @@ const handleRequest = async (request, env, ctx) => {
       try {
         if (!(await rateAllow(env, `register:ip:${clientIp}`, 8, 3600, now))) return tooMany();
         const body = await readJson();
+        // Bot check before any password hashing or database work (only when Turnstile keys are configured).
+        if (!isQaRequest(env, request) && !(await verifyTurnstile(env, body.turnstile_token, clientIp)).ok) return json({ error: TURNSTILE_ERROR, turnstile: true }, 400);
         const email = normalizeEmail(body.email);
         const password = typeof body.password === "string" ? body.password : "";
         const name = String(body.name || "").trim().slice(0, 80);
@@ -2655,7 +2665,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!sniffed) return json({ error: "Please upload a JPEG, PNG, WebP, or GIF image" }, 400);
         const dim = imageSize(buf);
         const key = crypto.randomUUID() + "." + sniffed.ext;
-        await env.IMAGES.put(key, buf, { httpMetadata: { contentType: sniffed.type } });
+        await env.IMAGES.put(key, buf, { httpMetadata: { contentType: sniffed.type, cacheControl: "public, max-age=31536000, immutable" } });
         if (dim) await recordImageMeta(env, key, dim, now);
         return json({ key, content_type: sniffed.type, width: dim && dim.width, height: dim && dim.height });
       } catch (e) {
@@ -2663,35 +2673,15 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
     if (path.startsWith("/api/image/")) {
-      const key = decodeURIComponent(path.replace("/api/image/", ""));
-      if (!key || key.includes("..")) return new Response("Not found", { status: 404, headers: cors });
-      const wantW = Math.min(1600, Math.max(0, parseInt(url.searchParams.get("w") || "0", 10) || 0));
+      let key = "";
+      try { key = decodeURIComponent(path.replace("/api/image/", "")); } catch (_e) { /* bad escape */ }
+      if (!validImageKey(key)) return new Response("Not found", { status: 404, headers: cors });
       const imgHeaders = (ctype) => ({ ...cors, "Content-Type": ctype, "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'none'; sandbox" });
-      // Serve a cached resized variant when the client asked for a thumbnail width.
-      const thumbKey = wantW ? `${key}__w${wantW}` : null;
-      if (thumbKey) {
-        const cached = await env.IMAGES.get(thumbKey);
-        if (cached) return new Response(cached.body, { headers: imgHeaders(cached.httpMetadata?.contentType || "image/jpeg") });
-      }
+      // The original is served for every ?w= size: no resize variants (the old resize path re-fetched this URL, a second
+      // Worker request per image, and Cloudflare Images transformations are billed per unique image). Keys are immutable.
       const obj = await env.IMAGES.get(key);
       if (!obj) return new Response("Not found", { status: 404, headers: cors });
-      const ctype = obj.httpMetadata?.contentType || "image/jpeg";
-      if (!wantW || url.searchParams.get("orig") === "1") {
-        return new Response(obj.body, { headers: imgHeaders(ctype) });
-      }
-      // Try Cloudflare Image Resizing when it is enabled on the account; otherwise fall back to the original.
-      try {
-        const origin = new URL(request.url);
-        origin.search = "orig=1";
-        const resized = await fetch(origin.toString(), { cf: { image: { width: wantW, height: wantW, fit: "scale-down", quality: 70, format: "auto" } } });
-        if (resized.ok && (resized.headers.get("content-type") || "").startsWith("image/")) {
-          const buf = await resized.arrayBuffer();
-          const outType = resized.headers.get("content-type") || "image/jpeg";
-          try { await env.IMAGES.put(thumbKey, buf, { httpMetadata: { contentType: outType } }); } catch (_e) { /* cache is best-effort */ }
-          return new Response(buf, { headers: imgHeaders(outType) });
-        }
-      } catch (_e) { /* Image Resizing may not be enabled */ }
-      return new Response(obj.body, { headers: imgHeaders(ctype) });
+      return new Response(obj.body, { headers: imgHeaders(obj.httpMetadata?.contentType || "image/jpeg") });
     }
     if (path === "/api/my-bids" && request.method === "GET") {
       const userId = await userIdFromRequest();
