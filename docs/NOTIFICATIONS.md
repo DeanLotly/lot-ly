@@ -16,7 +16,10 @@ Lot-ly has an in-app notification center only (no email, SMS, or push). Events a
 | `offer_received` | buyer sends an offer | `/account/offers` |
 | `offer_accepted` | seller accepts | `/account/orders` |
 | `offer_declined` | seller declines | `/account/offers` |
-| `offer_countered` | reserved (no counter-offer action yet) | `/account/offers` |
+| `offer_countered` | the other party counters a pending offer | `/account/offers` |
+| `offer_expired` | a pending offer or counter hit the 48-hour limit | `/account/offers` |
+| `saved_search_match` | a new or relisted lot matches a saved search | `/item/:id` |
+| `price_drop` | a favorited fixed-price listing was lowered | `/item/:id` |
 | `item_sold` | buy-now, accepted offer, or auction sale (seller) | `/account/orders` |
 | `order_shipped` / `order_delivered` | order tracking | `/account/orders` |
 | `order_confirmed` | buyer confirms or auto-confirm after the claim window | `/account/orders` |
@@ -45,3 +48,11 @@ Each row has `event_key` unique per `user_id`. Inserts use `INSERT OR IGNORE`. C
 - `review_received:{reviewId}`
 
 `GET /api/notifications` (and other read paths already in the maintenance list) runs the same auction-close / auto-confirm maintenance as other routes, so the badge stays current.
+
+
+## Negotiation and alerts (Feature 11)
+
+- Offers form a chain per listing + buyer (cap 3 rounds). Either the buyer or the seller can accept, decline, or counter when it is their turn. Offers expire 48 hours after the last round (lazy on offer reads + the same cron/maintenance as auction close). Accepting any round creates an `awaiting_checkout` order; other pending offers on that lot are auto-declined.
+- Optional `lots.min_offer_cents`: offers below the threshold are auto-declined and not sent to the seller.
+- Saved searches: `GET`/`POST /api/saved-searches`, `PUT`/`DELETE /api/saved-searches/:id`. Matching uses the same filters as `GET /api/lots`. Notifications are idempotent on `saved_search_match:{searchId}:{lotId}`.
+- Price drops: `PUT /api/lots/:id` (seller, active lots only). Lowering a fixed price notifies favoriters (`price_drop:{lotId}:{newPrice}`) and sets `previous_price` / `price_dropped_at` for a 7-day badge.

@@ -42,6 +42,7 @@ CREATE INDEX idx_bids_lot ON bids(lot_id, created_at DESC);
 -- users: password_hash, name, balance, is_admin, is_demo
 -- sessions, offers, messages (kind: user|system), orders (shipping + address snapshot, awaiting_checkout), claims, reviews, follows, favorites, addresses, reports, blocks: see api/migrations/
 -- notifications + notification_prefs: see api/migrations/0011_notifications.sql and docs/NOTIFICATIONS.md
+-- offers negotiation (chain/round/expiry), lots.min_offer_cents/previous_price/price_dropped_at, saved_searches: see api/migrations/0012_negotiation_alerts.sql
 -- SHOW_DEMO Worker var hides demo sellers/listings/reviews site-wide when false
 -- Demo catalog: scripts/seed-listings.mjs (idempotent; no passwords in the repo)
 -- Browse: GET /api/lots filters + pagination; public GET /api/lots/:id and /api/sellers/:id; SPA routes + OG rewrite on the site Worker

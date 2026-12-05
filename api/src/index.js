@@ -7,7 +7,8 @@ const moneyText = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : e));
 
 const NOTIFY_TYPES = [
-  "offer_received", "offer_accepted", "offer_declined", "offer_countered",
+  "offer_received", "offer_accepted", "offer_declined", "offer_countered", "offer_expired",
+  "saved_search_match", "price_drop",
   "item_sold", "order_shipped", "order_delivered", "order_confirmed",
   "auction_won", "auction_outbid", "auction_ended",
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
@@ -287,7 +288,161 @@ const closeExpiredAuctions = async (env, now) => {
 const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   await autoConfirmDue(env, now);
+  await expireOffers(env, now);
 };
+
+const OFFER_TTL = 48 * 3600;
+const OFFER_MAX_ROUNDS = 3;
+const PRICE_DROP_WINDOW = 7 * 86400;
+const SAVED_SEARCH_LIMIT = 30;
+
+const parseMinOffer = (body) => {
+  if (!body || typeof body !== "object") return null;
+  if (body.min_offer_cents != null && body.min_offer_cents !== "") {
+    const n = parseInt(body.min_offer_cents, 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  if (body.min_offer != null && body.min_offer !== "") {
+    const n = Math.round(parseFloat(body.min_offer) * 100);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  return null;
+};
+
+const escapeLikeSafe = (s) => String(s || "").replace(/[\\%_]/g, (ch) => "\\" + ch);
+
+const lotMatchesSavedFilters = (lot, filters) => {
+  const f = filters && typeof filters === "object" ? filters : {};
+  if (f.category && f.category !== "All" && String(lot.category || "") !== String(f.category)) return false;
+  if (f.condition && String(lot.condition || "").toLowerCase() !== String(f.condition).toLowerCase()) return false;
+  if (f.size && String(lot.size || "").trim().toLowerCase() !== String(f.size).trim().toLowerCase()) return false;
+  if (f.brand) {
+    const hay = String(lot.brand || "").toLowerCase();
+    if (!hay.includes(String(f.brand).toLowerCase())) return false;
+  }
+  const type = String(f.type || f.listing_type || "").toLowerCase();
+  const lt = String(lot.listing_type || "auction");
+  if (type === "fixed" && lt !== "fixed") return false;
+  if ((type === "auction" || type === "bid") && lt === "fixed") return false;
+  const price = Number(lot.current_bid) || 0;
+  const minP = f.min_price != null && f.min_price !== "" ? parseInt(f.min_price, 10) : null;
+  const maxP = f.max_price != null && f.max_price !== "" ? parseInt(f.max_price, 10) : null;
+  if (minP != null && !Number.isNaN(minP) && price < minP) return false;
+  if (maxP != null && !Number.isNaN(maxP) && price > maxP) return false;
+  const text = String(f.q || f.query || "").trim().toLowerCase();
+  if (text) {
+    const blob = [lot.title, lot.description, lot.brand].map((x) => String(x || "").toLowerCase()).join(" ");
+    if (!blob.includes(text)) return false;
+  }
+  return true;
+};
+
+const notifySavedSearchMatches = async (env, now, lot) => {
+  try {
+    if (!lot || !lot.id) return;
+    if (lot.status && lot.status !== "active") return;
+    if (!showDemo(env) && (await isDemoSeller(env, lot.seller_id))) return;
+    const { results } = await env.DB.prepare("SELECT id, user_id, name, filters FROM saved_searches LIMIT 500").all();
+    for (const s of results || []) {
+      if (s.user_id === lot.seller_id) continue;
+      if (await blockedPair(env, s.user_id, lot.seller_id)) continue;
+      let filters = {};
+      try { filters = JSON.parse(s.filters || "{}"); } catch { filters = {}; }
+      if (!lotMatchesSavedFilters(lot, filters)) continue;
+      await notify(env, now, {
+        userId: s.user_id, actorId: lot.seller_id, type: "saved_search_match",
+        title: "New listing matches your search",
+        body: `${lot.title || "A new listing"} matches “${s.name}”.`,
+        link: "/item/" + encodeURIComponent(lot.id),
+        entityType: "lot", entityId: lot.id, eventKey: `saved_search_match:${s.id}:${lot.id}`,
+      });
+    }
+  } catch (_e) { /* don't fail the listing write */ }
+};
+
+const expireOffers = async (env, now) => {
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, l.seller_id, l.title FROM offers o JOIN lots l ON l.id = o.lot_id
+     WHERE o.status = 'pending' AND o.expires_at IS NOT NULL AND o.expires_at <= ? LIMIT 50`
+  ).bind(now).all();
+  for (const o of results || []) {
+    const r = await env.DB.prepare("UPDATE offers SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, o.id).run();
+    if (!(r && r.meta && r.meta.changes)) continue;
+    const title = o.title || "a listing";
+    const body = `The offer of ${moneyText(o.amount)} on ${title} expired after 48 hours.`;
+    for (const uid of [o.buyer_id, o.seller_id]) {
+      await notify(env, now, {
+        userId: uid, type: "offer_expired", title: "Offer expired", body,
+        link: "/account/offers", entityType: "offer", entityId: o.id, eventKey: `offer_expired:${o.id}`,
+      });
+    }
+  }
+};
+
+const declineOtherPendingOffers = async (env, now, lotId, exceptId, lotTitle) => {
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, l.seller_id, l.title FROM offers o JOIN lots l ON l.id = o.lot_id
+     WHERE o.lot_id = ? AND o.status = 'pending' AND o.id != ?`
+  ).bind(lotId, exceptId || "").all();
+  for (const o of results || []) {
+    const r = await env.DB.prepare("UPDATE offers SET status = 'declined', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, o.id).run();
+    if (!(r && r.meta && r.meta.changes)) continue;
+    await notify(env, now, {
+      userId: o.buyer_id, actorId: o.seller_id, type: "offer_declined",
+      title: "Your offer was declined",
+      body: `${o.title || lotTitle || "This item"} sold, so your offer of ${moneyText(o.amount)} was automatically declined.`,
+      link: "/account/offers", entityType: "offer", entityId: o.id, eventKey: `offer_declined:${o.id}:sold`,
+    });
+  }
+};
+
+const offerRoleOf = (offer, userId) => {
+  if (!userId) return null;
+  if (userId === offer.seller_id) return "seller";
+  if (userId === offer.buyer_id) return "buyer";
+  return null;
+};
+
+const offerCanRespond = (offer, userId, now) => {
+  if (!offer || offer.status !== "pending") return false;
+  if (offer.expires_at && Number(offer.expires_at) <= now) return false;
+  const role = offerRoleOf(offer, userId);
+  if (!role) return false;
+  const last = offer.from_role || "buyer";
+  return role !== last;
+};
+
+const shapeOffer = (o, userId, now) => {
+  const can = offerCanRespond(o, userId, now);
+  const round = Number(o.round) || 1;
+  return {
+    ...o,
+    from_role: o.from_role || "buyer",
+    chain_id: o.chain_id || o.id,
+    round,
+    can_accept: can,
+    can_decline: can,
+    can_counter: can && round < OFFER_MAX_ROUNDS,
+    expired: o.status === "expired" || !!(o.status === "pending" && o.expires_at && Number(o.expires_at) <= now),
+  };
+};
+
+const notifyPriceDropFavoriters = async (env, now, lot, oldPrice, newPrice) => {
+  try {
+    const { results } = await env.DB.prepare("SELECT user_id FROM favorites WHERE lot_id = ?").bind(lot.id).all();
+    for (const row of results || []) {
+      if (!row.user_id || row.user_id === lot.seller_id) continue;
+      await notify(env, now, {
+        userId: row.user_id, actorId: lot.seller_id, type: "price_drop",
+        title: "Price dropped",
+        body: `${lot.title || "A listing you favorited"} dropped from ${moneyText(oldPrice)} to ${moneyText(newPrice)}.`,
+        link: "/item/" + encodeURIComponent(lot.id),
+        entityType: "lot", entityId: lot.id, eventKey: `price_drop:${lot.id}:${newPrice}`,
+      });
+    }
+  } catch (_e) { /* ignore */ }
+};
+
 
 const canRelistLot = async (env, lot) => {
   if (!lot) return false;
@@ -512,7 +667,7 @@ export default {
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications)/.test(path)) await runMaintenance(env, now);
+    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications|offers|saved-searches)/.test(path)) await runMaintenance(env, now);
 
     if (path === "/api/config" && request.method === "GET") {
       return json({ show_demo: showDemo(env) });
@@ -577,6 +732,100 @@ export default {
       if (viewer && await blockedPair(env, viewer, lot.seller_id)) return json({ error: "Listing not found" }, 404);
       return json({ lot, show_demo: showDemo(env) });
     }
+    if (path.match(/^\/api\/lots\/[^/]+$/) && (request.method === "PUT" || request.method === "PATCH")) {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to edit a listing" }, 401);
+        const lotId = path.split("/")[3];
+        const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
+        if (!lot) return json({ error: "Listing not found" }, 404);
+        if (lot.seller_id !== userId) return json({ error: "Only the seller can edit this listing" }, 403);
+        if (lot.status !== "active") return json({ error: "Only active listings can be edited" }, 409);
+        const body = await request.json().catch(() => ({}));
+        const sets = [];
+        const binds = [];
+        const str = (key, col, max) => {
+          if (body[key] == null) return;
+          sets.push(col + " = ?");
+          binds.push(String(body[key]).trim().slice(0, max));
+        };
+        str("title", "title", 120);
+        str("description", "description", 4000);
+        str("brand", "brand", 80);
+        str("category", "category", 40);
+        str("condition", "condition", 40);
+        str("size", "size", 40);
+        str("shipping", "shipping", 200);
+        if (body.image_key != null || body.image_keys != null) {
+          sets.push("image_keys = ?");
+          binds.push(String(body.image_keys || body.image_key || "").slice(0, 2000));
+        }
+        if (body.shipping_type != null || body.shipping_method != null) {
+          let shippingType = String(body.shipping_type || body.shipping_method || "flat").toLowerCase();
+          if (!["flat", "free", "pickup"].includes(shippingType)) shippingType = "flat";
+          sets.push("shipping_type = ?");
+          binds.push(shippingType);
+          if (shippingType !== "flat") { sets.push("shipping_cents = ?"); binds.push(0); }
+        }
+        if (body.shipping_cents != null || body.shipping_cost != null) {
+          const cents = body.shipping_cents != null ? Math.max(0, parseInt(body.shipping_cents, 10) || 0) : Math.max(0, Math.round((parseFloat(body.shipping_cost) || 0) * 100));
+          sets.push("shipping_cents = ?");
+          binds.push(cents);
+        }
+        if (Object.prototype.hasOwnProperty.call(body, "min_offer") || Object.prototype.hasOwnProperty.call(body, "min_offer_cents")) {
+          if (lot.listing_type !== "fixed") return json({ error: "A minimum offer can only be set on buy-now listings" }, 400);
+          sets.push("min_offer_cents = ?");
+          binds.push(parseMinOffer(body));
+        }
+        let priceDropped = false;
+        let oldPrice = Number(lot.current_bid) || 0;
+        let newPrice = oldPrice;
+        let parsedPrice = null;
+        if (body.starting_bid != null && body.starting_bid !== "") parsedPrice = Math.round(Number(body.starting_bid));
+        else if (body.current_bid != null && body.current_bid !== "" && body.price == null) parsedPrice = Math.round(Number(body.current_bid));
+        else if (body.price != null && body.price !== "") parsedPrice = Math.round(parseFloat(body.price) * 100);
+        if (parsedPrice != null) {
+          if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) return json({ error: "Enter a valid price" }, 400);
+          if (lot.listing_type !== "fixed") {
+            const bidCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM bids WHERE lot_id = ?").bind(lot.id).first();
+            if ((bidCount && bidCount.n) || (Number(lot.current_bid) || 0) !== (Number(lot.starting_bid) || 0)) {
+              return json({ error: "You can't change the price of an auction that already has bids" }, 409);
+            }
+            sets.push("starting_bid = ?"); binds.push(parsedPrice);
+            sets.push("current_bid = ?"); binds.push(parsedPrice);
+          } else {
+            newPrice = parsedPrice;
+            sets.push("starting_bid = ?"); binds.push(parsedPrice);
+            sets.push("current_bid = ?"); binds.push(parsedPrice);
+            if (newPrice < oldPrice) {
+              priceDropped = true;
+              sets.push("previous_price = ?"); binds.push(oldPrice);
+              sets.push("price_dropped_at = ?"); binds.push(now);
+            } else {
+              const prev = Number(lot.previous_price) || 0;
+              if (!prev || newPrice >= prev) {
+                sets.push("previous_price = ?"); binds.push(null);
+                sets.push("price_dropped_at = ?"); binds.push(null);
+              }
+            }
+          }
+        }
+        if (!sets.length) return json({ error: "No changes" }, 400);
+        if (body.title != null && !String(body.title).trim()) return json({ error: "Title is required" }, 400);
+        const updated = await env.DB.prepare("UPDATE lots SET " + sets.join(", ") + " WHERE id = ? AND seller_id = ? AND status = 'active'").bind(...binds, lot.id, userId).run();
+        if (!updated.meta.changes) return json({ error: "Listing could not be updated" }, 409);
+        const fresh = await env.DB.prepare(`
+          SELECT ${LOT_SELECT},
+            EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited
+          FROM lots l LEFT JOIN users u ON u.id = l.seller_id
+          WHERE l.id = ?
+        `).bind(userId, lot.id).first();
+        if (priceDropped && fresh) await notifyPriceDropFavoriters(env, now, fresh, oldPrice, newPrice);
+        return json({ lot: fresh, price_dropped: priceDropped });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       const sellerId = decodeURIComponent(path.split("/")[3]);
       const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at FROM users WHERE id = ?").bind(sellerId).first();
@@ -628,7 +877,10 @@ export default {
         let shippingType = String(body.shipping_type || body.shipping_method || "flat").toLowerCase();
         if (!["flat", "free", "pickup"].includes(shippingType)) shippingType = "flat";
         const shippingCents = shippingType === "flat" ? Math.max(0, parseInt(body.shipping_cents, 10) || Math.round((parseFloat(body.shipping_cost) || 0) * 100)) : 0;
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, body.image_key || null).run();
+        const minOffer = listingType === "fixed" ? parseMinOffer(body) : null;
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, body.image_key || null, minOffer).run();
+        const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
+        if (createdLot) await notifySavedSearchMatches(env, now, createdLot);
         return json({ id, status: "created" });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -682,6 +934,8 @@ export default {
             const again = await env.DB.prepare("SELECT relisted_to FROM lots WHERE id = ?").bind(lot.id).first();
             return json({ error: "This listing was already relisted", relisted_to: again && again.relisted_to }, 409);
           }
+          const relistedLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
+          if (relistedLot) await notifySavedSearchMatches(env, now, relistedLot);
           return json({ id, status: "relisted", relisted_from: lot.id });
         } catch (e) {
           return json({ error: e.message }, 400);
@@ -741,44 +995,67 @@ export default {
     }
     if (path === "/api/offers" && request.method === "POST") {
       try {
-        const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        if (!token) return json({ error: "Sign in to make an offer" }, 401);
-        const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-        if (!session) return json({ error: "Invalid session" }, 401);
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to make an offer" }, 401);
         const body = await request.json();
         const amount = Math.round(parseFloat(body.amount) * 100);
+        if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter a valid offer amount" }, 400);
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
         if (!lot) return json({ error: "Lot not found" }, 404);
-        if (lot.seller_id === session.user_id) return json({ error: "You can't offer on your own listing" }, 400);
-        if (await blockedPair(env, session.user_id, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
-        if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, session.user_id))) return json({ error: DEMO_SALE_MSG }, 409);
+        if (lot.seller_id === userId) return json({ error: "You can't offer on your own listing" }, 400);
+        if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
         if (lot.listing_type !== "fixed") return json({ error: "Offers only on fixed price listings" }, 400);
         if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
         if (amount >= lot.current_bid) return json({ error: "Offer must be below the price" }, 400);
+        const existing = await env.DB.prepare(
+          "SELECT * FROM offers WHERE lot_id = ? AND buyer_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1"
+        ).bind(lot.id, userId).first();
+        if (existing) return json({ error: "You already have a pending offer on this listing. Wait for a response, or counter from Offers.", offer_id: existing.id }, 409);
+        const minOffer = parseInt(lot.min_offer_cents, 10) || 0;
         const id = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO offers (id, lot_id, buyer_id, amount) VALUES (?, ?, ?, ?)").bind(id, body.lot_id, session.user_id, amount).run();
+        const expires = now + OFFER_TTL;
+        if (minOffer && amount < minOffer) {
+          await env.DB.prepare(
+            `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at)
+             VALUES (?, ?, ?, ?, 'declined', ?, ?, 1, NULL, 'buyer', ?, ?)`
+          ).bind(id, lot.id, userId, amount, now, id, now, now).run();
+          return json({ error: `This seller's minimum offer is ${moneyText(minOffer)}.`, status: "auto_declined", min_offer_cents: minOffer, id }, 409);
+        }
+        await env.DB.prepare(
+          `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at)
+           VALUES (?, ?, ?, ?, 'pending', ?, ?, 1, NULL, 'buyer', ?, ?)`
+        ).bind(id, lot.id, userId, amount, now, id, expires, now).run();
         await notify(env, now, {
-          userId: lot.seller_id, actorId: session.user_id, type: "offer_received",
+          userId: lot.seller_id, actorId: userId, type: "offer_received",
           title: "New offer", body: `Someone offered ${moneyText(amount)} on ${lot.title || "your listing"}.`,
           link: "/account/offers", entityType: "offer", entityId: id, eventKey: `offer_received:${id}`,
         });
-        return json({ status: "offer sent", id });
+        return json({ status: "offer sent", id, expires_at: expires, chain_id: id, round: 1 });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
     }
     if (path === "/api/offers" && request.method === "GET") {
-      const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-      if (!token) return json({ offers: [] });
-      const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-      if (!session) return json({ offers: [] });
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ offers: [] });
+      await expireOffers(env, now);
+      const lotFilter = (url.searchParams.get("lot_id") || "").trim();
+      const where = lotFilter
+        ? "WHERE (o.buyer_id = ? OR l.seller_id = ?) AND o.lot_id = ?"
+        : "WHERE o.buyer_id = ? OR l.seller_id = ?";
+      const binds = lotFilter ? [userId, userId, lotFilter] : [userId, userId];
       const { results } = await env.DB.prepare(`
-        SELECT o.*, l.title, l.image_keys FROM offers o
+        SELECT o.*, l.title, l.image_keys, l.current_bid AS list_price, l.min_offer_cents, l.seller_id, l.status AS lot_status,
+          bu.name AS buyer_name, su.name AS seller_name
+        FROM offers o
         JOIN lots l ON l.id = o.lot_id
-        WHERE o.buyer_id = ? OR l.seller_id = ?
+        LEFT JOIN users bu ON bu.id = o.buyer_id
+        LEFT JOIN users su ON su.id = l.seller_id
+        ${where}
         ORDER BY o.created_at DESC
-      `).bind(session.user_id, session.user_id).all();
-      return json({ offers: results });
+      `).bind(...binds).all();
+      return json({ offers: (results || []).map((o) => shapeOffer(o, userId, now)), max_rounds: OFFER_MAX_ROUNDS, ttl_seconds: OFFER_TTL });
     }
     if (path === "/api/bids" && request.method === "POST") {
       try {
@@ -1278,31 +1555,82 @@ export default {
     }
     if (path === "/api/offers/respond" && request.method === "POST") {
       try {
-        const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        if (!token) return json({ error: "Sign in" }, 401);
-        const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-        if (!session) return json({ error: "Invalid session" }, 401);
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        await expireOffers(env, now);
         const body = await request.json();
-        const offer = await env.DB.prepare("SELECT o.*, l.seller_id FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?").bind(body.offer_id).first();
-        if (!offer || offer.seller_id !== session.user_id) return json({ error: "Not your offer to respond to" }, 403);
-        if (body.action !== "accepted" && body.action !== "declined") return json({ error: "Invalid action" }, 400);
+        const offer = await env.DB.prepare(
+          "SELECT o.*, l.seller_id, l.title, l.current_bid AS list_price, l.min_offer_cents, l.status AS lot_status, l.listing_type FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
+        ).bind(body.offer_id).first();
+        if (!offer) return json({ error: "Offer not found" }, 404);
+        const role = offerRoleOf(offer, userId);
+        if (!role) return json({ error: "Not your offer" }, 403);
+        const action = String(body.action || "");
+        if (!["accepted", "declined", "countered", "counter"].includes(action)) return json({ error: "Invalid action" }, 400);
+        const isCounter = action === "countered" || action === "counter";
         if (offer.status !== "pending") return json({ error: `Offer already ${offer.status}` }, 409);
-        if (body.action === "accepted") {
+        if (offer.expires_at && offer.expires_at <= now) {
+          await expireOffers(env, now);
+          return json({ error: "This offer has expired" }, 409);
+        }
+        if (!offerCanRespond(offer, userId, now)) return json({ error: "Waiting for the other person to respond" }, 403);
+
+        if (isCounter) {
+          const amount = Math.round(parseFloat(body.amount) * 100);
+          if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter a valid counter-offer amount" }, 400);
+          if (offer.lot_status !== "active") return json({ error: "Lot is no longer available" }, 409);
+          if (amount >= (offer.list_price || 0)) return json({ error: "Counter-offer must be below the listing price" }, 400);
+          if (amount === offer.amount) return json({ error: "Counter-offer must be a different amount" }, 400);
+          const round = Number(offer.round) || 1;
+          if (round >= OFFER_MAX_ROUNDS) return json({ error: `This negotiation has reached the ${OFFER_MAX_ROUNDS}-round limit. You can accept or decline.` }, 409);
+          const minOffer = parseInt(offer.min_offer_cents, 10) || 0;
+          if (role === "buyer" && minOffer && amount < minOffer) {
+            return json({ error: `This seller's minimum offer is ${moneyText(minOffer)}.`, min_offer_cents: minOffer }, 409);
+          }
+          const moved = await env.DB.prepare("UPDATE offers SET status = 'countered', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
+          if (!moved.meta.changes) return json({ error: "This offer was already updated" }, 409);
+          const newId = crypto.randomUUID();
+          const expires = now + OFFER_TTL;
+          const chainId = offer.chain_id || offer.id;
+          await env.DB.prepare(
+            `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at)
+             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(newId, offer.lot_id, offer.buyer_id, amount, now, chainId, round + 1, offer.id, role, expires, now).run();
+          const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
+          await notify(env, now, {
+            userId: otherId, actorId: userId, type: "offer_countered",
+            title: "Counter-offer",
+            body: `${role === "seller" ? "The seller" : "The buyer"} countered at ${moneyText(amount)} on ${offer.title || "a listing"} (previously ${moneyText(offer.amount)}).`,
+            link: "/account/offers", entityType: "offer", entityId: newId, eventKey: `offer_countered:${newId}`,
+          });
+          const fresh = await env.DB.prepare(
+            "SELECT o.*, l.title, l.image_keys, l.current_bid AS list_price, l.min_offer_cents, l.seller_id, l.status AS lot_status FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
+          ).bind(newId).first();
+          return json({ status: "countered", id: newId, offer: shapeOffer(fresh, userId, now) });
+        }
+
+        if (action === "accepted") {
+          if (offer.lot_status !== "active") return json({ error: "Lot is no longer available" }, 409);
           const sold = await env.DB.prepare("UPDATE lots SET status = 'sold', current_bid = ? WHERE id = ? AND status = 'active'").bind(offer.amount, offer.lot_id).run();
           if (!sold.meta.changes) return json({ error: "Lot is no longer available" }, 409);
-        }
-        await env.DB.prepare("UPDATE offers SET status = ? WHERE id = ?").bind(body.action, body.offer_id).run();
-        if (body.action === "accepted") {
+          const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
+          if (!accepted.meta.changes) {
+            await env.DB.prepare("UPDATE lots SET status = 'active', current_bid = ? WHERE id = ? AND status = 'sold'").bind(offer.list_price, offer.lot_id).run();
+            return json({ error: "This offer was already updated" }, 409);
+          }
           const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(offer.lot_id).first();
           const order = await createOrder(env, now, { lot, buyerId: offer.buyer_id, amount: offer.amount, source: "offer" });
-          const title = (lot && lot.title) || "the listing";
+          await declineOtherPendingOffers(env, now, offer.lot_id, offer.id, offer.title);
+          const title = (lot && lot.title) || offer.title || "the listing";
+          const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
           await notify(env, now, {
-            userId: offer.buyer_id, actorId: session.user_id, type: "offer_accepted",
-            title: "Your offer was accepted", body: `Your offer of ${moneyText(offer.amount)} on ${title} was accepted. Complete checkout so the seller can ship.`,
+            userId: otherId, actorId: userId, type: "offer_accepted",
+            title: "Offer accepted",
+            body: `The ${moneyText(offer.amount)} offer on ${title} was accepted. Complete checkout so the seller can ship.`,
             link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `offer_accepted:${offer.id}`,
           });
           await notify(env, now, {
-            userId: offer.buyer_id, actorId: session.user_id, type: "checkout_needed",
+            userId: offer.buyer_id, actorId: offer.seller_id, type: "checkout_needed",
             title: "Complete checkout", body: `Add a shipping address for ${title}.`,
             link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `checkout_needed:${order.id}`,
           });
@@ -1311,14 +1639,19 @@ export default {
             title: "Your item sold", body: `${title} sold by accepted offer for ${moneyText(offer.amount)}. You can ship after the buyer checks out.`,
             link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
           });
-          return json({ status: body.action, order_id: order.id });
+          return json({ status: "accepted", order_id: order.id });
         }
+
+        const declined = await env.DB.prepare("UPDATE offers SET status = 'declined', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
+        if (!declined.meta.changes) return json({ error: "This offer was already updated" }, 409);
+        const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
         await notify(env, now, {
-          userId: offer.buyer_id, actorId: session.user_id, type: "offer_declined",
-          title: "Your offer was declined", body: "The seller declined your offer.",
+          userId: otherId, actorId: userId, type: "offer_declined",
+          title: "Offer declined",
+          body: `The ${moneyText(offer.amount)} offer on ${offer.title || "a listing"} was declined.`,
           link: "/account/offers", entityType: "offer", entityId: offer.id, eventKey: `offer_declined:${offer.id}`,
         });
-        return json({ status: body.action });
+        return json({ status: "declined" });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -1360,6 +1693,7 @@ export default {
         title: "Your item sold", body: `${lot.title || "Your listing"} sold for ${moneyText(itemPrice)}.`,
         link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
       });
+      await declineOtherPendingOffers(env, now, lot.id, null, lot.title);
       return json({ status: "purchased", order_id: order.id, itemPrice, ...quote, address });
     };
 
@@ -1777,6 +2111,64 @@ export default {
           unread_count: (unreadRow && unreadRow.n) || 0,
           total, limit, page, has_more, next_page: has_more ? page + 1 : null,
         });
+      }
+    }
+
+
+    // ---- Saved searches ----
+    {
+      const sm = path.match(/^\/api\/saved-searches(?:\/([^/]+))?$/);
+      if (sm) {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const searchId = sm[1] ? decodeURIComponent(sm[1]) : null;
+        const cleanFilters = (raw) => {
+          const src = raw && typeof raw === "object" ? (raw.filters || raw) : {};
+          const out = {};
+          for (const k of ["q", "category", "min_price", "max_price", "condition", "size", "brand", "type", "sort"]) {
+            if (src[k] != null && String(src[k]).trim() !== "" && !(k === "sort" && src[k] === "newest") && !(k === "category" && (src[k] === "All" || src[k] === ""))) {
+              out[k] = String(src[k]).trim().slice(0, 80);
+            }
+          }
+          return out;
+        };
+        if (!searchId && request.method === "GET") {
+          const { results } = await env.DB.prepare("SELECT id, name, filters, created_at, updated_at FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC LIMIT 50").bind(userId).all();
+          const searches = (results || []).map((r) => {
+            let filters = {};
+            try { filters = JSON.parse(r.filters || "{}"); } catch { filters = {}; }
+            return { ...r, filters };
+          });
+          return json({ searches });
+        }
+        if (!searchId && request.method === "POST") {
+          const body = await request.json().catch(() => ({}));
+          const name = String(body.name || "").trim().slice(0, 80) || "Saved search";
+          const filters = cleanFilters(body);
+          const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM saved_searches WHERE user_id = ?").bind(userId).first();
+          if (n && n.n >= SAVED_SEARCH_LIMIT) return json({ error: `You can save up to ${SAVED_SEARCH_LIMIT} searches` }, 409);
+          const id = crypto.randomUUID();
+          await env.DB.prepare("INSERT INTO saved_searches (id, user_id, name, filters, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, userId, name, JSON.stringify(filters), now, now).run();
+          return json({ search: { id, name, filters, created_at: now } }, 201);
+        }
+        if (searchId && (request.method === "PUT" || request.method === "PATCH")) {
+          const row = await env.DB.prepare("SELECT * FROM saved_searches WHERE id = ? AND user_id = ?").bind(searchId, userId).first();
+          if (!row) return json({ error: "Saved search not found" }, 404);
+          const body = await request.json().catch(() => ({}));
+          let name = row.name;
+          let filters;
+          try { filters = JSON.parse(row.filters || "{}"); } catch { filters = {}; }
+          if (body.name != null) name = String(body.name).trim().slice(0, 80) || name;
+          if (body.filters != null || body.q != null || body.category != null) filters = { ...filters, ...cleanFilters(body) };
+          await env.DB.prepare("UPDATE saved_searches SET name = ?, filters = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(name, JSON.stringify(filters), now, searchId, userId).run();
+          return json({ search: { id: searchId, name, filters, updated_at: now } });
+        }
+        if (searchId && request.method === "DELETE") {
+          const r = await env.DB.prepare("DELETE FROM saved_searches WHERE id = ? AND user_id = ?").bind(searchId, userId).run();
+          if (!r.meta.changes) return json({ error: "Saved search not found" }, 404);
+          return json({ deleted: true });
+        }
+        return json({ error: "Method not allowed" }, 405);
       }
     }
 
