@@ -97,3 +97,22 @@ export const cancelledSummary = (order, role) => {
   const reason = order.cancel_reason ? cancelReasonLabel(order.cancel_reason) : ""
   return `${who} ${verb}${reason ? `: ${reason}` : ""}.`
 }
+
+// Feature 39: the shop-profile cancellation rate. Seller-fault cancels (the seller cancelled for a reason
+// other than "buyer asked", or Lot-ly cancelled because the seller didn't ship) over the orders that were
+// placed and checked out in the last 90 days. Shown only from 5 orders so one cancel isn't a scarlet letter.
+export const CANCEL_RATE_DAYS = 90
+export const MIN_ORDERS_FOR_CANCEL_RATE = 5
+
+export const SELLER_FAULT_SQL = "(cancelled_at IS NOT NULL AND (cancel_by = 'system' OR (cancel_by = 'seller' AND COALESCE(cancel_reason, '') != 'buyer_requested')))"
+
+export const isSellerFaultCancel = (o) => !!(o && o.cancelled_at && (o.cancel_by === "system" || (o.cancel_by === "seller" && (o.cancel_reason || "") !== "buyer_requested")))
+
+export const cancelRateSummary = (orders, sellerCancels) => {
+  const n = Math.max(0, Math.floor(Number(orders) || 0))
+  const c = Math.max(0, Math.min(n, Math.floor(Number(sellerCancels) || 0)))
+  if (n < MIN_ORDERS_FOR_CANCEL_RATE) return { show: false, orders: n, cancels: c, percent: null, label: "" }
+  const percent = Math.round((c * 1000) / n) / 10
+  const shown = percent === Math.floor(percent) ? String(percent) : percent.toFixed(1)
+  return { show: true, orders: n, cancels: c, percent, label: `${shown}% (${c} of ${n} orders, last ${CANCEL_RATE_DAYS} days)` }
+}
