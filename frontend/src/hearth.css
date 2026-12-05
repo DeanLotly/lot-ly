@@ -1281,3 +1281,27 @@
   text-align: center;
   border-bottom: 1px solid #E0CDB6;
 }
+
+/* ---- Feature 46: account navigation (avatar menu, sidebar, phone list menu) ---- */
+.account-shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 28px; align-items: start; margin-bottom: 16px; }
+.account-shell[data-phone="1"] { display: block; }
+.account-content { min-width: 0; }
+.account-sidebar { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: var(--card-radius); padding: 10px; }
+.account-side-link, .account-side-sublink {
+  width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; cursor: pointer; border: none; background: none;
+  color: var(--ink); font-family: var(--font-body); border-radius: 8px; min-height: 40px; padding: 8px 12px; font-size: 15px; font-weight: 600;
+}
+.account-side-sublink { min-height: 34px; padding: 6px 12px 6px 28px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.account-side-link:hover, .account-side-sublink:hover { background: var(--parchment); }
+.account-side-link.is-active { background: var(--parchment); box-shadow: inset 3px 0 0 var(--accent); }
+.account-side-sublink.is-active { color: var(--accent); font-weight: 700; background: var(--apricot); }
+.account-side-link:focus-visible, .account-side-sublink:focus-visible, .account-list-row:focus-visible, .account-menu-item:focus-visible, .account-menu-btn:focus-visible, .account-back:focus-visible { outline: 3px solid var(--terracotta); outline-offset: 1px; }
+.account-list-row { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 12px 16px; background: none; border: none; cursor: pointer; font-family: var(--font-body); }
+.account-list-row:active { background: var(--parchment); }
+.account-menu-btn { display: inline-flex; align-items: center; gap: 8px; background: transparent; border: 1px solid #5a4636; color: var(--header-muted); border-radius: 999px; padding: 4px 12px 4px 4px; min-height: 40px; cursor: pointer; font-size: 14px; font-family: var(--font-body); }
+.account-menu-btn:hover, .account-menu-btn[aria-expanded="true"] { border-color: var(--terracotta); color: #fff; }
+.account-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--terracotta); color: var(--header-bg); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.account-menu-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu-panel { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; min-width: 220px; background: var(--card-bg); color: var(--ink); border: 1px solid var(--card-border); border-radius: 12px; box-shadow: 0 12px 32px rgba(34, 24, 15, 0.28); padding: 6px; }
+.account-menu-item { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; background: none; border: none; cursor: pointer; border-radius: 8px; padding: 10px 12px; min-height: 42px; font-size: 15px; font-weight: 600; color: var(--ink); font-family: var(--font-body); }
+.account-menu-item:hover { background: var(--parchment); }

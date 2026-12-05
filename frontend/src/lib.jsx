@@ -208,11 +208,11 @@ export function AwayNotice({ until, own }) {
 
 export const LIMIT = 24
 export const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', color: '', material: '', type: '', sort: 'newest' }
-export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'preferences', 'settings', 'notifications', 'email', 'security', 'support', 'admin']
+export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'preferences', 'settings', 'notifications', 'email', 'security', 'support', 'admin', 'purchases', 'selling', 'saved', 'settings-menu']
 export const ACCOUNT_LABELS = {
   overview: 'Overview', wallet: 'Wallet', dashboard: 'Dashboard', listings: 'My listings', orders: 'Orders', returns: 'Returns', claims: 'Claims',
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites', following: 'Following', recent: 'Recently viewed',
-  addresses: 'Addresses', searches: 'Saved searches', preferences: 'Preferences', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', support: 'Support', admin: 'Admin',
+  addresses: 'Addresses', searches: 'Saved searches', preferences: 'Preferences', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', support: 'Help & support', admin: 'Admin', purchases: 'Purchases', selling: 'Selling', saved: 'Favorites', 'settings-menu': 'Settings',
 }
 export const PAGE_MAX = 1240
 export function pageGutter(width) {

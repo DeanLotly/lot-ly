@@ -148,8 +148,10 @@ test('seller replies: one per review, public, moderated, editable for 7 days, th
   await sp.getByRole('button', { name: 'Edit reply' }).first().click()
   await sp.getByLabel('Reply to this review').first().fill('Thanks again, and enjoy the lamp!')
   await sp.getByRole('button', { name: 'Save changes' }).click()
+  // Playwright's hasText also reads a textarea's value, so wait for the editor to close first: that proves the save finished.
+  await sp.locator('.reply-editor').waitFor({ state: 'detached', timeout: 25000 })
   await sp.locator('.review-reply', { hasText: 'Thanks again, and enjoy the lamp!' }).waitFor({ timeout: 20000 })
-  await sp.locator('.reply-edited').first().waitFor({ timeout: 5000 })
+  await sp.locator('.reply-edited').first().waitFor({ timeout: 20000 })
   eq((await call('/api/notifications?fresh=1&_=' + (++bust), { token: buyer.token })).data.notifications.filter((n) => n.type === 'review_reply').length, 1, 'edit is silent')
   const badEdit = await call(`/api/reviews/${rid}/reply`, { method: 'PUT', token: seller.token, json: { reply: 'email me at me@example.com' } })
   eq(badEdit.status, 400)

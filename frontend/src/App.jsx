@@ -25,7 +25,7 @@ const SupportInbox = lazy(() => import('./SupportInbox.jsx').then((m) => ({ defa
 const CreateModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CreateModal })))
 const CheckoutModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CheckoutModal })))
 const PayoutsPage = lazy(() => import('./PayoutsPages.jsx').then((m) => ({ default: m.PayoutsPage })))
-import { AccountTabs } from './AccountTabs.jsx'
+import { AccountSidebar, AccountListMenu, AccountHub, AccountBackBar, AccountMenu, HUB_SECTIONS } from './AccountNav.jsx'
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
 const SellerDashboard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerDashboard })))
 const MyListings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.MyListings })))
@@ -453,7 +453,6 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return
-    if (phone) { try { const el = document.querySelector('.account-tabs [aria-current="page"]'); if (el && el.scrollIntoView) el.scrollIntoView({ inline: 'nearest', block: 'nearest' }) } catch (_e) { /* cosmetic */ } }
     if (accountSection === 'dashboard') loadOrders()
     if (accountSection === 'listings') loadMyLots()
     if (accountSection === 'offers') loadOffers()
@@ -1293,6 +1292,7 @@ export default function App() {
     return registerServiceWorker({ onUpdate: (reg) => setSwUpdate(reg) })
   }, [])
 
+  const navCounts = { messages: unreadTotal || 0, claims: (claims || []).filter(c => c.needs_action).length, notifications: unreadNotifs || 0, admin: (user && user.is_admin) ? (adminClaims.length + adminReports.length) : 0 }
   return (
     <div className="app-root">
       <a className="skip-link" href="#main-content">Skip to content</a>
@@ -1328,8 +1328,11 @@ export default function App() {
                   {unreadTotal > 0 && <span className="nav-msg-badge">{unreadTotal > 99 ? '99+' : unreadTotal}</span>}
                 </button>
                 <NotificationBell unread={unreadNotifs} items={notifItems} loaded={notifLoaded} open={notifOpen} onToggle={setNotifOpen} onOpen={openNotification} onSeeAll={() => { setNotifOpen(false); go('/account/notifications') }} onMarkAll={markAllNotifs} />
-                {width >= 1000 && <span style={{ fontSize: 14, color: '#ccc', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name || user.email}</span>}
-                <button className="btn-ghost" onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
+                {phone ? (
+                  <button className="btn-ghost" onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
+                ) : (
+                  <AccountMenu user={user} go={go} onLogout={logout} unreadMessages={unreadTotal} showName={width >= 1000} />
+                )}
               </div>
             ) : (
               <button className="btn-signin" onClick={() => { setShowAuth(true); setAuthMode('login') }} style={{ background: '#fff', color: '#111', border: 'none', padding: '10px 18px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>
@@ -1396,12 +1399,12 @@ export default function App() {
         {route.name === 'verify-email' && <VerifyEmailPage token={route.token} api={apiFetch} onGo={go} onVerified={() => setUser(u => u ? { ...u, email_verified: true } : u)} />}
         {route.name === 'unsubscribe' && <UnsubscribePage params={route} api={apiFetch} onGo={go} />}
         {tab === 'account' && user && (
-          <div>
-            <AccountTabs sections={ACCOUNT_SECTIONS.filter(s => s !== 'admin' || (user && user.is_admin))} phone={phone} admin={!!(user && user.is_admin)} render={(s) => (
-              <div key={s} role="link" tabIndex={0} aria-current={accountSection === s ? 'page' : undefined} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('/account/' + s) } }} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '10px 14px', minHeight: 40, borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}{s === 'notifications' && unreadNotifs > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadNotifs}</span> : null}</div>
-            )} />
-          </div>
-        )}
+          <div className="account-shell" data-phone={phone ? '1' : '0'}>
+            {!phone && <AccountSidebar section={accountSection} labels={ACCOUNT_LABELS} go={go} isAdmin={!!user.is_admin} counts={navCounts} />}
+            <div className="account-content">
+              {phone && accountSection !== 'overview' && <AccountBackBar section={accountSection} labels={ACCOUNT_LABELS} go={go} />}
+              {phone && accountSection === 'overview' && <AccountListMenu go={go} isAdmin={!!user.is_admin} counts={navCounts} onLogout={logout} />}
+              {HUB_SECTIONS.includes(accountSection) && <AccountHub hub={accountSection} labels={ACCOUNT_LABELS} go={go} counts={navCounts} />}
         {tab === 'account' && user && accountSection === 'overview' && (
           <div style={{ marginBottom: 16 }}>
             <div onClick={() => go('/account/wallet')} style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #eee', cursor: 'pointer' }}>
@@ -1633,6 +1636,9 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'email' && <EmailSettings user={user} api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
         {tab === 'account' && user && accountSection === 'security' && <SecuritySettings api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} onLoggedOut={logout} />}
         {tab === 'account' && user && accountSection === 'support' && <Suspense fallback={<Fallback />}><SupportInbox user={user} ticketId={route.ticketId} onGo={go} /></Suspense>}
+            </div>
+          </div>
+        )}
         {tab === 'account' && !user && (
           <EmptyState
             title="Your stall is just a sign-in away"
