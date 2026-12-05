@@ -15,6 +15,13 @@ import {
 import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
 import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
 import {
+  scanMessage, scanListing, publicizeMessageRow, prohibitedBlockMessage, PROHIBITED_HELP,
+  loadAccountLimits, limitsPublic, assertAccountCap, isNewConversation,
+  insertFlag, writeAudit, recordMessageSafety, queueListingIfSoft, listingFieldsOf,
+  maybeQueueNewAccountAnomaly, loadTrustSignals, listModerationFlags, enrichFlag, SIGNAL_LABEL,
+} from "./trust.js";
+
+import {
   listingHealth, parseAutoRelistMax, shouldAutoRelist, parseRelistOptions,
   parseBulkBody, nextBulkPrice, listingsCsv, insertListingCopy, liveAuctionsOf, BULK_LIMIT,
 } from "./seller-tools.js";
@@ -68,7 +75,7 @@ const NOTIFY_TYPES = [
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
-  "followed_seller_listing", "support_reply",
+  "followed_seller_listing", "support_reply", "safety_warning",
 ];
 
 const notifyEnabled = async (env, userId, type) => {
@@ -1064,6 +1071,9 @@ const maybeAutoRelist = async (env, now, lot) => {
   if (!shouldAutoRelist(lot)) return null;
   const opts = parseRelistOptions({ auto_relist_max: lot.auto_relist_max }, lot, now);
   if (opts.error) return null;
+  if (scanListing(listingFieldsOf(lot)).hard) return null;
+  const cap = await assertAccountCap(env, lot.seller_id, now, "listing", { extraActive: 1 });
+  if (cap.error) return null;
   const count = (Math.max(0, parseInt(lot.auto_relist_count, 10) || 0)) + 1;
   const id = await insertListingCopy(env, now, lot, {
     listingType: "auction", starting: opts.starting, reserve: opts.reserve, endsAt: opts.endsAt,
@@ -1735,8 +1745,18 @@ const handleRequest = async (request, env, ctx) => {
         const pendingRow = await env.DB.prepare(pendingBalanceSql).bind(user.id).first();
         user.pending_balance = (pendingRow && pendingRow.n) || 0;
         user.available_balance = user.balance || 0;
+        try {
+          const lim = await loadAccountLimits(env, user.id, now);
+          user.limits = limitsPublic(lim);
+        } catch (_e) { user.limits = { new_account: false }; }
       }
       return json({ user });
+    }
+    if (path === "/api/me/limits" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const lim = await loadAccountLimits(env, userId, now);
+      return json({ limits: limitsPublic(lim) });
     }
     if ((path === "/api/wallet" || path === "/api/wallet.csv") && request.method === "GET") {
       const userId = await userIdFromRequest();
@@ -1991,6 +2011,19 @@ const handleRequest = async (request, env, ctx) => {
         }
         if (!sets.length) return json({ error: "No changes" }, 400);
         if (body.title != null && !String(body.title).trim() && (lot.status !== "draft" || publishing)) return json({ error: "Title is required" }, 400);
+        const mergedListing = {
+          title: body.title != null ? body.title : lot.title,
+          description: body.description != null ? body.description : lot.description,
+          brand: body.brand != null ? body.brand : lot.brand,
+          category: body.category != null ? body.category : lot.category,
+          material: body.material != null ? body.material : lot.material,
+        };
+        const editScan = scanListing(mergedListing);
+        if (editScan.hard) return json({ error: prohibitedBlockMessage(editScan.hard), help: PROHIBITED_HELP }, 400);
+        if (publishing) {
+          const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: 1 });
+          if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
+        }
         const updated = await env.DB.prepare("UPDATE lots SET " + sets.join(", ") + " WHERE id = ? AND seller_id = ? AND status IN ('active', 'draft')").bind(...binds, lot.id, userId).run();
         if (!updated.meta.changes) return json({ error: "Listing could not be updated" }, 409);
         if (body.image_key != null || body.image_keys != null) {
@@ -2004,6 +2037,7 @@ const handleRequest = async (request, env, ctx) => {
           WHERE l.id = ?
         `).bind(userId, lot.id).first();
         if (priceDropped && fresh) await notifyPriceDropFavoriters(env, now, fresh, oldPrice, newPrice);
+        if (fresh) await queueListingIfSoft(env, now, fresh, editScan, userId);
         return json({ lot: fresh, price_dropped: priceDropped });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -2096,11 +2130,24 @@ const handleRequest = async (request, env, ctx) => {
         let size = String(body.size || "").trim().slice(0, 40);
         if (!size && measurements) size = extractStructuredSize(category, measurements) || "";
         const autoRelistMax = listingType === "auction" ? parseAutoRelistMax(body.auto_relist_max) : 0;
+        const listingScan = scanListing({ title, description: body.description, brand: body.brand, category, material });
+        if (listingScan.hard) return json({ error: prohibitedBlockMessage(listingScan.hard), help: PROHIBITED_HELP }, 400);
+        if (!asDraft) {
+          const cap = await assertAccountCap(env, sellerId, now, "listing", { extraActive: 1 });
+          if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
+        }
         await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements, auto_relist_max, auto_relist_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null, autoRelistMax, 0).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
-        if (createdLot && !asDraft) await notifySavedSearchMatches(env, now, createdLot);
+        if (createdLot) await queueListingIfSoft(env, now, createdLot, listingScan, sellerId);
+        if (createdLot && !asDraft) {
+          await notifySavedSearchMatches(env, now, createdLot);
+          try {
+            const lim = await loadAccountLimits(env, sellerId, now);
+            await maybeQueueNewAccountAnomaly(env, now, sellerId, lim);
+          } catch (_e) { /* anomaly queue is best-effort */ }
+        }
         return json({ id, status: asDraft ? "draft" : "created", lot: createdLot });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -2148,13 +2195,20 @@ const handleRequest = async (request, env, ctx) => {
           if (!String(lot.title || "").trim() || lot.title === "Untitled draft") return json({ error: "Add a title before publishing" }, 400);
           const imgs = normalizeImageKeys(lot.image_keys);
           if (!imgs.count) return json({ error: "Add at least one photo before publishing" }, 400);
+          const pubScan = scanListing(listingFieldsOf(lot));
+          if (pubScan.hard) return json({ error: prohibitedBlockMessage(pubScan.hard), help: PROHIBITED_HELP }, 400);
+          const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: 1 });
+          if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
           const body = await request.json().catch(() => ({}));
           const hours = Math.max(1, parseInt(body.hours, 10) || 0);
           const listingType = lot.listing_type || "auction";
           const endsAt = body.ends_at || now + (listingType === "fixed" ? (hours > 1 ? hours * 3600 : 90 * 86400) : (hours > 1 ? hours * 3600 : 86400));
           await env.DB.prepare("UPDATE lots SET status = 'active', ends_at = ? WHERE id = ? AND seller_id = ? AND status = 'draft'").bind(endsAt, lot.id, userId).run();
           const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
-          if (createdLot) await notifySavedSearchMatches(env, now, createdLot);
+          if (createdLot) {
+            await queueListingIfSoft(env, now, createdLot, pubScan, userId);
+            await notifySavedSearchMatches(env, now, createdLot);
+          }
           return json({ lot: createdLot, status: "created" });
         }
         if (action === "unpublish") {
@@ -2431,6 +2485,10 @@ const handleRequest = async (request, env, ctx) => {
           const body = await request.json().catch(() => ({}));
           const opts = parseRelistOptions(body, lot, now);
           if (opts.error) return json({ error: opts.error }, 400);
+          const relistScan = scanListing(listingFieldsOf(lot));
+          if (relistScan.hard) return json({ error: prohibitedBlockMessage(relistScan.hard), help: PROHIBITED_HELP }, 400);
+          const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: 1 });
+          if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
           const id = await insertListingCopy(env, now, lot, {
             listingType: opts.listingType, starting: opts.starting, reserve: opts.reserve, endsAt: opts.endsAt,
             status: "active", relistedFrom: lot.id, autoRelistMax: opts.autoRelistMax, autoRelistCount: 0,
@@ -2442,7 +2500,10 @@ const handleRequest = async (request, env, ctx) => {
             return json({ error: "This listing was already relisted", relisted_to: again && again.relisted_to }, 409);
           }
           const relistedLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
-          if (relistedLot) await notifySavedSearchMatches(env, now, relistedLot);
+          if (relistedLot) {
+            await queueListingIfSoft(env, now, relistedLot, relistScan, userId);
+            await notifySavedSearchMatches(env, now, relistedLot);
+          }
           return json({ id, status: "relisted", relisted_from: lot.id });
         } catch (e) {
           return json({ error: e.message }, 400);
@@ -2610,6 +2671,10 @@ const handleRequest = async (request, env, ctx) => {
         const body = await request.json();
         const amount = Math.round(parseFloat(body.amount) * 100);
         if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter a valid offer amount" }, 400);
+        {
+          const cap = await assertAccountCap(env, userId, now, "offer");
+          if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
+        }
         const bundleIds = [];
         for (const x of Array.isArray(body.lot_ids) ? body.lot_ids : []) {
           if (typeof x === "string" && x && !bundleIds.includes(x)) bundleIds.push(x);
@@ -2759,6 +2824,15 @@ const handleRequest = async (request, env, ctx) => {
         return json({ error: e.message }, 400);
       }
     }
+    if (path === "/api/messages/safety-check" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      if (!(await rateAllow(env, `safetycheck:user:${userId}`, 60, 3600, now))) return tooMany();
+      const body = await request.json().catch(() => ({}));
+      const text = typeof body.body === "string" ? body.body : "";
+      const scan = scanMessage(text);
+      return json(scan.flagged ? { notice: true } : {});
+    }
     if (path === "/api/messages" && request.method === "POST") {
       try {
         const userId = await userIdFromRequest();
@@ -2770,8 +2844,12 @@ const handleRequest = async (request, env, ctx) => {
         if (!text && !imageKey) return json({ error: "Message can't be empty" }, 400);
         if (!body.to_user || body.to_user === userId) return json({ error: "Invalid recipient" }, 400);
         if (await blockedPair(env, userId, body.to_user)) return json({ error: BLOCK_MSG }, 403);
+        const startingNewChat = await isNewConversation(env, userId, body.to_user, body.lot_id || null);
+        const cap = await assertAccountCap(env, userId, now, "chat", { startingNewChat });
+        if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
         const id = crypto.randomUUID();
         await postThreadMessage(env, { id, lotId: body.lot_id || null, fromUser: userId, toUser: body.to_user, body: text, now, imageKey });
+        const safety = await recordMessageSafety(env, now, { id, userId, text });
         await unarchiveThread(env, { userId: body.to_user, otherId: userId, lotId: body.lot_id || null });
         await maybeAutoReply(env, now, { senderId: userId, recipientId: body.to_user, lotId: body.lot_id || null });
         await notify(env, now, {
@@ -2780,7 +2858,7 @@ const handleRequest = async (request, env, ctx) => {
           link: "/account/messages/" + encodeURIComponent((body.lot_id || "none") + "." + userId),
           entityType: "message", entityId: id, eventKey: `new_message:${id}`,
         });
-        return json({ status: "sent", id, image_key: imageKey });
+        return json({ status: "sent", id, image_key: imageKey, safety_notice: safety.safety_notice });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -2794,7 +2872,7 @@ const handleRequest = async (request, env, ctx) => {
         WHERE m.from_user = ? OR m.to_user = ?
         ORDER BY m.created_at DESC LIMIT 50
       `).bind(userId, userId).all();
-      return json({ messages: results });
+      return json({ messages: (results || []).map((m) => publicizeMessageRow(m, userId)) });
     }
     {
       // Conversation = messages between the current user and one other user about one listing (or none).
@@ -2848,7 +2926,7 @@ const handleRequest = async (request, env, ctx) => {
           if (!sub || sub === "messages") {
             if (request.method === "GET") {
               const { results } = await env.DB.prepare(`
-                SELECT id, lot_id, from_user, to_user, body, created_at, read_at, kind, image_key, offer_id FROM messages
+                SELECT id, lot_id, from_user, to_user, body, created_at, read_at, kind, image_key, offer_id, safety_flag FROM messages
                 WHERE ((from_user = ?1 AND to_user = ?2) OR (from_user = ?2 AND to_user = ?1)) AND COALESCE(lot_id, '') = ?3
                 ORDER BY created_at ASC, rowid ASC LIMIT 500`).bind(userId, conv.otherId, conv.lotId || "").all();
               const lot = conv.lotId ? await env.DB.prepare("SELECT id, title, image_keys, current_bid, status, seller_id, listing_type, ends_at FROM lots WHERE id = ?").bind(conv.lotId).first() : null;
@@ -2881,7 +2959,7 @@ const handleRequest = async (request, env, ctx) => {
                   archived: !!(state && state.archived_at),
                   role: iamSeller ? "seller" : "buyer",
                 },
-                messages: results.map((m) => ({ ...m, kind: m.kind || "user", mine: m.from_user === userId && (m.kind || "user") !== "system" })),
+                messages: results.map((m) => publicizeMessageRow(m, userId)),
               });
             }
             if (request.method === "POST" && sub === "messages") {
@@ -2895,8 +2973,12 @@ const handleRequest = async (request, env, ctx) => {
                 const lot = await env.DB.prepare("SELECT id, seller_id FROM lots WHERE id = ?").bind(conv.lotId).first();
                 if (!lot) return json({ error: "Listing not found" }, 404);
               }
+              const startingNewChat = await isNewConversation(env, userId, conv.otherId, conv.lotId);
+              const cap = await assertAccountCap(env, userId, now, "chat", { startingNewChat });
+              if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
               const id = crypto.randomUUID();
               await postThreadMessage(env, { id, lotId: conv.lotId, fromUser: userId, toUser: conv.otherId, body: text, now, imageKey });
+              const safety = await recordMessageSafety(env, now, { id, userId, text });
               await unarchiveThread(env, { userId: conv.otherId, otherId: userId, lotId: conv.lotId });
               await maybeAutoReply(env, now, { senderId: userId, recipientId: conv.otherId, lotId: conv.lotId });
               await notify(env, now, {
@@ -2905,7 +2987,7 @@ const handleRequest = async (request, env, ctx) => {
                 link: "/account/messages/" + encodeURIComponent((conv.lotId || "none") + "." + userId),
                 entityType: "message", entityId: id, eventKey: `new_message:${id}`,
               });
-              return json({ message: { id, lot_id: conv.lotId, from_user: userId, to_user: conv.otherId, body: text, created_at: now, read_at: null, kind: "user", image_key: imageKey, offer_id: null, mine: true } });
+              return json({ message: { id, lot_id: conv.lotId, from_user: userId, to_user: conv.otherId, body: text, created_at: now, read_at: null, kind: "user", image_key: imageKey, offer_id: null, mine: true, safety_notice: safety.safety_notice } });
             }
             return json({ error: "Method not allowed" }, 405);
           }
@@ -3938,7 +4020,114 @@ const handleRequest = async (request, env, ctx) => {
       await env.DB.prepare(
         "INSERT INTO reports (id, reporter_id, subject_type, subject_id, reason, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)"
       ).bind(id, userId, subjectType, subjectId, reason, note, now).run();
+      let reportedUser = subjectType === "user" ? subjectId : null;
+      if (subjectType === "listing") {
+        const reportedLot = await env.DB.prepare("SELECT seller_id FROM lots WHERE id = ?").bind(subjectId).first();
+        reportedUser = reportedLot && reportedLot.seller_id;
+      }
+      try {
+        await insertFlag(env, now, {
+          kind: "report",
+          subjectType: subjectType === "listing" ? "lot" : "user",
+          subjectId,
+          userId: reportedUser,
+          signal: "report",
+          note: reason + (note ? ": " + note : ""),
+          source: "report",
+          reportId: id,
+        });
+      } catch (_e) { /* queue is best-effort so a report still records */ }
       return json({ report: { id, subject_type: subjectType, subject_id: subjectId, reason, note, status: "open" } }, 201);
+    }
+    if (path === "/api/admin/moderation" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const status = (url.searchParams.get("status") || "open").toLowerCase();
+      const rows = await listModerationFlags(env, { status, limit: url.searchParams.get("limit") });
+      const flags = [];
+      for (const row of rows) flags.push(await enrichFlag(env, row));
+      return json({ flags, labels: SIGNAL_LABEL });
+    }
+    if (path === "/api/admin/moderation/audit" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const { results } = await env.DB.prepare(
+        `SELECT a.*, u.name AS admin_name FROM moderation_audit a
+         LEFT JOIN users u ON u.id = a.admin_id
+         ORDER BY a.created_at DESC LIMIT 100`
+      ).all();
+      return json({ audit: results || [] });
+    }
+    {
+      const tm = path.match(/^\/api\/admin\/users\/([^/]+)\/trust$/);
+      if (tm && request.method === "GET") {
+        const adminId = await userIdFromRequest();
+        if (!adminId) return json({ error: "Sign in" }, 401);
+        if (!(await isAdmin(adminId))) return json({ error: "Admin only" }, 403);
+        const trust = await loadTrustSignals(env, decodeURIComponent(tm[1]), now);
+        if (!trust) return json({ error: "User not found" }, 404);
+        return json({ trust });
+      }
+    }
+    {
+      const mm = path.match(/^\/api\/admin\/moderation\/([^/]+)\/(approve|hide|warn|suspend|dismiss)$/);
+      if (mm && request.method === "POST") {
+        const adminId = await userIdFromRequest();
+        if (!adminId) return json({ error: "Sign in" }, 401);
+        if (!(await isAdmin(adminId))) return json({ error: "Admin only" }, 403);
+        const flagId = decodeURIComponent(mm[1]);
+        const action = mm[2];
+        const flag = await env.DB.prepare("SELECT * FROM moderation_flags WHERE id = ?").bind(flagId).first();
+        if (!flag) return json({ error: "Flag not found" }, 404);
+        const body = await request.json().catch(() => ({}));
+        const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
+        const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 200) : (note || "");
+        const close = async (status) => {
+          await env.DB.prepare("UPDATE moderation_flags SET status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ? WHERE id = ?")
+            .bind(status, now, adminId, note || reason || null, flag.id).run();
+        };
+        if (action === "approve") {
+          await close("approved");
+        } else if (action === "dismiss") {
+          await close("dismissed");
+        } else if (action === "hide") {
+          let lotId = flag.subject_type === "lot" ? flag.subject_id : null;
+          if (!lotId && flag.subject_type === "message") {
+            const m = await env.DB.prepare("SELECT lot_id FROM messages WHERE id = ?").bind(flag.subject_id).first();
+            lotId = m && m.lot_id;
+          }
+          if (!lotId && body.lot_id) lotId = body.lot_id;
+          if (!lotId) return json({ error: "No listing to hide" }, 400);
+          await env.DB.prepare("UPDATE lots SET status = 'hidden' WHERE id = ? AND status != 'deleted'").bind(lotId).run();
+          await close("hidden");
+        } else if (action === "warn") {
+          const target = flag.user_id;
+          if (!target) return json({ error: "No user to warn" }, 400);
+          await notify(env, now, {
+            userId: target, actorId: adminId, type: "safety_warning",
+            title: "A note from Lot-ly",
+            body: note || "Please follow Lot-ly's community rules and keep payments and contact on the platform.",
+            link: "/help/account-safety/reviews-follows-and-safety",
+            entityType: "user", entityId: target, eventKey: `safety_warning:${flag.id}`,
+          });
+          await close("warned");
+        } else if (action === "suspend") {
+          if (!reason) return json({ error: "A reason is required to suspend" }, 400);
+          const target = flag.user_id;
+          if (!target) return json({ error: "No user to suspend" }, 400);
+          const u = await env.DB.prepare("SELECT id, is_admin FROM users WHERE id = ?").bind(target).first();
+          if (!u) return json({ error: "User not found" }, 404);
+          if (u.is_admin) return json({ error: "Admins cannot be suspended from the console" }, 403);
+          await env.DB.prepare("UPDATE users SET suspended_at = ?, suspend_reason = ?, suspended_by = ? WHERE id = ?")
+            .bind(now, reason, adminId, target).run();
+          await close("suspended");
+        }
+        await writeAudit(env, now, { flagId: flag.id, adminId, action, targetType: flag.subject_type, targetId: flag.subject_id, note: note || reason });
+        const fresh = await env.DB.prepare("SELECT * FROM moderation_flags WHERE id = ?").bind(flag.id).first();
+        return json({ flag: await enrichFlag(env, fresh), action });
+      }
     }
     if (path === "/api/admin/reports" && request.method === "GET") {
       const userId = await userIdFromRequest();
@@ -4119,7 +4308,7 @@ const handleRequest = async (request, env, ctx) => {
     if (path === "/api/admin/stats" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
-      const [users, lots, orders, gmv, byStatus, returnsAgg, claimsAgg, reportsAgg] = await Promise.all([
+      const [users, lots, orders, gmv, byStatus, returnsAgg, claimsAgg, reportsAgg, flagsAgg] = await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN suspended_at IS NOT NULL THEN 1 ELSE 0 END) AS suspended, SUM(CASE WHEN is_demo = 1 THEN 1 ELSE 0 END) AS demo FROM users").first(),
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS drafts, SUM(CASE WHEN status = 'hidden' THEN 1 ELSE 0 END) AS hidden FROM lots").first(),
         env.DB.prepare("SELECT COUNT(*) AS n FROM orders").first(),
@@ -4128,6 +4317,7 @@ const handleRequest = async (request, env, ctx) => {
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated FROM returns").first(),
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated, SUM(CASE WHEN status IN ('open','disputed','return_offered','return_accepted') THEN 1 ELSE 0 END) AS open FROM claims").first(),
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open FROM reports").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open FROM moderation_flags").first(),
       ]);
       const flaggedRow = stripeConfigured(env) ? await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE admin_flag IS NOT NULL").first() : null;
       const orders_by_status = {};
@@ -4140,6 +4330,7 @@ const handleRequest = async (request, env, ctx) => {
         returns: returnsAgg.n || 0, returns_escalated: returnsAgg.escalated || 0,
         claims: claimsAgg.n || 0, claims_escalated: claimsAgg.escalated || 0, claims_open: claimsAgg.open || 0,
         reports_open: reportsAgg.open || 0,
+        flags_open: (flagsAgg && flagsAgg.open) || 0,
         payments_flagged: (flaggedRow && flaggedRow.n) || 0,
       });
     }

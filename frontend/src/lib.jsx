@@ -1783,6 +1783,7 @@ export const NOTIF_PREF_LABELS = {
   return_refunded: 'Return refunds',
   return_escalated: 'Returns escalated',
   support_reply: 'Support replies',
+  safety_warning: 'Safety notices',
 }
 
 export function NotificationList({ items, loaded, onOpen, empty = 'No notifications yet' }) {

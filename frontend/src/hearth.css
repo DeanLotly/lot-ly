@@ -832,6 +832,27 @@
 }
 [data-theme="hearth"] .msg-time { font-size: 10px; color: #8A7460; margin-top: 2px; }
 [data-theme="hearth"] .msg-row.is-mine .msg-time { text-align: right; }
+.msg-safety, [data-theme="hearth"] .msg-safety {
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  background: #faf6ea;
+  border: 1px solid #ead9a8;
+  color: #7a6a3a;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.msg-safety-warn, [data-theme="hearth"] .msg-safety-warn {
+  margin: 0 12px 8px;
+  padding: 10px 12px;
+  background: #faf6ea;
+  border: 1px solid #ead9a8;
+  color: #7a6a3a;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
 [data-theme="hearth"] .msg-offer {
   max-width: 86%; background: var(--card-bg); border: 1px solid var(--card-border);
   border-radius: 14px; padding: 12px; color: var(--ink);

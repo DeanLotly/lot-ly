@@ -107,3 +107,13 @@ test('sitemap and static meta cover every article', () => {
   assert.ok(BIDDING_HELP.includes('how-bidding-works'))
   assert.ok(FEE_HELP.includes('fees-at-checkout'))
 })
+
+test('prohibited items article is published under account-safety', () => {
+  const a = helpArticle('account-safety', 'prohibited-items')
+  assert.ok(a)
+  assert.equal(helpArticlePath(a), '/help/account-safety/prohibited-items')
+  const text = JSON.stringify(helpBody(a, false)).toLowerCase()
+  assert.match(text, /weapons/)
+  assert.match(text, /pay only through lot-ly/)
+  assert.ok(!/v3nmo|regex|score/.test(text), 'help copy must not expose detection rules')
+})
