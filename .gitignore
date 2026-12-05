@@ -155,3 +155,15 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Generated at build time by frontend/scripts/materialize-brand-assets.mjs from brand-assets.json
+frontend/public/apple-touch-icon.png
+frontend/public/favicon-32.png
+frontend/public/icon-192.png
+frontend/public/icon-192-maskable.png
+frontend/public/icon-512.png
+frontend/public/icon-512-maskable.png
+frontend/public/og-hearth.jpg
+
+# Wrangler local state
+api/.wrangler/
