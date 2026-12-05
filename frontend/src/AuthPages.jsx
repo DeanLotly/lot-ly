@@ -34,9 +34,9 @@ export function ResetPasswordPage({ token, api, onDone, onGo }) {
     <div style={card}>
       <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>Choose a new password</div>
       <div style={{ fontSize: 14, color: '#888', marginBottom: 18 }}>You'll be signed out everywhere else once this is saved.</div>
-      <input type="password" autoComplete="new-password" placeholder="New password (8+ characters)" value={pw} onChange={e => setPw(e.target.value)} style={input} />
+      <input type="password" autoComplete="new-password" placeholder="New password (8+ characters)" aria-label="New password" aria-invalid={!!err} aria-describedby={err ? 'reset-error' : undefined} value={pw} onChange={e => setPw(e.target.value)} style={input} />
       <input type="password" autoComplete="new-password" placeholder="Confirm new password" value={pw2} onChange={e => setPw2(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') submit() }} style={{ ...input, marginBottom: 16 }} />
-      {err && <div style={{ color: '#c00', fontSize: 13, marginBottom: 12 }}>{err} {/expired|invalid/.test(err) && <button style={linkBtn} onClick={() => onGo('/?forgot=1')}>Request a new link</button>}</div>}
+      {err && <div id="reset-error" role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 12 }}>{err} {/expired|invalid/.test(err) && <button style={linkBtn} onClick={() => onGo('/?forgot=1')}>Request a new link</button>}</div>}
       <button style={{ ...btn, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Save new password'}</button>
     </div>
   )
@@ -184,7 +184,7 @@ export function EmailSettings({ user, api, onToast }) {
             </label>
           ))}
         </div>
-        <div style={{ fontSize: 12, color: '#888', marginTop: 10 }}>Email follows your in-app notification settings: if a type is off under Notifications, it never emails either.</div>
+        <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 10 }}>For the full in-app, digest and instant-email matrix, plus quiet hours, open <a href="/account/notifications" style={{ color: '#8B3410', fontWeight: 700 }}>Account → Notifications</a>. Safety and security notices stay on. Password reset and account emails always send.</div>
       </div>
     </div>
   )

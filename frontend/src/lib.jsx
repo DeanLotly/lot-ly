@@ -4,6 +4,7 @@ import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATE
 import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unavailableCopy, isUnavailableLot, matchesItemParam } from '../../shared/seo.js'
 import { memberSinceLabel } from '../../shared/shop.js'
 import { BIDDING_HELP, BUYER_PROTECTION_HELP, FEE_HELP, parseHelpPath } from '../../shared/help.js'
+import { lotPhotoAlt, groupNotifications } from '../../shared/notify-prefs.js'
 
 export const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 export function authHeaders(json) {
@@ -225,6 +226,48 @@ export function useLockBody(lock = true) {
       document.body.style.paddingRight = prevPadding
     }
   }, [lock])
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+export function useFocusTrap(active, ref, { onEscape, restore = true } = {}) {
+  const prev = useRef(null)
+  useEffect(() => {
+    if (!active) return
+    prev.current = document.activeElement
+    const root = ref && ref.current
+    const list = () => {
+      if (!root) return []
+      return [...root.querySelectorAll(FOCUSABLE)].filter((el) => {
+        const s = getComputedStyle(el)
+        return s.display !== 'none' && s.visibility !== 'hidden' && !el.closest('[aria-hidden="true"]')
+      })
+    }
+    const first = list()[0]
+    if (first && first !== document.activeElement) {
+      try { first.focus() } catch {}
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        if (onEscape) { e.preventDefault(); onEscape() }
+        return
+      }
+      if (e.key !== 'Tab') return
+      const els = list()
+      if (!els.length) { e.preventDefault(); return }
+      const i = els.indexOf(document.activeElement)
+      if (e.shiftKey && (i <= 0)) { e.preventDefault(); els[els.length - 1].focus() }
+      else if (!e.shiftKey && (i === els.length - 1 || i < 0)) { e.preventDefault(); els[0].focus() }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      if (restore && prev.current && typeof prev.current.focus === 'function') {
+        try { prev.current.focus() } catch {}
+      }
+    }
+  }, [active, onEscape, restore])
 }
 
 export const CARD_ASPECT_MIN = 3 / 4
@@ -698,14 +741,10 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   const [saveMsg, setSaveMsg] = useState('')
   const [open, setOpen] = useState(false)
   useLockBody(open)
+  const sheetRef = useRef(null)
+  useFocusTrap(open, sheetRef, { onEscape: () => setOpen(false) })
   const [draft, setDraft] = useState(filters)
   useEffect(() => { if (open) setDraft({ ...filters, min: filters.min_price ? String(Number(filters.min_price) / 100) : '', max: filters.max_price ? String(Number(filters.max_price) / 100) : '' }) }, [open, filters])
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
   const chips = []
   if (filters.type === 'fixed') chips.push({ key: 'type', label: 'Buy now' })
   if (filters.type === 'auction') chips.push({ key: 'type', label: 'Auction' })
@@ -775,7 +814,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
       </div>
       {open && (
         <div role="presentation" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: phone ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : 0, background: 'rgba(0,0,0,0.6)', zIndex: 260, display: 'flex', alignItems: phone ? 'flex-end' : 'center', justifyContent: 'center', padding: phone ? 0 : 24 }} onClick={() => setOpen(false)}>
-          <div role="dialog" aria-label="Filters" onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: phone ? 560 : 480, borderRadius: phone ? '20px 20px 0 0' : 16, padding: phone ? '8px 20px calc(16px + env(safe-area-inset-bottom, 0px))' : 20, maxHeight: phone ? 'min(80vh, calc(100dvh - 56px - env(safe-area-inset-bottom, 0px)))' : 'min(80vh, 720px)', overflow: 'auto', boxShadow: '0 16px 48px rgba(0,0,0,0.2)' }}>
+          <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Filters" onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: phone ? 560 : 480, borderRadius: phone ? '20px 20px 0 0' : 16, padding: phone ? '8px 20px calc(16px + env(safe-area-inset-bottom, 0px))' : 20, maxHeight: phone ? 'min(80vh, calc(100dvh - 56px - env(safe-area-inset-bottom, 0px)))' : 'min(80vh, 720px)', overflow: 'auto', boxShadow: '0 16px 48px rgba(0,0,0,0.2)' }}>
             {phone && <div aria-hidden="true" style={{ width: 40, height: 4, borderRadius: 2, background: '#ccc', margin: '4px auto 12px' }} />}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <div style={{ fontSize: 18, fontWeight: 700 }}>Filters</div>
@@ -864,7 +903,7 @@ export function BundleTray({ bundle, quote, quoteError, onRemove, onClear, onChe
         <div style={{ marginTop: 8, maxHeight: 132, overflow: 'auto' }}>
           {items.map((it) => (
             <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }}>
-              <img src={lotThumb(it.image_keys)} alt="" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6', flexShrink: 0 }} />
+              <img src={lotThumb(it.image_keys)} alt={lotPhotoAlt(it, 0)} style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6', flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
               <div style={{ fontSize: 13, flexShrink: 0 }}>{money(it.current_bid != null ? it.current_bid : it.price)}</div>
               <button type="button" onClick={() => onRemove && onRemove(it.id)} aria-label={'Remove ' + (it.title || 'item')} style={{ background: 'none', border: 'none', color: '#888', cursor: 'pointer', fontSize: 16, padding: '0 4px' }}>×</button>
@@ -1078,7 +1117,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
         <div className="shop-header-main" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flex: '1 1 280px', minWidth: 0 }}>
         <div style={{ width: 88, height: 88, borderRadius: '50%', overflow: 'hidden', background: '#efe6d0', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, fontWeight: 700, color: '#6b4f2a' }}>
-          {avatarSrc ? <img src={avatarSrc} alt="" width={88} height={88} style={{ width: 88, height: 88, objectFit: 'cover', display: 'block' }} /> : initial}
+          {avatarSrc ? <img src={avatarSrc} alt={name} width={88} height={88} style={{ width: 88, height: 88, objectFit: 'cover', display: 'block' }} /> : initial}
         </div>
         <div style={{ flex: '1 1 auto', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1259,6 +1298,8 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
   const desktop = width >= 900
   const photoCount = lot ? lotImageList(lot.image_keys).length : 0
   useLockBody(!!lot || !!pending)
+  const overlayRef = useRef(null)
+  useFocusTrap(!!lot, overlayRef, { onEscape: onClose })
   const [liveLot, setLiveLot] = useState(null)
   const [bidHistory, setBidHistory] = useState([])
   useEffect(() => { setIdx(0); setLiveLot(null); setBidHistory([]); setAmount('') }, [lot && lot.id])
@@ -1362,7 +1403,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
         touchX.current = null
         if (Math.abs(dx) > 40) { if (dx < 0) next(); else prev() }
       }}>
-      <img src={imgSrc} alt={lot.title || ''} width={800} height={800} fetchPriority={idx === 0 ? 'high' : 'low'} loading={idx === 0 ? 'eager' : 'lazy'} decoding={idx === 0 ? 'async' : 'async'} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      <img src={imgSrc} alt={lotPhotoAlt(lot, idx)} width={800} height={800} fetchPriority={idx === 0 ? 'high' : 'low'} loading={idx === 0 ? 'eager' : 'lazy'} decoding={idx === 0 ? 'async' : 'async'} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
       <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
       <button onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
@@ -1379,7 +1420,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
   const thumbs = list.length > 1 ? (
     <div style={{ display: 'flex', gap: 8, padding: desktop ? '10px 0 0' : '8px 12px', overflowX: 'auto' }}>
       {list.map((k, i) => (
-        <img key={k + i} src={lotImageSrc(lot.image_keys, i, { w: 200 })} alt={`Photo ${i + 1}`} loading="lazy" decoding="async" onClick={() => setIdx(i)} style={{ width: desktop ? 64 : 48, height: desktop ? 64 : 48, flexShrink: 0, objectFit: 'cover', borderRadius: 8, cursor: 'pointer', border: i === idx ? '2px solid #111' : '2px solid transparent', opacity: i === idx ? 1 : 0.7 }} />
+        <img key={k + i} src={lotImageSrc(lot.image_keys, i, { w: 200 })} alt={lotPhotoAlt(lot, i)} loading="lazy" decoding="async" onClick={() => setIdx(i)} style={{ width: desktop ? 64 : 48, height: desktop ? 64 : 48, flexShrink: 0, objectFit: 'cover', borderRadius: 8, cursor: 'pointer', border: i === idx ? '2px solid #111' : '2px solid transparent', opacity: i === idx ? 1 : 0.7 }} />
       ))}
     </div>
   ) : null
@@ -1401,9 +1442,11 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
   const priceBlock = (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '8px 0 12px' }}>
       <div>
-        <div style={{ fontSize: 12, color: '#999' }}>{item.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
-        <PriceView lot={item} />
-        {item.listing_type !== 'fixed' && item.my_bid_state ? <div style={{ marginTop: 6 }}><BidStateBadge lot={item} /></div> : null}
+        <div style={{ fontSize: 12, color: '#5C4A3A' }}>{item.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
+        <div aria-live="polite" aria-atomic="true">
+          <PriceView lot={item} />
+          {item.listing_type !== 'fixed' && item.my_bid_state ? <div style={{ marginTop: 6 }}><BidStateBadge lot={item} /></div> : null}
+        </div>
       </div>
       {item.listing_type !== 'fixed' && active && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={item.ends_at} /></div>}
     </div>
@@ -1633,7 +1676,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
       </div>,
       document.body
     )}
-    <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'flex-start', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }} onClick={onClose} onWheel={e => { if (e.target === e.currentTarget) e.preventDefault() }}>
+    <div ref={overlayRef} className="lot-detail-overlay" role="dialog" aria-modal="true" aria-label={lot.title || 'Listing'} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'flex-start', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }} onClick={onClose} onWheel={e => { if (e.target === e.currentTarget) e.preventDefault() }}>
       <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desktop ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', display: 'flex', flexDirection: 'column', overflow: 'hidden', overscrollBehavior: 'contain' }} onClick={e => e.stopPropagation()}>
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
           <div style={{ display: 'flex', flexDirection: desktop ? 'row' : 'column', alignItems: 'flex-start', gap: desktop ? 28 : 0, padding: desktop ? 24 : 0 }}>
@@ -1662,9 +1705,9 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
   const imgSrc = lotImageSrc(lot.image_keys, 0, { w: 400 })
   const isFixed = lot.listing_type === 'fixed'
   return (
-    <div className="lot-card" onClick={onClick} style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+    <div className="lot-card" role="link" tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick && onClick(e) } }} style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
       <div className="lot-photo" style={{ aspectRatio: String(lotCardAspect(lot)), background: '#f0ebe6', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
-        <img src={imgSrc} alt="" loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', maxWidth: '100%', display: 'block' }} />
+        <img src={imgSrc} alt={lotPhotoAlt(lot, 0)} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', maxWidth: '100%', display: 'block' }} />
         {isFixed
           ? <div className="lot-badge is-buynow" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Buy now</div>
           : <div className="lot-badge is-auction" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Auction</div>}
@@ -1679,14 +1722,14 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
       </div>
       <div style={{ padding: '10px 10px 12px', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
         <div className="lot-title" style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, minHeight: '2.6em', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{lot.title}</div>
-        <div className="lot-meta" style={{ fontSize: 11, color: '#888', marginTop: 3, minHeight: '1.2em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div className="lot-meta" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 3, minHeight: '1.2em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {[lot.brand, lot.size, lot.condition && lot.condition.replace(/-/g, ' ')].filter(Boolean).join(' · ')}
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, alignItems: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
           <PriceView lot={lot} compact />
           {isFixed ? <div style={{ fontSize: 11, color: '#888', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
-        <div className="lot-seller" style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
+        <div className="lot-seller" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
         {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <div className="lot-bundle-flag" style={{ fontSize: 11, color: '#7a6a3a', marginTop: 3 }}>Bundle discount available</div> : null}
         {lot.feed_explain && lot.feed_explain.reasons && lot.feed_explain.reasons.length > 0 && (
           <div className="feed-explain">{lot.feed_explain.reasons.join(' · ')}</div>
@@ -1791,17 +1834,29 @@ export const NOTIF_PREF_LABELS = {
 }
 
 export function NotificationList({ items, loaded, onOpen, empty = 'No notifications yet' }) {
-  if (loaded && (!items || items.length === 0)) return <div style={{ color: '#888', fontSize: 14, padding: '8px 2px' }}>{empty}</div>
+  if (loaded && (!items || items.length === 0)) return <div style={{ color: '#5C4A3A', fontSize: 14, padding: '8px 2px' }}>{empty}</div>
+  const groups = groupNotifications(items)
   return (
     <div>
-      {(items || []).map(n => (
-        <div key={n.id} onClick={() => onOpen && onOpen(n)} style={{ background: n.read_at ? '#fff' : '#f6f3ee', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-            <div style={{ fontSize: 14, fontWeight: n.read_at ? 500 : 700 }}>{n.title}</div>
-            <div style={{ fontSize: 11, color: '#999', flexShrink: 0 }}>{timeAgo(n.created_at)}</div>
-          </div>
-          {n.body ? <div style={{ fontSize: 13, color: '#555', marginTop: 4, lineHeight: 1.4 }}>{n.body}</div> : null}
-        </div>
+      {groups.map((g) => (
+        <section key={g.key} aria-label={g.label} style={{ marginBottom: 10 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.3, color: '#5C4A3A', textTransform: 'uppercase', padding: '4px 2px 6px' }}>{g.label}</div>
+          {g.items.map((n) => (
+            <button
+              type="button"
+              key={n.id}
+              onClick={() => onOpen && onOpen(n)}
+              style={{ display: 'block', width: '100%', textAlign: 'left', background: n.read_at ? '#fff' : '#f6f3ee', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid #E0CDB6', cursor: 'pointer', font: 'inherit', color: 'inherit' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ fontSize: 14, fontWeight: n.read_at ? 500 : 700 }}>{n.title}</div>
+                <div style={{ fontSize: 11, color: '#5C4A3A', flexShrink: 0 }}>{timeAgo(n.created_at)}</div>
+              </div>
+              {n.category_label ? <div style={{ fontSize: 11, color: '#5C4A3A', marginTop: 2 }}>{n.category_label}</div> : null}
+              {n.body ? <div style={{ fontSize: 13, color: '#3F2A1D', marginTop: 4, lineHeight: 1.4 }}>{n.body}</div> : null}
+            </button>
+          ))}
+        </section>
       ))}
     </div>
   )
@@ -1809,28 +1864,30 @@ export function NotificationList({ items, loaded, onOpen, empty = 'No notificati
 
 export function NotificationBell({ unread, items, loaded, onToggle, open, onOpen, onSeeAll, onMarkAll }) {
   const ref = useRef(null)
+  useFocusTrap(open, ref, { onEscape: () => onToggle(false) })
   useEffect(() => {
     if (!open) return
     const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) onToggle(false) }
     document.addEventListener('mousedown', onDoc)
     return () => document.removeEventListener('mousedown', onDoc)
   }, [open, onToggle])
+  const label = unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" aria-label="Notifications" onClick={() => onToggle(!open)} style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: 20, cursor: 'pointer', padding: '10px 10px', position: 'relative', lineHeight: 1, minWidth: 44, minHeight: 44 }}>
+      <button type="button" aria-label={label} aria-expanded={open} aria-haspopup="dialog" onClick={() => onToggle(!open)} style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: 20, cursor: 'pointer', padding: '10px 10px', position: 'relative', lineHeight: 1, minWidth: 44, minHeight: 44 }}>
         🔔
-        {unread > 0 && <span style={{ position: 'absolute', top: -4, right: -4, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700, minWidth: 16, textAlign: 'center' }}>{unread > 99 ? '99+' : unread}</span>}
+        {unread > 0 && <span aria-hidden="true" style={{ position: 'absolute', top: -4, right: -4, background: '#A33B24', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700, minWidth: 16, textAlign: 'center' }}>{unread > 99 ? '99+' : unread}</span>}
       </button>
       {open && (
-        <div style={{ position: 'absolute', right: 0, top: '100%', marginTop: 8, width: 340, maxWidth: 'calc(100vw - 24px)', background: '#fff', color: '#111', borderRadius: 14, border: '1px solid #e5e5e5', boxShadow: '0 12px 40px rgba(0,0,0,0.25)', zIndex: 80, overflow: 'hidden' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid #eee' }}>
+        <div role="dialog" aria-modal="true" aria-label="Notifications" style={{ position: 'absolute', right: 0, top: '100%', marginTop: 8, width: 340, maxWidth: 'calc(100vw - 24px)', background: '#fff', color: '#22180F', borderRadius: 14, border: '1px solid #E0CDB6', boxShadow: '0 12px 40px rgba(34,24,15,0.25)', zIndex: 80, overflow: 'hidden' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid #E0CDB6' }}>
             <div style={{ fontSize: 14, fontWeight: 700 }}>Notifications</div>
-            {unread > 0 && <button type="button" onClick={onMarkAll} style={{ background: 'none', border: 'none', color: '#555', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>Mark all read</button>}
+            {unread > 0 && <button type="button" onClick={onMarkAll} style={{ background: 'none', border: 'none', color: '#5C4A3A', fontSize: 12, cursor: 'pointer', fontWeight: 600, minHeight: 36 }}>Mark all read</button>}
           </div>
           <div style={{ maxHeight: 360, overflowY: 'auto', padding: 10 }}>
             <NotificationList items={items} loaded={loaded} onOpen={onOpen} empty="You're all caught up." />
           </div>
-          <div onClick={onSeeAll} style={{ padding: '10px 14px', borderTop: '1px solid #eee', fontSize: 13, fontWeight: 600, textAlign: 'center', cursor: 'pointer' }}>See all</div>
+          <button type="button" onClick={onSeeAll} style={{ display: 'block', width: '100%', padding: '10px 14px', border: 'none', borderTop: '1px solid #E0CDB6', background: '#fff', fontSize: 13, fontWeight: 600, textAlign: 'center', cursor: 'pointer', color: '#22180F' }}>See all</button>
         </div>
       )}
     </div>

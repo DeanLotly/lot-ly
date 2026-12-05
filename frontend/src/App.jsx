@@ -15,7 +15,7 @@ import {
   itemPath, shopPath, matchesItemParam,
   FilterBar, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
   BundleTray,
-  groupOfferChains, useLockBody, pageShellStyle, packMasonry, useLayoutMedia,
+  groupOfferChains, useLockBody, useFocusTrap, pageShellStyle, packMasonry, useLayoutMedia,
 } from './lib.jsx'
 
 const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m.HelpPages })))
@@ -154,6 +154,8 @@ export default function App() {
   const [notifLoadingMore, setNotifLoadingMore] = useState(false)
   const [unreadNotifs, setUnreadNotifs] = useState(0)
   useLockBody(!!showAuth)
+  const authRef = useRef(null)
+  useFocusTrap(!!showAuth, authRef, { onEscape: () => setShowAuth(false) })
   useEffect(() => {
     const onClear = () => {
       setUser(null)
@@ -1199,11 +1201,12 @@ export default function App() {
 
   return (
     <div className="app-root">
+      <a className="skip-link" href="#main-content">Skip to content</a>
       <header className="site-header bleed bleed-dark" style={{ color: '#fff', padding: '16px 0 0' }}>
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
-            <div className="site-wordmark" onClick={() => go('/')} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer' }}>Lot-ly</div>
+            <a href="/" className="site-wordmark" onClick={(e) => { e.preventDefault(); go('/') }} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer', color: 'inherit', textDecoration: 'none' }}>Lot-ly</a>
             <div className="site-tagline" style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>BID. WIN. OWN.</div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: phone ? 0 : 18, flexWrap: 'wrap', justifyContent: 'flex-end', minHeight: 44 }}>
@@ -1242,6 +1245,7 @@ export default function App() {
         </div>
         <AwningStripe />
       </header>
+      <main id="main-content" tabIndex={-1}>
 
       {tab === 'home' && !filtersActive(filters) && (
         <HearthHero
@@ -1613,17 +1617,18 @@ export default function App() {
         )}
         </Suspense>
         </div>
+      </main>
         <SiteFooter onGo={go} />
       </div>
 
-      {phone && <div className="tabbar" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
+      {phone && <nav className="tabbar" aria-label="Primary" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
         {['Home', 'Following', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} className={'tab-item' + (navItemActive(item, route.name) ? ' is-active' : '')} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: navItemActive(item, route.name) ? '#111' : '#aaa', fontWeight: navItemActive(item, route.name) ? 700 : 500, fontSize: 11, cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, padding: '4px 0' }} aria-current={navItemActive(item, route.name) ? 'page' : undefined}>
+          <button type="button" key={item} className={'tab-item' + (navItemActive(item, route.name) ? ' is-active' : '')} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: navItemActive(item, route.name) ? '#22180F' : '#5C4A3A', fontWeight: navItemActive(item, route.name) ? 700 : 500, fontSize: 11, cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, padding: '4px 0', background: 'none', border: 'none' }} aria-current={navItemActive(item, route.name) ? 'page' : undefined}>
             <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && (unreadTotal + unreadNotifs) > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal + unreadNotifs}</span>}</div>
-            <span style={{ color: navItemActive(item, route.name) ? '#111' : '#aaa' }}>{item}</span>
-          </div>
+            <span style={{ color: navItemActive(item, route.name) ? '#22180F' : '#5C4A3A' }}>{item}</span>
+          </button>
         ))}
-      </div>}
+      </nav>}
 
       <Suspense fallback={null}>
       {claimOrder && <ClaimModal order={claimOrder} onClose={() => setClaimOrder(null)} onDone={(c) => { setClaimOrder(null); setToast('Claim opened. The seller has been notified.'); setTimeout(() => setToast(''), 2500); setOpenClaimId(c.id); go('/account/claims'); claimsChanged() }} />}
@@ -1655,7 +1660,7 @@ export default function App() {
         </div>
       )}
       <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
-      {toast && <div className="site-toast" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
+      {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
           <span>New version available, reload</span>
@@ -1671,17 +1676,17 @@ export default function App() {
       />
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
-          <div className="auth-modal" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
+          <div ref={authRef} className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
+            <div id="auth-title" style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
             <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{authMode === 'forgot' ? "Enter your email and we'll send a reset link." : authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
             {authMode === 'register' && (
-              <input placeholder="Name" value={authName} onChange={e => setAuthName(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
+              <input placeholder="Name" aria-label="Name" value={authName} onChange={e => setAuthName(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
             )}
-            <input type="email" placeholder="Email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
-            {authMode !== 'forgot' && <input type="password" placeholder="Password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: authMode === 'login' ? 6 : 16, fontSize: 15 }} />}
-            {authMode === 'login' && <div style={{ textAlign: 'right', marginBottom: 14 }}><span onClick={() => { setAuthError(''); setForgotSent(false); setAuthMode('forgot') }} style={{ fontSize: 13, color: '#555', cursor: 'pointer', textDecoration: 'underline' }}>Forgot password?</span></div>}
+            <input type="email" placeholder="Email" aria-label="Email" value={authEmail} aria-invalid={!!authError} aria-describedby={authError ? 'auth-error' : undefined} onChange={e => setAuthEmail(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
+            {authMode !== 'forgot' && <input type="password" placeholder="Password" aria-label="Password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: authMode === 'login' ? 6 : 16, fontSize: 15 }} />}
+            {authMode === 'login' && <div style={{ textAlign: 'right', marginBottom: 14 }}><button type="button" onClick={() => { setAuthError(''); setForgotSent(false); setAuthMode('forgot') }} style={{ background: 'none', border: 'none', fontSize: 13, color: '#5C4A3A', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>Forgot password?</button></div>}
             {authMode === 'forgot' && forgotSent && <div style={{ background: '#e6f6ea', color: '#1a7a36', borderRadius: 10, padding: '10px 12px', fontSize: 13, marginBottom: 12 }}>If that email has a Lot-ly account, a reset link is on its way. It expires in 1 hour.</div>}
-            {authError && <div style={{ color: '#c00', fontSize: 13, marginBottom: 12 }}>{authError}</div>}
+            {authError && <div id="auth-error" role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 12 }}>{authError}</div>}
             <button onClick={authMode === 'forgot' ? doForgot : doAuth} disabled={authMode === 'forgot' && forgotBusy} style={{ width: '100%', padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, marginBottom: 12, opacity: forgotBusy ? 0.6 : 1 }}>{authMode === 'forgot' ? (forgotBusy ? 'Sending…' : forgotSent ? 'Send again' : 'Send reset link') : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
             {authMode === 'forgot' ? <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}><span onClick={() => setAuthMode('login')} style={{ color: '#111', fontWeight: 600, cursor: 'pointer' }}>Back to sign in</span></div> : <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}>
               {authMode === 'login' ? "Don't have an account? " : 'Already have an account? '}
@@ -1693,14 +1698,15 @@ export default function App() {
       {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
       {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
         const keys = []
+        const alts = []
         for (const ph of photos || []) {
-          if (ph.key) { keys.push(ph.key); continue }
+          if (ph.key) { keys.push(ph.key); alts.push(ph.alt || ''); continue }
           const form = new FormData()
           form.append('file', ph.file)
           const up = await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })
           const upData = await up.json()
           if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return { error: upData.error } }
-          if (upData.key) keys.push(upData.key)
+          if (upData.key) { keys.push(upData.key); alts.push(ph.alt || '') }
         }
         const shippingCents = shippingType === 'flat' && shippingCost ? Math.round(parseFloat(shippingCost) * 100) : 0
         const minOfferVal = minOffer === '' || minOffer == null ? null : Math.round(parseFloat(minOffer) * 100)
@@ -1709,7 +1715,8 @@ export default function App() {
           if (listingType === 'fixed') body.min_offer_cents = Number.isFinite(minOfferVal) ? minOfferVal : null
           if (listingType === 'auction') body.auto_relist_max = parseInt(autoRelist, 10) || 0
           else body.auto_relist_max = 0
-          if (keys.length) body.image_keys = keys.join(',')
+          if (keys.length) { body.image_keys = keys.join(','); body.image_alts = alts }
+          else if (alts.some(Boolean)) body.image_alts = alts
           if (publish) body.publish = true
           const updated = await apiFetch('/api/lots/' + encodeURIComponent(lotId), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) }).then(r => r.json())
           if (updated.error) {
@@ -1727,7 +1734,7 @@ export default function App() {
         }
         const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
-        const payload = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100) || 100, ends_at: draft ? null : (listingType === 'fixed' ? null : ends_at), image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents, draft: !!draft }
+        const payload = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100) || 100, ends_at: draft ? null : (listingType === 'fixed' ? null : ends_at), image_key: keys.join(','), image_alts: alts, listing_type: listingType, reserve_price: reserveCents, draft: !!draft }
         if (listingType === 'fixed' && Number.isFinite(minOfferVal) && minOfferVal > 0) payload.min_offer_cents = minOfferVal
         if (listingType === 'auction') payload.auto_relist_max = parseInt(autoRelist, 10) || 0
         const created = await apiFetch('/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) }).then(r => r.json())

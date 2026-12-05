@@ -17,26 +17,26 @@ export function SiteFooter({ onGo }) {
             <p className="footer-blurb">Buyer Protection is on every eligible order — a 5% + $0.70 fee covers a two-day window to raise a claim if an item doesn’t match the listing.</p>
           </div>
           <div className="footer-col">
-            <h3>Shop</h3>
+            <p className="footer-col-title">Shop</p>
             {link('/', 'Browse the market')}
             {link('/search?type=auction', 'Live auctions')}
             {link('/search?type=fixed', 'Buy now')}
             {link('/following', 'Following')}
           </div>
           <div className="footer-col">
-            <h3>Sell</h3>
+            <p className="footer-col-title">Sell</p>
             {link('/account', 'Your stall')}
             {link('/help', 'How selling works')}
             {link('/account/wallet', 'Wallet & payouts')}
           </div>
           <div className="footer-col">
-            <h3>Help</h3>
+            <p className="footer-col-title">Help</p>
             {link('/help', 'Help center')}
             {link('/buyer-protection', 'Buyer Protection')}
             {link('/account/orders', 'Orders')}
           </div>
           <div className="footer-col">
-            <h3>Company</h3>
+            <p className="footer-col-title">Company</p>
             {link('/terms', 'Terms')}
             {link('/privacy', 'Privacy')}
           </div>

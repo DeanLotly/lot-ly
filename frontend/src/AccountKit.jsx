@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { CLAIM_HELP } from '../../shared/help.js'
 import { AdminTickets } from './SupportInbox.jsx'
+import NotificationPrefs from './NotificationPrefs.jsx'
+import { lotPhotoAlt } from '../../shared/notify-prefs.js'
 import AdminOverview from './AdminOverview.jsx'
 import {
   API, authHeaders, getToken, apiFetch, apiJson,
   StarRating, RatingLabel, CATS, PLACEHOLDERS, lotImageSrc, lotImageList,
   MAX_PHOTOS, parseTiers, tierPct, tierText, fmtAway, AwayNotice,
-  LIMIT, useMedia, useLockBody, LotGrid, LotCard,
+  LIMIT, useMedia, useLockBody, useFocusTrap, LotGrid, LotCard,
   DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
   Countdown, PriceView, money, timeAgo, lotThumb, StatTile,
   miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig
@@ -252,6 +254,21 @@ export function PhotoManager({ photos, setPhotos }) {
                   <button type="button" disabled={i === 0} onClick={() => cover(i)} aria-label="Set as cover" style={{ ...mini, opacity: i === 0 ? 0.35 : 1 }}>★</button>
                   <button type="button" disabled={i === photos.length - 1} onClick={() => move(i, 1)} aria-label="Move right" style={{ ...mini, opacity: i === photos.length - 1 ? 0.35 : 1 }}>›</button>
                 </div>
+                <label style={{ display: 'block', marginTop: 6, fontSize: 11, color: '#5C4A3A' }}>
+                  Alt text (optional)
+                  <input
+                    type="text"
+                    value={p.alt || ''}
+                    onChange={(e) => {
+                      const next = [...photos]
+                      next[i] = { ...next[i], alt: e.target.value }
+                      setPhotos(next)
+                    }}
+                    placeholder="Describe this photo"
+                    maxLength={200}
+                    style={{ width: '100%', marginTop: 3, padding: '6px 8px', border: '1px solid #E0CDB6', borderRadius: 8, fontSize: 12, boxSizing: 'border-box' }}
+                  />
+                </label>
               </div>
             ))}
           </div>
@@ -263,6 +280,8 @@ export function PhotoManager({ photos, setPhotos }) {
 
 export function CreateModal({ onClose, onCreate, lot, limits }) {
   useLockBody()
+  const modalRef = useRef(null)
+  useFocusTrap(true, modalRef, { onEscape: onClose })
   const editing = !!lot
   const [formErr, setFormErr] = useState('')
   const [formHelp, setFormHelp] = useState('')
@@ -292,7 +311,12 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
   const [pkgHt, setPkgHt] = useState(lot && lot.package_height_in ? String(lot.package_height_in) : '')
   const [pkgWt, setPkgWt] = useState(lot && lot.package_weight_oz ? String(lot.package_weight_oz) : '')
   const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
-  const [photos, setPhotos] = useState(() => lot ? lotImageList(lot.image_keys).map((k, i) => ({ id: 'k' + i + k, key: k, url: lotImageSrc(k) })) : [])
+  const [photos, setPhotos] = useState(() => {
+    if (!lot) return []
+    let alts = []
+    try { alts = lot.image_alts ? (Array.isArray(lot.image_alts) ? lot.image_alts : JSON.parse(lot.image_alts)) : [] } catch { alts = [] }
+    return lotImageList(lot.image_keys).map((k, i) => ({ id: 'k' + i + k, key: k, url: lotImageSrc(k), alt: alts[i] || '' }))
+  })
   const [uploading, setUploading] = useState(false)
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
@@ -307,7 +331,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
     }
   }
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
+    <div ref={modalRef} role="dialog" aria-modal="true" aria-label={editing ? 'Edit listing' : 'Create listing'} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
       <form onSubmit={submit} onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'auto', padding: '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
           <div style={{ fontSize: 20, fontWeight: 700 }}>{editing ? (lot.status === 'draft' ? 'Edit draft' : 'Edit listing') : 'List a lot'}</div>
@@ -319,7 +343,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           </div>
         )}
         {formErr && (
-          <div style={{ background: '#fdf2f0', border: '1px solid #f0c4be', color: '#8B3410', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.45, marginBottom: 12 }}>
+          <div id="listing-form-err" role="alert" style={{ background: '#fdf2f0', border: '1px solid #f0c4be', color: '#8B3410', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.45, marginBottom: 12 }}>
             {formErr}
             {formHelp && <> <a href={formHelp} style={{ color: '#8B3410', fontWeight: 700 }}>Read Prohibited items</a>.</>}
           </div>
@@ -333,7 +357,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
               {CONDITIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
           </div>
-          <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <input id="listing-title" placeholder="Title" aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} required aria-invalid={!!formErr} aria-describedby={formErr ? 'listing-form-err' : undefined} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
           <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} list="lotly-sell-brands" style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <datalist id="lotly-sell-brands">{CATALOG_BRANDS.map((b) => <option key={b} value={b} />)}</datalist>
           <div style={{ fontSize: 12, color: '#888', marginTop: -4 }}>Search the list or type a brand of your own.</div>
@@ -1113,6 +1137,8 @@ export function AddressFields({ value, onChange }) {
 
 export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
   useLockBody()
+  const modalRef = useRef(null)
+  useFocusTrap(true, modalRef, { onEscape: onClose })
   const [quote, setQuote] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1162,13 +1188,13 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
     if (a) setAddr({ name: a.name, line1: a.line1, line2: a.line2 || '', city: a.city, state: a.state, zip: a.zip, country: a.country || 'US' })
   }
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 400, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
+    <div ref={modalRef} role="dialog" aria-modal="true" aria-label="Checkout" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 400, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
       <div style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'auto', padding: '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))' }} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <div style={{ fontSize: 20, fontWeight: 700 }}>Checkout</div>
-          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
+          <button type="button" onClick={onClose} aria-label="Close checkout" style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#5C4A3A', minWidth: 44, minHeight: 44 }}>×</button>
         </div>
-        {error && <div style={{ color: '#c00', fontSize: 13, marginBottom: 10 }}>{error}</div>}
+        {error && <div role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 10 }}>{error}</div>}
         {quote && (
           <>
             {quote.items && quote.items.length ? (
@@ -1178,7 +1204,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
                 <div style={{ marginBottom: 10 }}>
                   {quote.items.map(it => (
                     <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 0', borderTop: '1px solid #f3f3f3' }}>
-                      <img src={lotThumb(it.image_keys)} alt="" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
+                      <img src={lotThumb(it.image_keys)} alt={lotPhotoAlt(it, 0)} style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
                       <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
                       <div style={{ fontSize: 13 }}>{money(it.price)}</div>
                     </div>
@@ -1279,20 +1305,6 @@ export function AddressBook() {
 }
 
 export function NotificationsPage({ items, loaded, hasMore, loadingMore, onOpen, onLoadMore, onMarkAll, unread }) {
-  const [prefs, setPrefs] = useState(null)
-  const [prefSaved, setPrefSaved] = useState('')
-  useEffect(() => {
-    if (!getToken()) return
-    apiJson('/api/notifications/prefs').then(d => { if (d.prefs) setPrefs(d.prefs) }).catch(() => {})
-  }, [])
-  const togglePref = async (type, on) => {
-    const next = { ...(prefs || {}), [type]: on }
-    setPrefs(next)
-    const d = await apiJson('/api/notifications/prefs', { method: 'PUT', json: true, body: JSON.stringify({ prefs: next }) })
-    if (d.prefs) setPrefs(d.prefs)
-    setPrefSaved('Saved')
-    setTimeout(() => setPrefSaved(''), 1200)
-  }
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
@@ -1301,16 +1313,7 @@ export function NotificationsPage({ items, loaded, hasMore, loadingMore, onOpen,
       </div>
       <NotificationList items={items} loaded={loaded} onOpen={onOpen} />
       {hasMore && <button type="button" onClick={onLoadMore} disabled={loadingMore} style={{ display: 'block', margin: '8px auto 16px', padding: '10px 18px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{loadingMore ? 'Loading…' : 'Load more'}</button>}
-      <div style={{ marginTop: 20, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 14 }}>
-        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>Notification types {prefSaved ? <span style={{ color: '#1b6b45', fontWeight: 500, fontSize: 12 }}>{prefSaved}</span> : null}</div>
-        <div style={{ fontSize: 12, color: '#888', marginBottom: 10 }}>Turn off types you don't want in the bell. On by default.</div>
-        {prefs && Object.keys(NOTIF_PREF_LABELS).map(t => (
-          <label key={t} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f2f2f2', fontSize: 13, cursor: 'pointer' }}>
-            <span>{NOTIF_PREF_LABELS[t]}</span>
-            <input type="checkbox" checked={prefs[t] !== false} onChange={e => togglePref(t, e.target.checked)} />
-          </label>
-        ))}
-      </div>
+      <NotificationPrefs />
     </div>
   )
 }
@@ -1626,7 +1629,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
           </div>
         </div>
       ) : null}
-      <div className="msg-stream">
+      <div className="msg-stream" aria-live="polite" aria-relevant="additions">
         {data && msgs.length === 0 && <div style={{ textAlign: 'center', color: '#8A7460', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
         {msgs.map((m, i) => {
           const day = new Date(m.created_at * 1000).toDateString()
