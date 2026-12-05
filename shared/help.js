@@ -2,10 +2,10 @@
 // Do not invent policies here — only document live product behavior.
 
 export const HELP_CATEGORIES = [
-  { slug: "buying", title: "Buying", blurb: "Browse, offer, and check out with your Lot-ly wallet." },
+  { slug: "buying", title: "Buying", blurb: "Browse, make offers, and check out." },
   { slug: "selling", title: "Selling", blurb: "List an item, get paid after the buyer confirms, and manage your shop." },
   { slug: "shipping", title: "Shipping", blurb: "Flat-rate shipping, local pickup, handling time, and tracking." },
-  { slug: "payments-wallet", title: "Payments & wallet", blurb: "Wallet balances, checkout, and payouts." },
+  { slug: "payments-wallet", title: "Payments & wallet", blurb: "How checkout, your wallet, and seller payouts work." },
   { slug: "buyer-protection-claims", title: "Buyer Protection & claims", blurb: "The Buyer Protection fee, claim windows, and how disputes are decided." },
   { slug: "returns", title: "Returns", blurb: "Seller return policies and how a return request works." },
   { slug: "auctions-bidding", title: "Auctions & bidding", blurb: "Proxy bidding, increments, reserves, and anti-snipe extensions." },
@@ -17,19 +17,30 @@ const p = (text) => ({ t: "p", text });
 const h2 = (text) => ({ t: "h2", text });
 const ul = (items) => ({ t: "ul", items });
 const note = (text) => ({ t: "note", text });
+// Feature 30: payment copy depends on whether card payments (Stripe) are switched on. Blocks tagged "ledger" show
+// while the flag is off (the default), blocks tagged "card" while it is on, untagged blocks always show.
+const L = (block) => ({ ...block, when: "ledger" });
+const C = (block) => ({ ...block, when: "card" });
+
+/** The article body for the current payment mode (card = /api/config stripe_enabled). */
+export const helpBody = (article, cardPayments) => {
+  const mode = cardPayments ? "card" : "ledger";
+  return (article.body || []).filter((b) => !b.when || b.when === mode);
+};
 
 export const HELP_ARTICLES = [
   {
     category: "buying",
     slug: "how-to-buy",
     title: "How to buy on Lot-ly",
-    description: "Find an item, check out with your wallet, and confirm you received it.",
+    description: "Find an item, check out, and confirm you received it.",
     body: [
       p("Lot-ly is a marketplace for pre-loved and unique items. You can buy a listing at its listed price, send an offer on many buy-now items, or bid on an auction. Demo listings are samples and are not for sale."),
       h2("Finding something"),
       p("Use search, category pages, filters (price, condition, size, brand, color, material, and listing type), or a seller’s shop. You can save a search, follow a shop, and favorite items to watch them."),
       h2("Checking out"),
-      p("Checkout uses your Lot-ly wallet. Card payments are not available — that is coming soon. You choose shipping or local pickup when the seller offers it, enter an address for shipped orders, and pay the item price, shipping (if any), and the Buyer Protection fee in one charge from your available balance."),
+      L(p("Checkout records your order on Lot-ly’s ledger. Card payments are coming soon, and no real money is charged today. You choose shipping or local pickup when the seller offers it, enter an address for shipped orders, and see the item price, shipping (if any), and the Buyer Protection fee before you confirm.")),
+      C(p("Checkout sends you to a secure Stripe page to pay by card. You choose shipping or local pickup when the seller offers it, enter an address for shipped orders, and pay the item price, shipping (if any), and the Buyer Protection fee in one card payment. Lot-ly never sees or stores your card number. The item is held for you for about 30 minutes while you pay; if the payment does not go through, it is released and you can try again.")),
       h2("After you pay"),
       p("The seller is asked to ship (or hand off a pickup) within their handling time. When the order is marked delivered or picked up, you have two days to confirm you received it or to open a claim. If you do neither, and there is no open claim or active return, the order is confirmed automatically after those two days. The seller’s payout is released only after confirmation."),
       p("You can leave a review for 14 days after the order is confirmed."),
@@ -43,7 +54,7 @@ export const HELP_ARTICLES = [
     body: [
       p("Many buy-now listings accept offers. Auctions do not. From the item page you can suggest a price; the seller can accept, decline, or counter. You can also counter or decline a seller’s reply."),
       p("There is a minimum offer the seller can set (or a site default). Offers apply to a single item. For several items from the same seller, you can also request a bundle offer from the bundle tray."),
-      p("If the seller accepts, you still need enough wallet balance to check out. Sold or removed items cannot be offered on."),
+      p("If the seller accepts, you complete checkout from Account → Orders at the agreed price. Sold or removed items cannot be offered on."),
     ],
   },
   {
@@ -54,7 +65,8 @@ export const HELP_ARTICLES = [
     body: [
       p("At checkout you pay three things when they apply: the item price (or the accepted offer, or a bundle subtotal after any bundle discount), shipping, and a Buyer Protection fee."),
       p("The Buyer Protection fee is 5% of the item subtotal plus $0.70, rounded to the nearest cent. On a bundle it is charged once on the discounted subtotal, not once per item. Shipping is not included in that subtotal. The seller does not receive this fee."),
-      p("Your wallet available balance must cover the total. There is no card checkout today — card payments are coming soon."),
+      L(p("Checkout shows your total before you confirm. Card payments are coming soon; no real money is charged today.")),
+      C(p("You pay the total by card on Stripe’s secure payment page. Lot-ly keeps the Buyer Protection fee; the item price and shipping go to the seller after the order is confirmed.")),
     ],
   },
   {
@@ -72,11 +84,14 @@ export const HELP_ARTICLES = [
     category: "selling",
     slug: "getting-paid",
     title: "Getting paid",
-    description: "When payouts are held, what you receive, and withdrawals.",
+    description: "When payouts are held, what you receive, and how you are paid.",
     body: [
       p("When a buyer pays, the item price and shipping are held on the platform until the order is confirmed. Confirmation happens when the buyer confirms receipt, or automatically two days after the order is marked delivered or picked up — unless there is an open claim or an active return."),
       p("You receive the item price (or accepted offer / discounted bundle subtotal) plus shipping. You do not receive the Buyer Protection fee. Pending payouts appear in your wallet separately from your available balance."),
-      note("Withdrawals to a bank account are not available yet. That is coming soon. Your available balance stays in your Lot-ly wallet and can be used to buy on Lot-ly."),
+      L(note("Bank payouts are coming soon. Until then your earnings are recorded in your Lot-ly wallet.")),
+      C(p("Payouts go to your bank through Stripe. Before you can be paid, set up payouts once from Account → Wallet → Set up payouts. Stripe asks for your identity and bank details; Lot-ly never stores them.")),
+      C(p("When an order is confirmed, Lot-ly sends the item price plus shipping to your Stripe account, and Stripe pays it out to your bank on its normal schedule. If you have not finished setup yet, the money is kept safe and sent as soon as setup is complete.")),
+      C(note("If a buyer disputes the charge with their bank, the payout for that order is held until the dispute is resolved.")),
     ],
   },
   {
@@ -116,22 +131,28 @@ export const HELP_ARTICLES = [
     category: "payments-wallet",
     slug: "how-payments-work",
     title: "How payments work",
-    description: "Lot-ly checkout is wallet-only today.",
+    description: "How checkout, holds, and payouts work.",
     body: [
-      p("Lot-ly uses an on-platform wallet ledger. When you check out, the total is taken from your available wallet balance: item subtotal, shipping if any, and the Buyer Protection fee. There is no guest checkout with a debit or credit card."),
-      note("Paying with a card is coming soon. Until then you need enough available balance in your wallet to complete a purchase."),
-      p("Offers and auction wins still check out through the same wallet flow. Funds for the seller stay pending until the order is confirmed."),
+      L(p("Lot-ly currently runs on an on-platform ledger. Checkout records your order with the item, shipping, and Buyer Protection fee; no real money moves yet.")),
+      L(note("Paying with a card is coming soon.")),
+      L(p("Offers, auction wins, and bundles check out the same way. Funds for the seller stay pending until the order is confirmed.")),
+      C(p("Buyers pay by card through Stripe. The whole total (item, shipping, and Buyer Protection fee) is charged once and held by Lot-ly while the order ships.")),
+      C(p("When the buyer confirms receipt — or two days after delivery or pickup with no open claim or return — Lot-ly sends the item price plus shipping to the seller’s Stripe account and keeps the Buyer Protection fee.")),
+      C(p("Refunds from claims and returns go back to the buyer’s card. If the seller was already paid, that payout is reversed first.")),
+      C(p("Offers, auction wins, and bundles all pay the same way. An order that is not paid within about 30 minutes is released so the item can sell to someone else.")),
     ],
   },
   {
     category: "payments-wallet",
     slug: "your-wallet",
     title: "Your wallet",
-    description: "Available balance, pending payouts, and transfers.",
+    description: "Your balance, pending payouts, and payout status.",
     body: [
-      p("Your wallet shows an available balance you can spend on Lot-ly, and pending payouts from sales that are still in the confirmation window or held because of a claim or return."),
-      p("Balances live on your Lot-ly account. There is no cash-out to a bank or card today."),
-      note("Bank withdrawals and payouts to a debit card are coming soon."),
+      p("Your wallet shows an available balance and pending payouts from sales that are still in the confirmation window or held because of a claim or return."),
+      L(p("Balances live on your Lot-ly account. There is no cash-out to a bank or card today.")),
+      L(note("Bank withdrawals and payouts to a debit card are coming soon.")),
+      C(p("Card sales are paid out through Stripe rather than added to a balance. Your wallet shows your payout status, any amount waiting for you to finish payout setup, and a history of payouts and refunds.")),
+      C(p("Use Set up payouts in your wallet to add or update your bank details with Stripe.")),
     ],
   },
   {
@@ -154,7 +175,8 @@ export const HELP_ARTICLES = [
       p("You can open a claim while the order is marked shipped, or within two days after it is marked delivered or picked up. You cannot open a claim on an order that is still waiting to be shipped, already confirmed, already refunded, or after that two-day window."),
       p("An order can have at most three claims, and only one claim open at a time. You can claim that the item was not received, is not as described, arrived damaged, appears counterfeit, or some other problem. Include a short description; you can attach up to five photos."),
       p("Opening a claim holds the seller’s payout until it is resolved. The seller can refund you, offer a return, or dispute the claim. You can accept a return or withdraw your claim (which lets confirmation go ahead again). Either of you can escalate to Lot-ly. An admin can refund you or release the payout to the seller."),
-      p("If a claim is resolved in your favor, or the seller refunds the order, you get a full refund of the order total — the item amount (after any bundle discount), the Buyer Protection fee, and shipping — credited to your Lot-ly balance. The seller is not paid for a refunded order and can relist those items."),
+      L(p("If a claim is resolved in your favor, or the seller refunds the order, you get a full refund of the order total — the item amount (after any bundle discount), the Buyer Protection fee, and shipping — recorded on your Lot-ly ledger. The seller is not paid for a refunded order and can relist those items.")),
+      C(p("If a claim is resolved in your favor, or the seller refunds the order, you get a full refund of the order total — the item amount (after any bundle discount), the Buyer Protection fee, and shipping — back to the card you paid with. It can take a few business days to show on your statement. The seller is not paid for a refunded order and can relist those items.")),
     ],
   },
   {
@@ -199,7 +221,7 @@ export const HELP_ARTICLES = [
     description: "Anti-snipe extensions, then checkout for the winner.",
     body: [
       p("If a bid is placed in the last 2 minutes of an auction, the end time is extended by 2 minutes. Extensions can add up to 30 minutes in total. After that cap, the auction can end even if bids are still coming in near the close."),
-      p("When the auction ends with a reserve met (or no reserve) and a leading bidder, that bidder wins and can check out at the final price through their wallet, plus shipping and the Buyer Protection fee. If you are outbid, you will see it on the item and in your notifications and Account → Bids."),
+      p("When the auction ends with a reserve met (or no reserve) and a leading bidder, that bidder wins and can check out at the final price, plus shipping and the Buyer Protection fee. If you are outbid, you will see it on the item and in your notifications and Account → Bids."),
       p("Bid history on the item shows public bids with masked bidder names and a feedback count, not anyone’s max bid."),
     ],
   },
@@ -220,7 +242,7 @@ export const HELP_ARTICLES = [
     title: "Bundle checkout and bundle offers",
     description: "One order, one conversation, and what happens if an item sells.",
     body: [
-      p("A bundle checks out as one order, with one conversation thread and one wallet charge. If any item sells, is removed, or changes price before you confirm checkout, the bundle does not go through."),
+      p("A bundle checks out as one order, with one conversation thread and one total to pay. If any item sells, is removed, or changes price before you confirm checkout, the bundle does not go through."),
       p("You can also send a bundle offer — a price for the whole group — from the tray. The seller can accept, decline, or counter, the same way as a single-item offer."),
       p("Buy-now items only. You cannot bundle an auction."),
     ],
@@ -305,7 +327,7 @@ const blockText = (b) => {
   return "";
 };
 
-export const searchHelp = (query) => {
+export const searchHelp = (query, opts = {}) => {
   const q = String(query || "").trim().toLowerCase();
   if (q.length < 2) return [];
   const words = q.split(/\s+/).filter(Boolean);
@@ -315,7 +337,7 @@ export const searchHelp = (query) => {
       article.description,
       article.slug,
       helpCategory(article.category)?.title || "",
-      ...article.body.map(blockText),
+      ...helpBody(article, !!opts.cardPayments).map(blockText),
     ].join(" ").toLowerCase();
     if (!words.every((w) => hay.includes(w))) return 0;
     let s = 0;
