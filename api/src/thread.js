@@ -1,0 +1,162 @@
+/**
+ * Conversation / thread helpers for Feature 23 (Vinted-style messaging).
+ * No outside realtime services: messages live in D1, photos in R2.
+ */
+
+export const IMAGE_KEY_RE = /^[a-f0-9-]{36}\.(jpe?g|png|webp|gif)$/i;
+
+const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : e));
+
+export const moneyText = (cents) => `$${(Number(cents || 0) / 100).toFixed(2)}`;
+
+export function normalizeImageKey(raw) {
+  const key = String(raw || "").trim();
+  if (!key || key.includes("..") || key.includes("/") || key.includes("\\")) return null;
+  return IMAGE_KEY_RE.test(key) ? key : null;
+}
+
+export function stateLotKey(lotId) {
+  return lotId ? String(lotId) : "";
+}
+
+export function offerThreadBody(action, { amount, title, previousAmount } = {}) {
+  const item = title || "the listing";
+  const price = moneyText(amount);
+  if (action === "sent") return `Offered ${price} on ${item}.`;
+  if (action === "seller_sent") return `The seller offered ${price} on ${item}.`;
+  if (action === "accepted") return `Offer of ${price} on ${item} was accepted.`;
+  if (action === "declined") return `Offer of ${price} on ${item} was declined.`;
+  if (action === "countered") {
+    const prev = previousAmount != null ? ` (was ${moneyText(previousAmount)})` : "";
+    return `Counter-offer of ${price} on ${item}${prev}.`;
+  }
+  if (action === "auto_declined") return `Offer of ${price} on ${item} was below the seller's minimum and was declined.`;
+  return `Offer update on ${item}: ${price}.`;
+}
+
+export function orderThreadBody(event, order = {}) {
+  const tracking = [order.carrier, order.tracking_number].filter(Boolean).join(" ");
+  switch (event) {
+    case "paid":
+      return "Order paid. The seller can ship now.";
+    case "placed":
+      return order.status === "pending"
+        ? "Order paid. The seller can ship now."
+        : "Order placed. Complete checkout so the seller can ship.";
+    case "shipped":
+      return tracking ? `The seller shipped this order (${tracking}).` : "The seller shipped this order.";
+    case "delivered":
+      return "This order was marked delivered. Confirm when it arrives so the seller can be paid.";
+    case "picked_up":
+      return "This order was marked as picked up.";
+    case "return_requested":
+      return "A return was requested on this order.";
+    case "return_accepted":
+      return "The seller accepted the return.";
+    case "return_declined":
+      return "The seller declined the return.";
+    case "return_shipped":
+      return tracking ? `The return is on the way (${tracking}).` : "The return is on the way.";
+    case "return_refunded":
+      return "The return was received and the buyer was refunded.";
+    default:
+      return "Order updated.";
+  }
+}
+
+export async function postThreadMessage(env, {
+  id, lotId, fromUser, toUser, body, now, kind = "user", imageKey = null, offerId = null,
+}) {
+  const mid = id || crypto.randomUUID();
+  const text = body == null ? "" : String(body);
+  await env.DB.prepare(
+    "INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at, kind, image_key, offer_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(mid, lotId || null, fromUser, toUser, text, now, kind || "user", imageKey || null, offerId || null).run();
+  return mid;
+}
+
+/** Idempotent system/offer event. Returns false if the id already existed. */
+export async function postThreadEvent(env, {
+  id, lotId, fromUser, toUser, body, now, kind = "system", imageKey = null, offerId = null,
+}) {
+  if (!id || !fromUser || !toUser) return false;
+  try {
+    await postThreadMessage(env, { id, lotId, fromUser, toUser, body, now, kind, imageKey, offerId });
+    return true;
+  } catch (e) {
+    if (isUniqueError(e)) return false;
+    throw e;
+  }
+}
+
+export async function unarchiveThread(env, { userId, otherId, lotId }) {
+  if (!userId || !otherId) return;
+  try {
+    await env.DB.prepare(
+      "UPDATE conversation_state SET archived_at = NULL WHERE user_id = ? AND other_id = ? AND lot_id = ?"
+    ).bind(userId, otherId, stateLotKey(lotId)).run();
+  } catch (_e) { /* best-effort */ }
+}
+
+export async function setThreadArchived(env, { userId, otherId, lotId, archived, now }) {
+  const lotKey = stateLotKey(lotId);
+  if (archived) {
+    await env.DB.prepare(
+      `INSERT INTO conversation_state (user_id, other_id, lot_id, archived_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, other_id, lot_id) DO UPDATE SET archived_at = excluded.archived_at`
+    ).bind(userId, otherId, lotKey, now).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO conversation_state (user_id, other_id, lot_id, archived_at) VALUES (?, ?, ?, NULL)
+       ON CONFLICT(user_id, other_id, lot_id) DO UPDATE SET archived_at = NULL`
+    ).bind(userId, otherId, lotKey).run();
+  }
+}
+
+export async function postOfferThreadMessage(env, now, {
+  action, offerId, lotId, lotTitle, amount, previousAmount, fromUser, toUser, id,
+}) {
+  if (!fromUser || !toUser || !offerId) return null;
+  const body = offerThreadBody(action, { amount, title: lotTitle, previousAmount });
+  const mid = id || `msg_off_${action}_${offerId}`;
+  try {
+    await postThreadEvent(env, {
+      id: mid, lotId, fromUser, toUser, body, now, kind: "offer", offerId,
+    });
+    await unarchiveThread(env, { userId: toUser, otherId: fromUser, lotId });
+  } catch (_e) { /* never block an offer on messaging */ }
+  return mid;
+}
+
+export async function postOrderThreadEvent(env, now, order, event) {
+  if (!order || !order.buyer_id || !order.seller_id) return false;
+  const lotId = order.lot_id;
+  const body = orderThreadBody(event, order);
+  // Actor is implied by the event; the other party is the recipient.
+  const sellerActs = ["shipped", "picked_up", "return_accepted", "return_declined", "return_refunded"];
+  const fromUser = sellerActs.includes(event) ? order.seller_id : order.buyer_id;
+  const toUser = fromUser === order.seller_id ? order.buyer_id : order.seller_id;
+  // Paid / placed / delivered can be triggered by either side or the system — notify the other
+  // party as to_user, using the seller as from for system consistency when it's a system/cron event.
+  let from = fromUser;
+  let to = toUser;
+  if (event === "paid" || event === "placed" || event === "delivered") {
+    from = order.seller_id;
+    to = order.buyer_id;
+    // Also notify the seller on buyer-paid / delivered by posting a second? Keep one message in the
+    // shared thread (both can read all messages in the conversation). One row is enough.
+  }
+  try {
+    await postThreadEvent(env, {
+      id: `msg_ord_${event}_${order.id}`,
+      lotId, fromUser: from, toUser: to, body, now, kind: "system",
+    });
+    await unarchiveThread(env, { userId: to, otherId: from, lotId });
+    if (event === "paid" || event === "placed" || event === "delivered" || event === "shipped") {
+      await unarchiveThread(env, { userId: from, otherId: to, lotId });
+    }
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}

@@ -3,6 +3,10 @@ import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmai
 import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS, saveLotPackage, parsePackageFields, isUspsCarrier } from "./shipping.js";
 import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
 import { labelsEnabled, createLabelProvider } from "./labels.js";
+import {
+  normalizeImageKey, postThreadMessage, postThreadEvent, postOfferThreadMessage,
+  postOrderThreadEvent, setThreadArchived, unarchiveThread, stateLotKey,
+} from "./thread.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -430,6 +434,7 @@ const runMaintenance = async (env, now) => {
             body: "USPS marked this package as out for delivery or delivered. Confirm when it arrives so the seller can be paid.",
             link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_delivered:${order.id}`,
           });
+          await postOrderThreadEvent(env, now, order, "delivered");
         },
         onFlagged: async (order, mapped) => {
           const reason = mapped.flag === "return_to_sender" ? "USPS is returning this package to the sender." : "USPS reported an exception on this shipment.";
@@ -2193,6 +2198,10 @@ const handleRequest = async (request, env, ctx) => {
             link: "/item/" + encodeURIComponent(lot.id),
             entityType: "offer", entityId: id, eventKey: `offer_received:${id}`,
           });
+          await postOfferThreadMessage(env, now, {
+            action: "seller_sent", offerId: id, lotId: lot.id, lotTitle: lot.title, amount,
+            fromUser: userId, toUser: buyerId,
+          });
           created.push(id);
         }
         if (!created.length) return json({ error: "Every liker already has a pending offer on this listing" }, 409);
@@ -2230,6 +2239,10 @@ const handleRequest = async (request, env, ctx) => {
             `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at)
              VALUES (?, ?, ?, ?, 'declined', ?, ?, 1, NULL, 'buyer', ?, ?)`
           ).bind(id, lot.id, userId, amount, now, id, now, now).run();
+          await postOfferThreadMessage(env, now, {
+            action: "auto_declined", offerId: id, lotId: lot.id, lotTitle: lot.title, amount,
+            fromUser: userId, toUser: lot.seller_id,
+          });
           return json({ error: `This seller's minimum offer is ${moneyText(minOffer)}.`, status: "auto_declined", min_offer_cents: minOffer, id }, 409);
         }
         await env.DB.prepare(
@@ -2240,6 +2253,10 @@ const handleRequest = async (request, env, ctx) => {
           userId: lot.seller_id, actorId: userId, type: "offer_received",
           title: "New offer", body: `Someone offered ${moneyText(amount)} on ${lot.title || "your listing"}.`,
           link: "/account/offers", entityType: "offer", entityId: id, eventKey: `offer_received:${id}`,
+        });
+        await postOfferThreadMessage(env, now, {
+          action: "sent", offerId: id, lotId: lot.id, lotTitle: lot.title, amount,
+          fromUser: userId, toUser: lot.seller_id,
         });
         return json({ status: "offer sent", id, expires_at: expires, chain_id: id, round: 1 });
       } catch (e) {
@@ -2310,19 +2327,21 @@ const handleRequest = async (request, env, ctx) => {
         if (!(await rateAllow(env, `messages:user:${userId}`, 40, 900, now))) return tooMany();
         const body = await request.json();
         const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
-        if (!text) return json({ error: "Message can't be empty" }, 400);
+        const imageKey = normalizeImageKey(body.image_key);
+        if (!text && !imageKey) return json({ error: "Message can't be empty" }, 400);
         if (!body.to_user || body.to_user === userId) return json({ error: "Invalid recipient" }, 400);
         if (await blockedPair(env, userId, body.to_user)) return json({ error: BLOCK_MSG }, 403);
         const id = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, body.lot_id || null, userId, body.to_user, text, now).run();
+        await postThreadMessage(env, { id, lotId: body.lot_id || null, fromUser: userId, toUser: body.to_user, body: text, now, imageKey });
+        await unarchiveThread(env, { userId: body.to_user, otherId: userId, lotId: body.lot_id || null });
         await maybeAutoReply(env, now, { senderId: userId, recipientId: body.to_user, lotId: body.lot_id || null });
         await notify(env, now, {
           userId: body.to_user, actorId: userId, type: "new_message",
-          title: "New message", body: text,
+          title: "New message", body: text || "Sent a photo",
           link: "/account/messages/" + encodeURIComponent((body.lot_id || "none") + "." + userId),
           entityType: "message", entityId: id, eventKey: `new_message:${id}`,
         });
-        return json({ status: "sent", id });
+        return json({ status: "sent", id, image_key: imageKey });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -2348,13 +2367,14 @@ const handleRequest = async (request, env, ctx) => {
         const other = raw.slice(i + 1);
         return other ? { lotId: lot === "none" ? null : lot, otherId: other } : null;
       };
-      const cm = path.match(/^\/api\/conversations(?:\/([^/]+)(?:\/(messages|read))?)?$/);
+      const cm = path.match(/^\/api\/conversations(?:\/([^/]+)(?:\/(messages|read|archive|unarchive))?)?$/);
       if (cm) {
         try {
           const userId = await userIdFromRequest();
           if (!userId) return json({ error: "Sign in" }, 401);
           if (!cm[1]) {
             if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+            const wantArchived = url.searchParams.get("archived") === "1";
             const { results } = await env.DB.prepare(`
               WITH c AS (
                 SELECT m.*,
@@ -2363,17 +2383,25 @@ const handleRequest = async (request, env, ctx) => {
                   SUM(CASE WHEN m.to_user = ?1 AND m.read_at IS NULL THEN 1 ELSE 0 END) OVER (PARTITION BY COALESCE(m.lot_id, ''), CASE WHEN m.from_user = ?1 THEN m.to_user ELSE m.from_user END) AS unread
                 FROM messages m WHERE m.from_user = ?1 OR m.to_user = ?1
               )
-              SELECT c.id AS last_message_id, c.lot_id, c.other_id, c.body AS last_body, c.from_user AS last_from, c.kind AS last_kind, c.created_at AS last_at, c.unread,
-                l.title AS lot_title, l.image_keys AS lot_image_keys, u.name AS other_name
+              SELECT c.id AS last_message_id, c.lot_id, c.other_id, c.body AS last_body, c.from_user AS last_from, c.kind AS last_kind, c.image_key AS last_image_key, c.created_at AS last_at, c.unread,
+                l.title AS lot_title, l.image_keys AS lot_image_keys, u.name AS other_name, s.archived_at
               FROM c LEFT JOIN lots l ON l.id = c.lot_id LEFT JOIN users u ON u.id = c.other_id
-              WHERE c.rn = 1 ORDER BY c.created_at DESC LIMIT 100`).bind(userId).all();
+              LEFT JOIN conversation_state s ON s.user_id = ?1 AND s.other_id = c.other_id AND s.lot_id = COALESCE(c.lot_id, '')
+              WHERE c.rn = 1 AND ${wantArchived ? "s.archived_at IS NOT NULL" : "s.archived_at IS NULL"}
+              ORDER BY c.created_at DESC LIMIT 100`).bind(userId).all();
             const conversations = results.map((r) => ({
               id: `${r.lot_id || "none"}.${r.other_id}`,
               lot_id: r.lot_id, lot_title: r.lot_title, lot_image_keys: r.lot_image_keys,
               other_id: r.other_id, other_name: r.other_name || (r.other_id === "demo" ? "Lot-ly seller" : "User"),
-              last_body: r.last_body, last_from_me: r.last_from === userId, last_kind: r.last_kind || "user", last_at: r.last_at, unread: r.unread || 0,
+              last_body: r.last_body || (r.last_image_key ? "Photo" : ""), last_from_me: r.last_from === userId, last_kind: r.last_kind || "user", last_image_key: r.last_image_key || null, last_at: r.last_at, unread: r.unread || 0,
+              archived: !!r.archived_at,
             }));
-            return json({ conversations, unread_total: conversations.reduce((n, c) => n + c.unread, 0) });
+            const unreadRow = await env.DB.prepare(`
+              SELECT COUNT(*) AS n FROM messages m
+              LEFT JOIN conversation_state s ON s.user_id = ?1 AND s.other_id = CASE WHEN m.from_user = ?1 THEN m.to_user ELSE m.from_user END AND s.lot_id = COALESCE(m.lot_id, '')
+              WHERE m.to_user = ?1 AND m.read_at IS NULL AND s.archived_at IS NULL
+            `).bind(userId).first();
+            return json({ conversations, unread_total: Number(unreadRow && unreadRow.n) || 0, archived: wantArchived });
           }
           const conv = parseConv(decodeURIComponent(cm[1]));
           if (!conv || conv.otherId === userId) return json({ error: "Invalid conversation" }, 400);
@@ -2381,37 +2409,58 @@ const handleRequest = async (request, env, ctx) => {
           if (!sub || sub === "messages") {
             if (request.method === "GET") {
               const { results } = await env.DB.prepare(`
-                SELECT id, lot_id, from_user, to_user, body, created_at, read_at, kind FROM messages
+                SELECT id, lot_id, from_user, to_user, body, created_at, read_at, kind, image_key, offer_id FROM messages
                 WHERE ((from_user = ?1 AND to_user = ?2) OR (from_user = ?2 AND to_user = ?1)) AND COALESCE(lot_id, '') = ?3
                 ORDER BY created_at ASC, rowid ASC LIMIT 500`).bind(userId, conv.otherId, conv.lotId || "").all();
-              const lot = conv.lotId ? await env.DB.prepare("SELECT id, title, image_keys, current_bid, status, seller_id FROM lots WHERE id = ?").bind(conv.lotId).first() : null;
+              const lot = conv.lotId ? await env.DB.prepare("SELECT id, title, image_keys, current_bid, status, seller_id, listing_type, ends_at FROM lots WHERE id = ?").bind(conv.lotId).first() : null;
               if (conv.lotId && !lot && results.length === 0) return json({ error: "Listing not found" }, 404);
               const other = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(conv.otherId).first();
               if (!other && results.length === 0 && !(lot && lot.seller_id === conv.otherId)) return json({ error: "User not found" }, 404);
+              let order = null;
+              if (conv.lotId) {
+                order = await env.DB.prepare(
+                  `SELECT id, status, total, amount, buyer_id, seller_id, created_at FROM orders
+                   WHERE lot_id = ? AND ((buyer_id = ? AND seller_id = ?) OR (buyer_id = ? AND seller_id = ?))
+                   ORDER BY created_at DESC LIMIT 1`
+                ).bind(conv.lotId, userId, conv.otherId, conv.otherId, userId).first();
+              }
+              const state = await env.DB.prepare(
+                "SELECT archived_at FROM conversation_state WHERE user_id = ? AND other_id = ? AND lot_id = ?"
+              ).bind(userId, conv.otherId, stateLotKey(conv.lotId)).first();
+              const iamSeller = !!(lot && lot.seller_id === userId);
               return json({
-                conversation: { id: `${conv.lotId || "none"}.${conv.otherId}`, lot, other_id: conv.otherId, other_name: other?.name || (conv.otherId === "demo" ? "Lot-ly seller" : "User") },
+                conversation: {
+                  id: `${conv.lotId || "none"}.${conv.otherId}`,
+                  lot, order, other_id: conv.otherId,
+                  other_name: other?.name || (conv.otherId === "demo" ? "Lot-ly seller" : "User"),
+                  archived: !!(state && state.archived_at),
+                  role: iamSeller ? "seller" : "buyer",
+                },
                 messages: results.map((m) => ({ ...m, kind: m.kind || "user", mine: m.from_user === userId && (m.kind || "user") !== "system" })),
               });
             }
             if (request.method === "POST" && sub === "messages") {
               if (!(await rateAllow(env, `messages:user:${userId}`, 40, 900, now))) return tooMany();
+              if (await blockedPair(env, userId, conv.otherId)) return json({ error: BLOCK_MSG }, 403);
               const body = await request.json();
               const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
-              if (!text) return json({ error: "Message can't be empty" }, 400);
+              const imageKey = normalizeImageKey(body.image_key);
+              if (!text && !imageKey) return json({ error: "Message can't be empty" }, 400);
               if (conv.lotId) {
                 const lot = await env.DB.prepare("SELECT id, seller_id FROM lots WHERE id = ?").bind(conv.lotId).first();
                 if (!lot) return json({ error: "Listing not found" }, 404);
               }
               const id = crypto.randomUUID();
-              await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, conv.lotId, userId, conv.otherId, text, now).run();
+              await postThreadMessage(env, { id, lotId: conv.lotId, fromUser: userId, toUser: conv.otherId, body: text, now, imageKey });
+              await unarchiveThread(env, { userId: conv.otherId, otherId: userId, lotId: conv.lotId });
               await maybeAutoReply(env, now, { senderId: userId, recipientId: conv.otherId, lotId: conv.lotId });
               await notify(env, now, {
                 userId: conv.otherId, actorId: userId, type: "new_message",
-                title: "New message", body: text,
+                title: "New message", body: text || "Sent a photo",
                 link: "/account/messages/" + encodeURIComponent((conv.lotId || "none") + "." + userId),
                 entityType: "message", entityId: id, eventKey: `new_message:${id}`,
               });
-              return json({ message: { id, lot_id: conv.lotId, from_user: userId, to_user: conv.otherId, body: text, created_at: now, read_at: null, mine: true } });
+              return json({ message: { id, lot_id: conv.lotId, from_user: userId, to_user: conv.otherId, body: text, created_at: now, read_at: null, kind: "user", image_key: imageKey, offer_id: null, mine: true } });
             }
             return json({ error: "Method not allowed" }, 405);
           }
@@ -2419,6 +2468,11 @@ const handleRequest = async (request, env, ctx) => {
             if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
             const r = await env.DB.prepare("UPDATE messages SET read_at = ? WHERE to_user = ? AND from_user = ? AND COALESCE(lot_id, '') = ? AND read_at IS NULL").bind(now, userId, conv.otherId, conv.lotId || "").run();
             return json({ marked: r.meta.changes });
+          }
+          if (sub === "archive" || sub === "unarchive") {
+            if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+            await setThreadArchived(env, { userId, otherId: conv.otherId, lotId: conv.lotId, archived: sub === "archive", now });
+            return json({ status: sub === "archive" ? "archived" : "unarchived" });
           }
         } catch (e) {
           return json({ error: e.message }, 400);
@@ -2707,12 +2761,14 @@ const handleRequest = async (request, env, ctx) => {
               title: "Your order has shipped", body: (order.title ? order.title + " is on its way." : "Your order is on its way.") + trackBit + (url ? " Track: " + url : ""),
               link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_shipped:${order.id}`,
             });
+            await postOrderThreadEvent(env, now, { ...order, ...(updatedShip || {}) }, "shipped");
           } else if (action === "pickup") {
             await notify(env, now, {
               userId: order.buyer_id, actorId: userId, type: "order_picked_up",
               title: "Ready to confirm pickup", body: (order.title ? order.title + " was marked picked up. " : "Your order was marked picked up. ") + "Confirm when you've collected it.",
               link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_picked_up:${order.id}`,
             });
+            await postOrderThreadEvent(env, now, order, "picked_up");
           } else if (action === "deliver") {
             const target = isSeller ? order.buyer_id : order.seller_id;
             await notify(env, now, {
@@ -2720,6 +2776,7 @@ const handleRequest = async (request, env, ctx) => {
               title: "Order delivered", body: order.title ? `${order.title} was marked delivered.` : "An order was marked delivered.",
               link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_delivered:${order.id}`,
             });
+            await postOrderThreadEvent(env, now, order, "delivered");
           } else if (action === "confirm") {
             await notify(env, now, {
               userId: order.seller_id, actorId: userId, type: "order_confirmed",
@@ -2846,6 +2903,10 @@ const handleRequest = async (request, env, ctx) => {
             body: `${role === "seller" ? "The seller" : "The buyer"} countered at ${moneyText(amount)} on ${offer.title || "a listing"} (previously ${moneyText(offer.amount)}).`,
             link: "/account/offers", entityType: "offer", entityId: newId, eventKey: `offer_countered:${newId}`,
           });
+          await postOfferThreadMessage(env, now, {
+            action: "countered", offerId: newId, lotId: offer.lot_id, lotTitle: offer.title, amount,
+            previousAmount: offer.amount, fromUser: userId, toUser: otherId,
+          });
           const fresh = await env.DB.prepare(
             "SELECT o.*, l.title, l.image_keys, l.current_bid AS list_price, l.min_offer_cents, l.seller_id, l.status AS lot_status FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
           ).bind(newId).first();
@@ -2882,6 +2943,11 @@ const handleRequest = async (request, env, ctx) => {
             title: "Your item sold", body: `${title} sold by accepted offer for ${moneyText(offer.amount)}. You can ship after the buyer checks out.`,
             link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
           });
+          await postOfferThreadMessage(env, now, {
+            action: "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: title, amount: offer.amount,
+            fromUser: userId, toUser: otherId,
+          });
+          await postOrderThreadEvent(env, now, { ...order, lot_id: offer.lot_id, buyer_id: offer.buyer_id, seller_id: offer.seller_id, status: "awaiting_checkout" }, "placed");
           return json({ status: "accepted", order_id: order.id });
         }
 
@@ -2893,6 +2959,10 @@ const handleRequest = async (request, env, ctx) => {
           title: "Offer declined",
           body: `The ${moneyText(offer.amount)} offer on ${offer.title || "a listing"} was declined.`,
           link: "/account/offers", entityType: "offer", entityId: offer.id, eventKey: `offer_declined:${offer.id}`,
+        });
+        await postOfferThreadMessage(env, now, {
+          action: "declined", offerId: offer.id, lotId: offer.lot_id, lotTitle: offer.title, amount: offer.amount,
+          fromUser: userId, toUser: otherId,
         });
         return json({ status: "declined" });
       } catch (e) {
@@ -2933,6 +3003,7 @@ const handleRequest = async (request, env, ctx) => {
         if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(order.lot_id).first();
         const quote = checkoutQuote(lot || { shipping_cents: order.shipping, shipping_type: order.shipping_type, shipping: "" }, order.amount);
+        await postOrderThreadEvent(env, now, { ...order, status: "pending" }, "paid");
         return json({ status: "checked_out", order_id: order.id, ...quote, address });
       }
       const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
@@ -2954,6 +3025,7 @@ const handleRequest = async (request, env, ctx) => {
         link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
       });
       await declineOtherPendingOffers(env, now, lot.id, null, lot.title);
+      await postOrderThreadEvent(env, now, { ...order, lot_id: lot.id, buyer_id: userId, seller_id: lot.seller_id, status: "pending" }, "paid");
       return json({ status: "purchased", order_id: order.id, itemPrice, ...quote, address });
     };
 
@@ -3351,6 +3423,7 @@ const handleRequest = async (request, env, ctx) => {
           `INSERT INTO returns (id, order_id, lot_id, buyer_id, seller_id, status, reason, policy_days, requested_at, updated_at)
            VALUES (?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?)`
         ).bind(id, order.id, order.lot_id, order.buyer_id, order.seller_id, reason, days, now, now).run();
+        await postOrderThreadEvent(env, now, order, "return_requested");
         await returnNotify(env, now, {
           userId: order.seller_id, actorId: userId, type: "return_requested",
           title: "A buyer requested a return", body: `${order.title || "An item"}: the buyer asked to return it (${reason.replace(/_/g, " ")}).`,
@@ -3387,12 +3460,14 @@ const handleRequest = async (request, env, ctx) => {
             if (ret.status !== "requested") return json({ error: "Only a requested return can be accepted" }, 409);
             if (!await bump("status = 'accepted', accepted_at = ?", [now])) return json({ error: "Could not update" }, 409);
             await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_accepted", title: "Your return was accepted", body: "Ship the item back and add return tracking on the order.", link: "/account/returns", entityType: "return", entityId: ret.id, eventKey: `return_accepted:${ret.id}` });
+            await postOrderThreadEvent(env, now, { id: ret.order_id, lot_id: ret.lot_id, buyer_id: ret.buyer_id, seller_id: ret.seller_id }, "return_accepted");
           } else if (action === "decline") {
             if (!isSeller) return json({ error: "Only the seller can decline a return" }, 403);
             if (ret.status !== "requested") return json({ error: "Only a requested return can be declined" }, 409);
             const why = typeof body.reason === "string" ? body.reason.trim().slice(0, 2000) : "";
             if (!await bump("status = 'declined', declined_at = ?, decline_reason = ?", [now, why || null])) return json({ error: "Could not update" }, 409);
             await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_declined", title: "Your return was declined", body: why ? ("The seller declined: " + why) : "The seller declined this return. You can escalate it to a claim.", link: "/account/returns", entityType: "return", entityId: ret.id, eventKey: `return_declined:${ret.id}` });
+            await postOrderThreadEvent(env, now, { id: ret.order_id, lot_id: ret.lot_id, buyer_id: ret.buyer_id, seller_id: ret.seller_id }, "return_declined");
           } else if (action === "ship") {
             if (!isBuyer) return json({ error: "Only the buyer can add return tracking" }, 403);
             if (ret.status !== "accepted") return json({ error: "Wait until the seller accepts the return" }, 409);
@@ -3401,6 +3476,7 @@ const handleRequest = async (request, env, ctx) => {
             if (!await bump("status = 'shipped', shipped_at = ?, carrier = ?, tracking_number = ?", [now, resolved.carrier, resolved.tracking_number])) return json({ error: "Could not update" }, 409);
             const url = resolved.tracking_url ? " Track: " + resolved.tracking_url : "";
             await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_shipped", title: "The return is on the way", body: `Tracking ${resolved.tracking_number}${resolved.carrier ? " (" + resolved.carrier + ")" : ""}.` + url, link: "/account/returns", entityType: "return", entityId: ret.id, eventKey: `return_shipped:${ret.id}` });
+            await postOrderThreadEvent(env, now, { id: ret.order_id, lot_id: ret.lot_id, buyer_id: ret.buyer_id, seller_id: ret.seller_id, carrier: resolved.carrier, tracking_number: resolved.tracking_number }, "return_shipped");
           } else if (action === "receive") {
             if (!isSeller) return json({ error: "Only the seller can confirm return receipt" }, 403);
             if (ret.status !== "shipped" && ret.status !== "accepted") return json({ error: "This return isn't waiting to be received" }, 409);
@@ -3414,6 +3490,7 @@ const handleRequest = async (request, env, ctx) => {
             await env.DB.prepare("UPDATE returns SET status = 'refunded', refunded_at = ?, updated_at = ? WHERE id = ?").bind(now, now, ret.id).run();
             await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_refunded", title: "Your return was refunded", body: `A refund of ${moneyText(orderRow.total)} was added to your Lot-ly balance.`, link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_refunded:${ret.id}` });
             await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_received", title: "Return received and refunded", body: "You confirmed the returned item. The order was refunded to the buyer.", link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_received:${ret.id}` });
+            await postOrderThreadEvent(env, now, orderRow, "return_refunded");
           } else if (action === "escalate") {
             if (!isBuyer) return json({ error: "Only the buyer can escalate a declined return" }, 403);
             if (ret.status !== "declined") return json({ error: "You can escalate after the seller declines the return" }, 409);
