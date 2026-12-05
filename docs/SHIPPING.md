@@ -105,3 +105,71 @@ Optional on each listing:
 | Large  | 18 × 14 × 12       | 160 oz (10 lb) |
 
 Sellers can also enter custom dimensions and weight.
+
+## Shipping presets (Feature 44)
+
+Sellers save named presets (like eBay shipping profiles, with Vinted-style small / medium / large parcels) in **Settings → Shipping presets**. Up to 20 per seller; names are unique per seller, ignoring case.
+
+| Field | Meaning |
+|-------|---------|
+| `size_class` | `small`, `medium` or `large`. Fills the dimensions and weight from the table above; any of them can be overridden. |
+| `length_in`, `width_in`, `height_in` | Inches, each up to 108. |
+| `weight_oz` | Ounces, up to 1120 (70 lb, the USPS limit). |
+| `handling_days` | 1 to 5 business days, or empty. |
+| `ship_from_zip` | 5-digit ZIP the parcel leaves from. Private to the seller: stripped from every public listing response. |
+| `price_mode` | `flat` (a price), `free`, or `calculated`. |
+| `price_cents` | The flat price, or for `calculated` the **placeholder estimate** buyers pay today. Defaults per size class: small $5.00, medium $9.00, large $16.00. |
+
+A flat price of 0 is saved as `free`.
+
+### How a preset reaches a listing
+
+Applying a preset **copies** its values onto the listing and remembers the link, so editing a preset never changes live listings by surprise. Updating the preset with `apply_to_linked: true` ("Also update the listings using this preset") re-applies it on purpose.
+
+| Listing column | Written from |
+|----------------|--------------|
+| `shipping_type` | `free` for a free preset, otherwise `flat` |
+| `shipping_cents` | `price_cents` (0 when free) |
+| `shipping_calc` | `placeholder` for a `calculated` preset, otherwise `NULL` |
+| `handling_days` | `handling_days` |
+| `package_preset`, `package_length_in`, `package_width_in`, `package_height_in`, `package_weight_oz` | size class and measurements (the same columns the older per-listing package presets use) |
+| `ship_from_zip` | `ship_from_zip` |
+| `shipping_preset_id` | the preset id (set `NULL` when the seller edits the shipping fields by hand, or deletes the preset) |
+
+Ways to apply one:
+
+- **Listing form**: pick it at the top of the shipping section. Send `shipping_preset_id` on `POST /api/lots` or `PUT /api/lots/:id`; an empty value detaches. The preset wins over any shipping fields sent in the same request.
+- **Bulk**: `POST /api/my-lots/bulk` with `{ "action": "shipping_preset", "ids": [...], "preset_id": "..." }`, or `POST /api/shipping-presets/:id/apply` with `{ "lot_ids": [...] }`. Up to 50 listings per call. Only active, scheduled and draft listings qualify. **Skipped, with a reason per listing**: auctions that already have bids and local-pickup listings. Existing orders are never touched: an order keeps the shipping price it was created with.
+- Duplicating or relisting a listing keeps its preset link, ship-from ZIP and placeholder flag.
+
+API: `GET/POST /api/shipping-presets`, `GET/PUT/DELETE /api/shipping-presets/:id`, `POST /api/shipping-presets/:id/apply`. Code: `api/src/shipping-presets.js`. Table: `shipping_presets` (migration `0042`).
+
+### What the USPS label flow reads
+
+The label / rate flow (still behind its flag) should not read the individual columns. It calls `shippingProfileOf(lot)` from `api/src/shipping-presets.js`:
+
+```js
+{
+  preset_id: "…" | null,
+  ship_from_zip: "97201" | null,
+  parcel: { size_class: "small|medium|large" | null, length_in, width_in, height_in, weight_oz },
+  handling_days: 2 | null,
+  buyer_price: { mode: "flat" | "free" | "estimate" | "pickup", cents: 900 },
+  ready: true   // there is a ship-from ZIP, a weight and all three dimensions
+}
+```
+
+- `ready: false` means the label screen must ask the seller for what is missing (typically the ship-from ZIP) before requesting a rate.
+- `buyer_price.mode === "estimate"` means the buyer paid a placeholder. When real rates exist, the flow can show the seller the difference between the real rate and what the buyer paid; nothing about the order total changes after payment.
+- `pickup` orders never get a label.
+- The ship-to for the label comes from the order, and the order endpoints only reveal it to the seller once the order is **paid** (`api/src/ship-to.js`). `POST /api/orders/:id/label` already refuses for unpaid or refunded orders; keep that guard.
+
+## Addresses and privacy (Feature 44)
+
+Buyers keep up to 10 saved addresses (Account → Addresses): add, edit, delete, pick a default, optional label. Checkout pre-fills the default and lets the buyer pick another saved address or a new one. Rules live in `shared/address.js` and are used by both the API and the forms:
+
+- US addresses (the default) need a state from the 50 states, DC, territories (PR, GU, VI, AS, MP) or military codes (AA, AE, AP). `Oregon`, `oregon` and `OR` all save as `OR`.
+- ZIP is 5 digits or ZIP+4. `972011234` is saved as `97201-1234`. The ZIP is not cross-checked against the state or street (that needs an address-verification service).
+- Other countries keep the loose rules.
+- Saving the same address twice reuses the first one. Deleting the default promotes the newest remaining address.
+- A seller sees an order's ship-to only when the order is paid (`checkout_completed_at` set and status not `awaiting_checkout`, `awaiting_payment` or `refunded`). The buyer always sees their own. Everyone else never does.

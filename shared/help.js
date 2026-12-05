@@ -317,6 +317,27 @@ export const HELP_ARTICLES = [
   },
   {
     category: "selling",
+    slug: "shipping-presets",
+    title: "Shipping presets: save your usual parcels",
+    description: "Name a parcel size, weight, handling time, ship-from ZIP and shipping price once, then reuse it on any listing.",
+    body: [
+      p("In Settings, open Shipping presets and add one for each kind of parcel you send, like \u201cSmall parcel\u201d or \u201cBooks\u201d. A preset has a size (small, medium or large), the measurements and weight, a handling time, the ZIP you ship from and a price: flat, free, or calculated. Calculated is an estimate for now. USPS rates aren\u2019t live yet, so buyers pay the estimate, and the real rate will be worked out from the size, weight and ZIP when labels turn on."),
+      p("When you list or edit an item, pick the preset at the top of the shipping section and the fields fill in. To change many listings, tick them in My listings and choose Shipping preset. Auctions that already have bids, and local pickup listings, are skipped so a bidder never sees the shipping change under them."),
+      p("A listing keeps a copy of the preset\u2019s values. Editing a preset doesn\u2019t change live listings unless you tick \u201cAlso update the listings using this preset\u201d. Your ship-from ZIP is private: buyers never see it."),
+    ],
+  },
+  {
+    category: "buying",
+    slug: "saved-addresses",
+    title: "Saved addresses and checkout",
+    description: "Save up to ten addresses, choose a default, and switch between them at checkout. Only the seller of a paid order sees where it ships.",
+    body: [
+      p("Open Account, then Addresses to add, edit or delete addresses and pick a default. Checkout fills in your default and lets you switch to another saved address or add a new one. US addresses need a real state (OR or Oregon both work) and a ZIP of 5 digits or ZIP+4."),
+      p("Your addresses are private. A seller sees the ship-to only after your order is paid, never while it is waiting for checkout or payment, and not after a refund. Other members never see it."),
+    ],
+  },
+  {
+    category: "selling",
     slug: "scheduling-a-listing",
     title: "Scheduling a listing to go live later",
     description: "Set a go-live time in your own time zone. The listing stays hidden until then, and followers are alerted when it goes live.",
