@@ -76,6 +76,38 @@ export const rateAllow = async (env, key, limit, windowSecs, now) => {
   }
 };
 
+// True when the key is already at/over the limit (does not increment).
+export const rateBlocked = async (env, key, limit, windowSecs, now) => {
+  try {
+    const row = await env.DB.prepare("SELECT window_start, count FROM rate_limits WHERE key = ?").bind(key).first();
+    if (!row) return false;
+    if (row.window_start <= now - windowSecs) return false;
+    return row.count >= limit;
+  } catch (_e) {
+    return false;
+  }
+};
+
+// Increment a failure/attempt counter; returns the new count in the current window.
+export const rateIncr = async (env, key, windowSecs, now) => {
+  try {
+    const row = await env.DB.prepare(
+      `INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)
+       ON CONFLICT(key) DO UPDATE SET
+         count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END,
+         window_start = CASE WHEN window_start <= ? THEN ? ELSE window_start END
+       RETURNING count`
+    ).bind(key, now, now - windowSecs, now - windowSecs, now).first();
+    return row ? row.count : 1;
+  } catch (_e) {
+    return 0;
+  }
+};
+
+export const rateClear = async (env, key) => {
+  try { await env.DB.prepare("DELETE FROM rate_limits WHERE key = ?").bind(key).run(); } catch (_e) { /* ignore */ }
+};
+
 // ---- templates ----
 export const renderEmail = (env, { preheader, heading, lines = [], cta, note, unsubUrl, settingsUrl }) => {
   const paras = lines.filter(Boolean).map((l) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#2b2b2b">${esc(l)}</p>`).join("");

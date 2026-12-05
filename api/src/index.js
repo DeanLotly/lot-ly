@@ -1,4 +1,5 @@
-import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail } from "./email.js";
+import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail } from "./email.js";
+import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, MIN_PASSWORD } from "./auth.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -859,16 +860,24 @@ const handleRequest = async (request, env) => {
   {
     const url = new URL(request.url);
     const path = url.pathname;
-    const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" };
-    if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+    const cors = corsHeaders(request.headers.get("Origin"));
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const json = (data, status = 200) => Response.json(data, { status, headers: { ...cors, "Content-Type": "application/json" } });
     const now = Math.floor(Date.now() / 1000);
+    const clientIp = request.headers.get("CF-Connecting-IP") || (request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const requestToken = bearerToken(request);
+    let cachedSession = undefined; // undefined = not loaded, null = invalid
+    const getSession = async () => {
+      if (cachedSession !== undefined) return cachedSession;
+      cachedSession = requestToken ? await loadSession(env, requestToken, now, request) : null;
+      return cachedSession;
+    };
     const userIdFromRequest = async () => {
-      const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-      if (!token) return null;
-      const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
+      const session = await getSession();
       return session ? session.user_id : null;
     };
+    const tooMany = () => json({ error: "Too many attempts. Try again later." }, 429);
+    const genericLogin = () => json({ error: "Invalid email or password" }, 401);
     const ORDER_SELECT = `
       SELECT o.*, CASE WHEN o.item_count > 1 THEN l.title || ' + ' || (o.item_count - 1) || ' more' ELSE l.title END AS title, l.image_keys, l.brand, l.condition,
         bu.name AS buyer_name, bu.username AS buyer_username,
@@ -928,12 +937,7 @@ const handleRequest = async (request, env) => {
       }
     }
     // ---- Feature 14: password reset, email verification, email settings, unsubscribe ----
-    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const readJson = async () => { try { return await request.json(); } catch (_e) { return {}; } };
-    const hashPassword = async (password) => {
-      const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password + "lotly-salt"));
-      return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    };
     if (path === "/api/auth/forgot" && request.method === "POST") {
       // Always 200 with the same body: no account enumeration. Sending happens in the background.
       const generic = json({ ok: true, message: "If that email has a Lot-ly account, a reset link is on its way." });
@@ -958,15 +962,14 @@ const handleRequest = async (request, env) => {
       if (password.length > 200) return json({ error: "Password is too long." }, 400);
       const tok = await consumeToken(env, now, "reset", body.token);
       if (!tok) return json({ error: "This reset link is invalid or has expired. Request a new one." }, 400);
-      const session = crypto.randomUUID();
       await env.DB.batch([
         env.DB.prepare("UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").bind(await hashPassword(password), now, tok.user_id),
         env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(tok.user_id),
         env.DB.prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'reset' AND used_at IS NULL").bind(now, tok.user_id),
-        env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(session, tok.user_id, now + 86400 * 30),
       ]);
+      const created = await createSession(env, now, tok.user_id, request);
       const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin FROM users WHERE id = ?").bind(tok.user_id).first();
-      return json({ ok: true, token: session, user: { ...user, email_verified: true } });
+      return json({ ok: true, token: created.token, user: { ...user, email_verified: true } });
     }
     if (path === "/api/auth/verify" && request.method === "POST") {
       const body = await readJson();
@@ -1034,45 +1037,109 @@ const handleRequest = async (request, env) => {
       if (!userId || !(await isAdmin(userId))) return json({ error: "Forbidden" }, 403);
       const body = await readJson();
       const to = String(body.to || "").toLowerCase();
-      if (!/^[a-z0-9._+-]+@resend\.dev$/.test(to)) return json({ error: "Test emails may only go to @resend.dev test addresses." }, 400);
+      const allowedTest = to === "dean_holdings@pm.me" || /^[a-z0-9._+-]+@resend\.dev$/.test(to);
+      if (!allowedTest) return json({ error: "Test emails may only go to an allowlisted test address." }, 400);
       const r = await sendTestEmail(env, now, to);
       return json(r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error }, r.ok ? 200 : 502);
     }
     if (path === "/api/register" && request.method === "POST") {
       try {
-        const { email, password, name } = await request.json();
-        if (!email || !password) return json({ error: "Email and password required" }, 400);
+        if (!(await rateAllow(env, `register:ip:${clientIp}`, 8, 3600, now))) return tooMany();
+        const body = await readJson();
+        const email = normalizeEmail(body.email);
+        const password = typeof body.password === "string" ? body.password : "";
+        const name = String(body.name || "").trim().slice(0, 80);
+        if (!validEmail(email)) return json({ error: "Enter a valid email address" }, 400);
+        const pwErr = passwordError(password);
+        if (pwErr) return json({ error: pwErr }, 400);
         const id = crypto.randomUUID();
-        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password + "lotly-salt"));
-        const hashHex = [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
-        await env.DB.prepare("INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)").bind(id, email.toLowerCase(), hashHex, name || "").run();
-        const token = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(token, id, now + 86400 * 30).run();
-        track(sendVerification(env, now, { id, email: email.toLowerCase(), name: name || "", is_demo: 0 }));
-        return json({ token, user: { id, email, name, email_verified: false } });
+        await env.DB.prepare("INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)").bind(id, email, await hashPassword(password), name).run();
+        const created = await createSession(env, now, id, request);
+        track(sendVerification(env, now, { id, email, name, is_demo: 0 }));
+        return json({ token: created.token, user: { id, email, name, email_verified: false } });
       } catch (e) {
-        return json({ error: e.message.includes("UNIQUE") ? "Email already registered" : e.message }, 400);
+        return json({ error: (e.message || "").includes("UNIQUE") ? "Email already registered" : e.message }, 400);
       }
     }
     if (path === "/api/login" && request.method === "POST") {
       try {
-        const { email, password } = await request.json();
-        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password + "lotly-salt"));
-        const hashHex = [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
-        const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? AND password_hash = ?").bind(email.toLowerCase(), hashHex).first();
-        if (!user) return json({ error: "Invalid email or password" }, 401);
-        const token = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(token, user.id, now + 86400 * 30).run();
-        return json({ token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at } });
+        const body = await readJson();
+        const email = normalizeEmail(body.email);
+        const password = typeof body.password === "string" ? body.password : "";
+        const ipKey = `login:ip:${clientIp}`;
+        const emailKey = `login:email:${email || "empty"}`;
+        // Same 429 for unknown and known emails (we count every address). Check before spending PBKDF2.
+        if (await rateBlocked(env, ipKey, 30, 900, now) || await rateBlocked(env, emailKey, 8, 900, now)) return tooMany();
+        const user = validEmail(email) ? await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
+        let ok = false, needsRehash = false;
+        if (user && user.password_hash) {
+          const r = await verifyPassword(password, user.password_hash);
+          ok = r.ok; needsRehash = r.needsRehash;
+        } else {
+          await dummyVerify(password);
+        }
+        if (!ok) {
+          await rateIncr(env, ipKey, 900, now);
+          await rateIncr(env, emailKey, 900, now);
+          return genericLogin();
+        }
+        await rateClear(env, emailKey);
+        if (needsRehash) {
+          try { await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), user.id).run(); }
+          catch (e) { console.error("rehash failed:", e && e.message ? e.message : "error"); }
+        }
+        const created = await createSession(env, now, user.id, request);
+        return json({ token: created.token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at } });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
     }
+    if (path === "/api/logout" && request.method === "POST") {
+      if (requestToken) await revokeSession(env, requestToken);
+      return json({ ok: true });
+    }
+    if (path === "/api/logout-all" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      await revokeAllSessions(env, userId);
+      return json({ ok: true });
+    }
+    if (path === "/api/auth/change-password" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      if (!(await rateAllow(env, `changepw:user:${userId}`, 8, 3600, now))) return tooMany();
+      const body = await readJson();
+      const pwErr = passwordError(body.new_password);
+      if (pwErr) return json({ error: pwErr }, 400);
+      const user = await env.DB.prepare("SELECT id, password_hash FROM users WHERE id = ?").bind(userId).first();
+      const r = await verifyPassword(String(body.current_password || ""), user && user.password_hash);
+      if (!r.ok) return json({ error: "Current password is incorrect" }, 401);
+      const sess = await getSession();
+      await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(body.new_password), userId).run();
+      await revokeAllSessions(env, userId, sess && sess.token_hash);
+      return json({ ok: true });
+    }
+    if (path === "/api/sessions" && request.method === "GET") {
+      const sess = await getSession();
+      if (!sess) return json({ error: "Unauthorized" }, 401);
+      return json({ sessions: await listSessions(env, sess.user_id, now, sess.token_hash) });
+    }
+    if (path.match(/^\/api\/sessions\/[^/]+$/) && request.method === "DELETE") {
+      const sess = await getSession();
+      if (!sess) return json({ error: "Unauthorized" }, 401);
+      const sid = path.split("/")[3];
+      if (!sid || sid === "unknown") return json({ error: "Session not found" }, 404);
+      if (sid === sess.id) {
+        await revokeSession(env, requestToken);
+        return json({ ok: true, current: true });
+      }
+      const r = await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND (id = ? OR token_hash = ?)").bind(sess.user_id, sid, sid).run();
+      if (!r.meta.changes) return json({ error: "Session not found" }, 404);
+      return json({ ok: true });
+    }
     if (path === "/api/me" && request.method === "GET") {
-      const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-      if (!token) return json({ error: "No token" }, 401);
-      const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-      if (!session) return json({ error: "Invalid session" }, 401);
+      const session = await getSession();
+      if (!session) return json({ error: requestToken ? "Invalid session" : "No token" }, 401);
       const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin, email_verified_at FROM users WHERE id = ?").bind(session.user_id).first();
       if (user) { user.email_verified = !!user.email_verified_at; delete user.email_verified_at; }
       return json({ user });
@@ -1236,12 +1303,9 @@ const handleRequest = async (request, env) => {
     }
     if (path === "/api/lots" && request.method === "POST") {
       try {
-        const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        let sellerId = "demo";
-        if (token) {
-          const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-          if (session) sellerId = session.user_id;
-        }
+        const sellerId = await userIdFromRequest();
+        if (!sellerId) return json({ error: "Sign in to list an item" }, 401);
+        if (!(await rateAllow(env, `lots:user:${sellerId}`, 20, 3600, now))) return tooMany();
         const body = await request.json();
         const id = crypto.randomUUID();
         const listingType = body.listing_type || "auction";
@@ -1335,17 +1399,20 @@ const handleRequest = async (request, env) => {
       try {
         const uploader = await userIdFromRequest();
         if (!uploader) return json({ error: "Sign in to upload" }, 401);
+        const uploaderId = await userIdFromRequest(); // already required above
+        if (!(await rateAllow(env, `upload:user:${uploaderId}`, 60, 3600, now))) return tooMany();
         const form = await request.formData();
         const file = form.get("file");
         if (!file || typeof file === "string") return json({ error: "No file" }, 400);
-        const type = (file.type || "").toLowerCase();
-        if (!UPLOAD_TYPES.includes(type)) return json({ error: "Please upload a JPEG, PNG, WebP, or GIF image" }, 400);
         const size = Number(file.size) || 0;
         if (size > UPLOAD_MAX_BYTES) return json({ error: "Image must be 8 MB or smaller" }, 400);
-        const safe = (file.name || "image").replace(/[^a-zA-Z0-9.-]/g, "");
-        const key = crypto.randomUUID() + "-" + safe;
-        await env.IMAGES.put(key, file.stream(), { httpMetadata: { contentType: type === "image/jpg" ? "image/jpeg" : type } });
-        return json({ key });
+        const buf = new Uint8Array(await file.arrayBuffer());
+        if (buf.byteLength > UPLOAD_MAX_BYTES) return json({ error: "Image must be 8 MB or smaller" }, 400);
+        const sniffed = sniffImage(buf.subarray(0, 16));
+        if (!sniffed) return json({ error: "Please upload a JPEG, PNG, WebP, or GIF image" }, 400);
+        const key = crypto.randomUUID() + "." + sniffed.ext;
+        await env.IMAGES.put(key, buf, { httpMetadata: { contentType: sniffed.type } });
+        return json({ key, content_type: sniffed.type });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -1354,24 +1421,24 @@ const handleRequest = async (request, env) => {
       const key = path.replace("/api/image/", "");
       const obj = await env.IMAGES.get(key);
       if (!obj) return new Response("Not found", { status: 404, headers: cors });
-      return new Response(obj.body, { headers: { ...cors, "Content-Type": obj.httpMetadata?.contentType || "image/jpeg" } });
+      const ctype = obj.httpMetadata?.contentType || "image/jpeg";
+      return new Response(obj.body, { headers: { ...cors, "Content-Type": ctype, "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'none'; sandbox" } });
     }
     if (path === "/api/my-bids" && request.method === "GET") {
-      const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-      if (!token) return json({ lots: [] });
-      const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-      if (!session) return json({ lots: [] });
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ lots: [] });
       const { results } = await env.DB.prepare(`
         SELECT DISTINCT l.*, b.amount as my_bid
         FROM lots l JOIN bids b ON b.lot_id = l.id
         WHERE b.bidder_id = ? ORDER BY b.created_at DESC
-      `).bind(session.user_id).all();
+      `).bind(userId).all();
       return json({ lots: results });
     }
     if (path === "/api/offers" && request.method === "POST") {
       try {
         const userId = await userIdFromRequest();
         if (!userId) return json({ error: "Sign in to make an offer" }, 401);
+        if (!(await rateAllow(env, `offers:user:${userId}`, 20, 900, now))) return tooMany();
         const body = await request.json();
         const amount = Math.round(parseFloat(body.amount) * 100);
         if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter a valid offer amount" }, 400);
@@ -1435,11 +1502,9 @@ const handleRequest = async (request, env) => {
     }
     if (path === "/api/bids" && request.method === "POST") {
       try {
-        const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        if (!token) return json({ error: "Sign in to bid" }, 401);
-        const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-        if (!session) return json({ error: "Sign in to bid" }, 401);
-        const bidderId = session.user_id;
+        const bidderId = await userIdFromRequest();
+        if (!bidderId) return json({ error: "Sign in to bid" }, 401);
+        if (!(await rateAllow(env, `bids:user:${bidderId}`, 40, 900, now))) return tooMany();
         const body = await request.json();
         const amount = Math.round(parseFloat(body.amount) * 100);
         const lotId = body.lot_id;
@@ -1473,22 +1538,21 @@ const handleRequest = async (request, env) => {
     }
     if (path === "/api/messages" && request.method === "POST") {
       try {
-        const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        if (!token) return json({ error: "Sign in to message" }, 401);
-        const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-        if (!session) return json({ error: "Invalid session" }, 401);
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to message" }, 401);
+        if (!(await rateAllow(env, `messages:user:${userId}`, 40, 900, now))) return tooMany();
         const body = await request.json();
         const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
         if (!text) return json({ error: "Message can't be empty" }, 400);
-        if (!body.to_user || body.to_user === session.user_id) return json({ error: "Invalid recipient" }, 400);
-        if (await blockedPair(env, session.user_id, body.to_user)) return json({ error: BLOCK_MSG }, 403);
+        if (!body.to_user || body.to_user === userId) return json({ error: "Invalid recipient" }, 400);
+        if (await blockedPair(env, userId, body.to_user)) return json({ error: BLOCK_MSG }, 403);
         const id = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, body.lot_id || null, session.user_id, body.to_user, text, now).run();
-        await maybeAutoReply(env, now, { senderId: session.user_id, recipientId: body.to_user, lotId: body.lot_id || null });
+        await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, body.lot_id || null, userId, body.to_user, text, now).run();
+        await maybeAutoReply(env, now, { senderId: userId, recipientId: body.to_user, lotId: body.lot_id || null });
         await notify(env, now, {
-          userId: body.to_user, actorId: session.user_id, type: "new_message",
+          userId: body.to_user, actorId: userId, type: "new_message",
           title: "New message", body: text,
-          link: "/account/messages/" + encodeURIComponent((body.lot_id || "none") + "." + session.user_id),
+          link: "/account/messages/" + encodeURIComponent((body.lot_id || "none") + "." + userId),
           entityType: "message", entityId: id, eventKey: `new_message:${id}`,
         });
         return json({ status: "sent", id });
@@ -1497,16 +1561,14 @@ const handleRequest = async (request, env) => {
       }
     }
     if (path === "/api/messages" && request.method === "GET") {
-      const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-      if (!token) return json({ messages: [] });
-      const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-      if (!session) return json({ messages: [] });
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ messages: [] });
       const { results } = await env.DB.prepare(`
         SELECT m.*, u.name as from_name FROM messages m
         LEFT JOIN users u ON u.id = m.from_user
         WHERE m.from_user = ? OR m.to_user = ?
         ORDER BY m.created_at DESC LIMIT 50
-      `).bind(session.user_id, session.user_id).all();
+      `).bind(userId, userId).all();
       return json({ messages: results });
     }
     {
@@ -1565,6 +1627,7 @@ const handleRequest = async (request, env) => {
               });
             }
             if (request.method === "POST" && sub === "messages") {
+              if (!(await rateAllow(env, `messages:user:${userId}`, 40, 900, now))) return tooMany();
               const body = await request.json();
               const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
               if (!text) return json({ error: "Message can't be empty" }, 400);
@@ -2366,6 +2429,7 @@ const handleRequest = async (request, env) => {
     if (path === "/api/reports" && request.method === "POST") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in to file a report" }, 401);
+      if (!(await rateAllow(env, `reports:user:${userId}`, 8, 3600, now))) return tooMany();
       const body = await request.json();
       const subjectType = body.subject_type || body.type || (body.lot_id ? "listing" : (body.user_id ? "user" : ""));
       const subjectId = body.subject_id || body.lot_id || body.user_id;
