@@ -349,7 +349,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
             {formHelp && <> <a href={formHelp} style={{ color: '#8B3410', fontWeight: 700 }}>Read Prohibited items</a>.</>}
           </div>
         )}
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12 }}>
           <div style={{ display: 'flex', gap: 10 }}>
             <select value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}

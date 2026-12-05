@@ -3,7 +3,9 @@ import { createLot, buyNow, orderAction, call } from '../lib/api.mjs'
 import { goto, ok, eq, click, waitBody, bodyText, match } from '../lib/ui.mjs'
 import { mkdirSync } from 'node:fs'
 
-const fresh = (u, token) => call(u + (u.includes('?') ? '&' : '?') + 'fresh=1', { token }).then((r) => r.data)
+// Public GETs are edge-cached by URL, so each call gets its own cache-busting value.
+let bust = 0
+const fresh = (u, token) => call(u + (u.includes('?') ? '&' : '?') + 'fresh=1&_=' + (++bust), { token }).then((r) => r.data)
 
 test('price research: sold filter, similar sold strip and a suggested price in the listing form', {}, async (t) => {
   const seller = await t.user('prseller'), buyer = await t.user('prbuyer')
@@ -50,7 +52,7 @@ test('price research: sold filter, similar sold strip and a suggested price in t
   if (shots) await bp.screenshot({ path: shots + '/similar-sold-strip.png' })
 
   // A cancelled sale stops counting.
-  await orderAction(seller, soldIds[0], 'cancel', { reason: 'out_of_stock' })
+  eq((await orderAction(seller, soldIds[0], 'cancel', { reason: 'out_of_stock' })).status, 200)
   list = await fresh(`/api/lots?type=sold&q=${word}`)
   eq(list.total, 2, 'cancelled sale is gone')
   eq((await fresh(`/api/lots/${target}/sold-similar`)).items.length, 2)
@@ -64,11 +66,15 @@ test('price research: sold filter, similar sold strip and a suggested price in t
   await sp.getByPlaceholder('Brand').fill(brand)
   await sp.getByPlaceholder('Title').fill(`${word} brass widget`)
   await sp.getByRole('button', { name: 'Fixed price' }).click()
+  await sp.evaluate(() => document.querySelector('form').scrollTo(0, 0))
   const box = sp.getByRole('region', { name: 'Price suggestion' })
   await box.getByText(/Similar items go for/).waitFor({ state: 'visible', timeout: 20000 })
   match(await box.innerText(), /Based on 2 similar recent sales/)
   await box.scrollIntoViewIfNeeded()
-  if (shots) await sp.screenshot({ path: shots + '/price-suggestion.png' })
+  if (shots) {
+    const form = sp.locator('form, [role=dialog], .modal').filter({ has: box }).last()
+    await (await form.count() ? form : box).screenshot({ path: shots + '/price-suggestion.png' })
+  }
   await box.getByRole('button', { name: /^Use \$/ }).first().click()
   const val = await sp.getByLabel('Price', { exact: true }).inputValue()
   ok(Number(val) >= 20 && Number(val) <= 30, 'price field filled from the suggestion: ' + val)
