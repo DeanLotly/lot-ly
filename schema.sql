@@ -38,5 +38,7 @@ CREATE INDEX idx_bids_lot ON bids(lot_id, created_at DESC);
 
 -- Added after the initial schema (see api/migrations/ for the incremental versions):
 -- users: password_hash TEXT, name TEXT, balance INTEGER DEFAULT 0
--- lots: condition TEXT DEFAULT 'good', listing_type TEXT DEFAULT 'auction', order_status TEXT DEFAULT 'pending' (legacy)
--- sessions, offers, messages, orders: see api/migrations/0002_orders.sql
+-- lots: condition, listing_type, order_status (legacy), views, size, shipping
+-- users: password_hash, name, balance, is_admin, is_demo
+-- sessions, offers, messages, orders, claims: see api/migrations/
+-- Demo catalog: scripts/seed-listings.mjs (idempotent; no passwords in the repo)
