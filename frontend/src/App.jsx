@@ -278,6 +278,16 @@ export default function App() {
     })
   }
 
+  const openClaim = async (lotId) => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) return
+    const reason = prompt('Reason for claim:')
+    if (!reason) return
+    await fetch(API + '/api/claims', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, reason }) })
+    setToast('Claim opened')
+    setTimeout(() => setToast(''), 2000)
+  }
+
   const respondOffer = async (offerId, action) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
@@ -429,7 +439,8 @@ export default function App() {
                   <div style={{ fontSize: 14 }}>{o.title}</div>
                   <div style={{ fontSize: 14, fontWeight: 600, color: '#2a7' }}>${(o.current_bid / 100).toFixed(2)}</div>
                 </div>
-                <div style={{ fontSize: 12, color: '#888' }}>Status: {o.order_status || 'pending'}</div>
+                <div style={{ fontSize: 12, color: '#888', marginBottom: 6 }}>Status: {o.order_status || 'pending'}</div>
+                <button onClick={() => openClaim(o.id)} style={{ padding: '4px 10px', background: '#fff', border: '1px solid #ddd', borderRadius: 6, fontSize: 11 }}>Open claim</button>
               </div>
             ))}
           </div>
