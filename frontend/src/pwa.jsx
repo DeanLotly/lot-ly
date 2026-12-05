@@ -16,6 +16,15 @@ export function isStandaloneDisplay() {
 export function registerServiceWorker({ onUpdate } = {}) {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return () => {}
   let unsubscribed = false
+  // If a worker already controls this page, reload once when a new one takes over
+  // so listing photos that failed under the old worker (its CSP blocked Unsplash)
+  // are requested again under the new fetch handler.
+  if (navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (unsubscribed) return
+      window.location.reload()
+    }, { once: true })
+  }
   const setup = async () => {
     try {
       const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' })

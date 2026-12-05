@@ -21,7 +21,11 @@ const files = walk(dist).filter((p) => {
   return true
 })
 
+// Bump this when the generated fetch/install logic changes, since sw.js is
+// written after the hash and would otherwise keep the same cache name.
+const SW_LOGIC = '3'
 const hash = createHash('sha256')
+hash.update(SW_LOGIC)
 for (const p of files.sort()) {
   try { hash.update(p); hash.update(readFileSync(join(dist, p.slice(1)))) } catch { hash.update(p) }
 }
@@ -61,6 +65,12 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+
+  // Cross-origin photos (Unsplash, Pexels, etc.) must not be intercepted.
+  // The worker is served with the page CSP, and connect-src does not include
+  // those hosts, so fetch() from the worker fails with net::ERR_FAILED once
+  // the worker controls the page. Let the browser load them under img-src.
+  if (url.origin !== self.location.origin && !isApi(url)) return;
 
   if (isApi(url)) {
     if (isAuthed(request)) {
