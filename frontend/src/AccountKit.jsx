@@ -419,10 +419,10 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
                 ))}
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <input placeholder="L in" value={pkgLen} onChange={e => { setPkgLen(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
-                <input placeholder="W in" value={pkgWid} onChange={e => { setPkgWid(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
-                <input placeholder="H in" value={pkgHt} onChange={e => { setPkgHt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
-                <input placeholder="Oz" value={pkgWt} onChange={e => { setPkgWt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="L in" value={pkgLen} onChange={e => { setPkgLen(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="W in" value={pkgWid} onChange={e => { setPkgWid(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="H in" value={pkgHt} onChange={e => { setPkgHt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="Oz" value={pkgWt} onChange={e => { setPkgWt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
               </div>
             </div>
           )}
