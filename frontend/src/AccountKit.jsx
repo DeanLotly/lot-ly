@@ -155,6 +155,14 @@ export function CreateModal({ onClose, onCreate, lot }) {
           <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
         </div>
         <div style={{ display: 'grid', gap: 12 }}>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <select value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+            <select value={condition} onChange={e => setCondition(e.target.value)} aria-label="Condition" style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              {CONDITIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </div>
           <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} list="lotly-sell-brands" style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <datalist id="lotly-sell-brands">{CATALOG_BRANDS.map((b) => <option key={b} value={b} />)}</datalist>
@@ -228,14 +236,6 @@ export function CreateModal({ onClose, onCreate, lot }) {
             <option value="14">14-day returns</option>
             <option value="30">30-day returns</option>
           </select>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <select value={category} onChange={e => setCategory(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-              {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-            <select value={condition} onChange={e => setCondition(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-              {CONDITIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            </select>
-          </div>
           <PhotoManager photos={photos} setPhotos={setPhotos} />
           {(!editing || (lot && lot.status === 'draft')) && (
           <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
@@ -553,7 +553,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         <div style={{ fontSize: 14, fontWeight: 600, color: isSeller ? '#2a7' : '#111' }}>${((isSeller ? order.amount : order.total) / 100).toFixed(2)}</div>
       </div>
       <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>
-        {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : order.source === 'auction' ? ' · auction won' : (order.item_count > 1 ? ` · bundle of ${order.item_count}` : '')}
+        {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : order.source === 'auction' ? ' · auction won' : ''}{order.item_count > 1 ? ` · bundle of ${order.item_count}` : ''}
       </div>
       {(order.items || []).length > 1 && (
         <div style={{ marginBottom: 12, padding: '8px 10px', background: '#f8f8f8', borderRadius: 8, fontSize: 12, color: '#333' }}>
@@ -790,7 +790,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
         {error && <div style={{ color: '#c00', fontSize: 13, marginBottom: 10 }}>{error}</div>}
         {quote && (
           <>
-            {quote.items ? (
+            {quote.items && quote.items.length ? (
               <>
                 <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 2 }}>Bundle of {quote.item_count} items</div>
                 <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>{quote.seller_name ? ('Sold by ' + quote.seller_name) : ''}</div>
@@ -811,7 +811,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
               </>
             )}
             <div style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
-              {quote.items ? (
+              {quote.items && quote.items.length ? (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Items ({quote.item_count})</span><span>{money(quote.subtotal)}</span></div>
                   {quote.discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: '#1b6b45' }}><span>Bundle discount ({quote.discount_percent}%)</span><span>−{money(quote.discount)}</span></div>}
@@ -979,8 +979,18 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
   const showActions = pending && user && onRespond && (offer.can_accept || offer.can_decline || offer.can_counter)
   return (
     <div className="msg-offer">
-      <div className="msg-offer-label">Offer</div>
+      <div className="msg-offer-label">{offer && offer.is_bundle ? 'Bundle offer' : 'Offer'}</div>
       <div className="msg-offer-amt">{offer ? money(offer.amount) : ''}</div>
+      {offer && offer.items && offer.items.length > 1 ? (
+        <div className="msg-offer-items" style={{ margin: '6px 0 8px', fontSize: 12, lineHeight: 1.4 }}>
+          {offer.items.map((it) => (
+            <div key={it.lot_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</span>
+              <span style={{ flexShrink: 0 }}>{money(it.price)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="msg-offer-status">
         {offer ? (offer.status === 'pending' && offer.expires_at ? 'Pending · ' + offerTimeLeft(offer.expires_at) : (offer.status || '').replace(/^./, (c) => c.toUpperCase())) : 'Offer'}
         {body ? <div style={{ marginTop: 4 }}>{body}</div> : null}
@@ -1161,6 +1171,10 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   const canBuy = !!(lot && !isSeller && lot.listing_type === 'fixed' && lot.status === 'active' && !order)
   const canOffer = canBuy
   const canViewOrder = !!order
+  const bundleItems = (order && order.items && order.items.length > 1)
+    ? order.items
+    : ((threadOffers.find((o) => o.is_bundle && o.items && o.items.length > 1) || {}).items || [])
+  const bundleTitle = bundleItems.length > 1 ? ((bundleItems[0].title || (lot && lot.title) || 'Bundle') + ' + ' + (bundleItems.length - 1) + ' more') : (lot && lot.title)
 
   return (
     <div ref={wrapRef} className="msg-shell" style={{ height: paneH }}>
@@ -1183,10 +1197,17 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
       </div>
       {lot ? (
         <div className="msg-item-card">
-          <img src={lotThumb(lot.image_keys)} alt="" onClick={() => onOpenLot && onOpenLot(lot.id)} style={{ cursor: onOpenLot ? 'pointer' : 'default' }} />
+          <img src={lotThumb((bundleItems[0] && bundleItems[0].image_keys) || lot.image_keys)} alt="" onClick={() => onOpenLot && onOpenLot(lot.id)} style={{ cursor: onOpenLot ? 'pointer' : 'default' }} />
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="msg-item-title">{lot.title}</div>
-            <div className="msg-item-meta"><b>{money(lot.current_bid)}</b> · {statusLabel}</div>
+            <div className="msg-item-title">{bundleTitle}</div>
+            <div className="msg-item-meta"><b>{money((order && (order.amount || order.total)) || lot.current_bid)}</b> · {bundleItems.length > 1 ? 'Bundle · ' : ''}{statusLabel}</div>
+            {bundleItems.length > 1 ? (
+              <div style={{ fontSize: 11, color: '#8A7460', marginTop: 4 }}>
+                {bundleItems.map((it) => (
+                  <div key={it.lot_id || it.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
+                ))}
+              </div>
+            ) : null}
             <div className="msg-item-actions">
               {canBuy && onBuy ? <button type="button" className="is-primary" onClick={() => onBuy(lot)}>Buy</button> : null}
               {canOffer && onMakeOffer ? <button type="button" onClick={() => setOfferOpen(v => !v)}>Make offer</button> : null}
@@ -1336,10 +1357,20 @@ export function OfferChainCard({ chain, user, onRespond }) {
   return (
     <div style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-        <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.title}</div>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.is_bundle && latest.item_count > 1 ? ((latest.title || 'Bundle') + ' + ' + (latest.item_count - 1) + ' more') : latest.title}</div>
         <div style={{ fontSize: 12, color: statusColor[latest.status] || '#888', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
       </div>
-      {latest.list_price ? <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>List price {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
+      {latest.list_price ? <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>{latest.is_bundle ? 'Bundled price' : 'List price'} {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
+      {latest.items && latest.items.length > 1 ? (
+        <div style={{ fontSize: 12, color: '#555', marginBottom: 8 }}>
+          {latest.items.map((it) => (
+            <div key={it.lot_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</span>
+              <span>{money(it.price)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {chain.map((o, i) => (
         <div key={o.id} style={{ fontSize: 13, color: '#333', marginBottom: 4, paddingLeft: i ? 8 : 0, borderLeft: i ? '2px solid #eee' : 'none' }}>
           <span style={{ fontWeight: 600 }}>{(o.from_role || 'buyer') === 'seller' ? 'Seller' : (o.buyer_id === (user && user.id) ? 'You' : (o.buyer_name || 'Buyer'))}</span>
@@ -1369,11 +1400,11 @@ export function OfferChainCard({ chain, user, onRespond }) {
 export function SavedSearchesPage({ searches, onOpen, onDelete, onRename }) {
   const [renaming, setRenaming] = useState(null)
   const [name, setName] = useState('')
-  if (!searches) return <div style={{ color: '#888', fontSize: 14 }}>Loading…</div>
-  if (searches.length === 0) return <div style={{ color: '#888', fontSize: 14 }}>No saved searches yet. Run a search and tap “Save search”.</div>
+  if (!searches) return <div className="saved-searches-page"><div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div><div style={{ color: '#888', fontSize: 14 }}>Loading…</div></div>
   return (
-    <div>
+    <div className="saved-searches-page">
       <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div>
+      {searches.length === 0 ? <div style={{ color: '#888', fontSize: 14 }}>No saved searches yet. Run a search and tap “Save search”.</div> : null}
       {searches.map(s => (
         <div key={s.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
           {renaming === s.id ? (

@@ -713,7 +713,104 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   )
 }
 
-export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRelist, onNeedAuth, onReport, onBlock, bundleSeed, onBundleSeedUsed, onBundleCheckout }) {
+
+export function estimateBundleTotals(items, tiers, shippingCents) {
+  const list = items || []
+  const subtotal = list.reduce((n, l) => n + (Number(l.current_bid != null ? l.current_bid : l.price) || 0), 0)
+  const pct = tierPct(tiers, list.length)
+  const discount = Math.round(subtotal * pct / 100)
+  const amount = subtotal - discount
+  const ships = list.map((l) => ({
+    type: l.shipping_type || (l.shipping && l.shipping.type) || ((l.shipping_cents || (l.shipping && l.shipping.cents)) ? 'flat' : 'free'),
+    cents: l.shipping_cents != null ? l.shipping_cents : ((l.shipping && l.shipping.cents) || 0),
+  }))
+  const allPickup = list.length > 0 && ships.every((s) => s.type === 'pickup')
+  let ship = 0, shipType = 'free', shipLabel = 'Free combined shipping'
+  if (allPickup) { ship = 0; shipType = 'pickup'; shipLabel = 'Local pickup' }
+  else if (shippingCents != null && shippingCents !== '') {
+    ship = Math.max(0, Number(shippingCents) || 0)
+    shipType = ship > 0 ? 'flat' : 'free'
+    shipLabel = ship > 0 ? 'Combined shipping ' + money(ship) : 'Free combined shipping'
+  } else {
+    ship = Math.max(0, ...ships.filter((s) => s.type !== 'pickup').map((s) => Number(s.cents) || 0))
+    shipType = ship > 0 ? 'flat' : 'free'
+    shipLabel = ship > 0 ? 'Combined shipping ' + money(ship) : 'Free combined shipping'
+  }
+  const fee = Math.round(amount * 0.05) + 70
+  return { subtotal, discount, discount_percent: pct, item_price: amount, fee, shipping: ship, shipping_type: shipType, shipping_label: shipLabel, total: amount + fee + ship, item_count: list.length }
+}
+
+export function BundleTray({ bundle, quote, quoteError, onRemove, onClear, onCheckout, onRequest, onShopSeller }) {
+  const [offerOpen, setOfferOpen] = useState(false)
+  const [offerAmt, setOfferAmt] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!bundle) return null
+  const items = bundle.items || []
+  const live = quote && !quote.error ? quote : estimateBundleTotals(items, bundle.tiers, bundle.shippingCents)
+  const ready = items.length >= 2
+  const nextTier = (bundle.tiers || []).find((t) => t.min > items.length)
+  const request = async () => {
+    if (!ready || !offerAmt || !onRequest || busy) return
+    setBusy(true)
+    try {
+      const ok = await onRequest(offerAmt)
+      if (ok) { setOfferOpen(false); setOfferAmt('') }
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="bundle-tray" role="dialog" aria-label="Bundle">
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+        <div style={{ fontSize: 14, fontWeight: 700, minWidth: 0 }}>Bundle with {bundle.sellerName || 'this seller'}</div>
+        <button type="button" onClick={onClear} aria-label="Close bundle" style={{ background: 'none', border: 'none', fontSize: 20, color: '#999', cursor: 'pointer', lineHeight: 1 }}>×</button>
+      </div>
+      {items.length === 0 ? (
+        <div style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Tap buy-now items to add them. Auctions can't be bundled.</div>
+      ) : (
+        <div style={{ marginTop: 8, maxHeight: 132, overflow: 'auto' }}>
+          {items.map((it) => (
+            <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }}>
+              <img src={lotThumb(it.image_keys)} alt="" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6', flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
+              <div style={{ fontSize: 13, flexShrink: 0 }}>{money(it.current_bid != null ? it.current_bid : it.price)}</div>
+              <button type="button" onClick={() => onRemove && onRemove(it.id)} aria-label={'Remove ' + (it.title || 'item')} style={{ background: 'none', border: 'none', color: '#888', cursor: 'pointer', fontSize: 16, padding: '0 4px' }}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {ready ? (
+        <div style={{ marginTop: 8, fontSize: 13, lineHeight: 1.5 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Subtotal ({items.length} items)</span><span>{money(live.subtotal)}</span></div>
+          {live.discount > 0
+            ? <div style={{ display: 'flex', justifyContent: 'space-between', color: '#1b6b45' }}><span>Bundle discount ({live.discount_percent}%)</span><span>−{money(live.discount)}</span></div>
+            : <div style={{ color: '#888', fontSize: 12 }}>{(bundle.tiers || []).length ? 'Add more items to unlock a discount.' : 'This seller has no bundle discount tiers.'}</div>}
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee</span><span>{money(live.fee)}</span></div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{live.shipping_type === 'pickup' ? 'Shipping (pickup)' : 'Combined shipping'}</span><span>{live.shipping ? money(live.shipping) : 'Free'}</span></div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #ead9a8', marginTop: 4, paddingTop: 4 }}><span>Total</span><span>{money(live.total)}</span></div>
+        </div>
+      ) : (
+        <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>
+          {items.length < 2 ? 'Pick at least 2 buy-now items. ' : ''}
+          {nextTier ? `Add ${nextTier.min - items.length} more for ${nextTier.pct}% off. ` : ''}
+          One shipping charge and one Buyer Protection fee for the bundle.
+        </div>
+      )}
+      {quoteError ? <div style={{ fontSize: 12, color: '#c00', marginTop: 6 }}>{quoteError}</div> : null}
+      <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+        {onShopSeller ? <button type="button" onClick={onShopSeller} style={{ padding: '10px 12px', minHeight: 44, borderRadius: 10, border: '1px solid #ddd', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Shop more</button> : null}
+        <button type="button" disabled={!ready} onClick={() => onCheckout && onCheckout()} style={{ flex: 1, padding: '10px 12px', minHeight: 44, borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', opacity: ready ? 1 : 0.45 }}>Checkout bundle</button>
+        <button type="button" disabled={!ready} onClick={() => setOfferOpen((v) => !v)} style={{ flex: 1, padding: '10px 12px', minHeight: 44, borderRadius: 10, border: '1px solid #111', background: '#fff', color: '#111', fontSize: 14, fontWeight: 600, cursor: 'pointer', opacity: ready ? 1 : 0.45 }}>Request bundle</button>
+      </div>
+      {offerOpen && ready ? (
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <input type="number" step="0.01" min="0" placeholder={'Offer below ' + money(live.item_price)} value={offerAmt} onChange={(e) => setOfferAmt(e.target.value)} style={{ flex: 1, minHeight: 44, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 15 }} />
+          <button type="button" disabled={busy || !offerAmt} onClick={request} style={{ padding: '10px 14px', minHeight: 44, borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Sending…' : 'Send offer'}</button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRelist, onNeedAuth, onReport, onBlock, bundleSeed, onBundleSeedUsed, onBundleCheckout, bundle, onToggleBundleItem, onStartBundle, onRequestBundle }) {
   const [seller, setSeller] = useState(null)
   const [lots, setLots] = useState([])
   const [reviews, setReviews] = useState([])
@@ -727,6 +824,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const [bundleMode, setBundleMode] = useState(false)
   const [picked, setPicked] = useState([])
   const { cols: colCount, narrow, phone, width, gutter } = useLayoutMedia()
+  const usingAppBundle = typeof onToggleBundleItem === 'function'
   useEffect(() => { setBundleMode(false); setPicked([]) }, [sellerId])
   useEffect(() => {
     if (bundleSeed && bundleSeed.sellerId === sellerId) {
@@ -735,6 +833,9 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       onBundleSeedUsed && onBundleSeedUsed()
     }
   }, [bundleSeed, sellerId])
+  useEffect(() => {
+    if (usingAppBundle && bundle && bundle.sellerId === sellerId) setBundleMode(true)
+  }, [usingAppBundle, bundle, sellerId])
   const load = async (append) => {
     const qs = new URLSearchParams({ limit: String(LIMIT) })
     if (append && cursor) qs.set('cursor', cursor)
@@ -770,14 +871,30 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const bundleEligible = lots.filter(isFixedActive)
   const canBundle = !!seller && !seller.is_demo && !seller.away && !(user && user.id === sellerId) && bundleEligible.length >= 2
   const bTiers = seller ? parseTiers(seller.bundle_tiers) : []
-  const pickedLots = lots.filter(l => picked.includes(l.id))
+  const appPicked = usingAppBundle && bundle && bundle.sellerId === sellerId ? (bundle.items || []).map((i) => i.id) : picked
+  const inBundleMode = bundleMode || (usingAppBundle && bundle && bundle.sellerId === sellerId)
+  const pickedLots = lots.filter(l => appPicked.includes(l.id))
   const pSubtotal = pickedLots.reduce((n, l) => n + (l.current_bid || 0), 0)
   const pPct = tierPct(bTiers, pickedLots.length)
   const pDiscount = Math.round(pSubtotal * pPct / 100)
   const nextTier = bTiers.find(t => t.min > pickedLots.length)
-  const togglePick = (lot) => setPicked(prev => prev.includes(lot.id) ? prev.filter(x => x !== lot.id) : (prev.length >= 20 ? prev : [...prev, lot.id]))
+  const togglePick = (lot) => {
+    if (usingAppBundle) {
+      onToggleBundleItem(lot, { sellerName: seller && seller.name, tiers: bTiers, shippingCents: seller && seller.bundle_shipping_cents })
+      return
+    }
+    setPicked(prev => prev.includes(lot.id) ? prev.filter(x => x !== lot.id) : (prev.length >= 20 ? prev : [...prev, lot.id]))
+  }
+  const startBundle = () => {
+    if (usingAppBundle) {
+      onStartBundle && onStartBundle({ sellerId, sellerName: seller && seller.name, tiers: bTiers, shippingCents: seller && seller.bundle_shipping_cents })
+      setBundleMode(true)
+      return
+    }
+    setBundleMode(true); setPicked([])
+  }
   return (
-    <div style={{ marginBottom: bundleMode ? 90 : 16 }}>
+    <div style={{ marginBottom: inBundleMode ? 200 : 16 }}>
       {error && <div style={{ color: '#c00', fontSize: 14 }}>{error}</div>}
       {seller && (
         <div style={{ background: '#fff', borderRadius: 16, padding: 20, border: '1px solid #eee', marginBottom: 16 }}>
@@ -793,7 +910,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
               <div style={{ fontSize: 13, color: '#666', marginTop: 8 }}>{total} active {total === 1 ? 'listing' : 'listings'}{sold ? ` · ${sold} sold` : ''} · {seller.follower_count || 0} {(seller.follower_count || 0) === 1 ? 'follower' : 'followers'}</div>
               {!!seller.away && <div style={{ marginTop: 10 }}><AwayNotice until={seller.away_until} own={!!(user && user.id === sellerId)} /></div>}
               {parseTiers(seller.bundle_tiers).length > 0 && !seller.is_demo && <div style={{ marginTop: 8, fontSize: 12, color: '#7a6a3a', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 8, padding: '6px 10px', display: 'inline-block' }}>🧺 Bundle & save: {tierText(parseTiers(seller.bundle_tiers))}</div>}
-              {canBundle && !bundleMode && <div style={{ marginTop: 10 }}><button type="button" onClick={() => { setBundleMode(true); setPicked([]) }} style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>🧺 Shop bundle</button></div>}
+              {canBundle && !inBundleMode && <div style={{ marginTop: 10 }}><button type="button" onClick={startBundle} style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>🧺 Shop bundle</button></div>}
             </div>
             {user && user.id === sellerId ? null : (
               <div style={{ display: 'flex', flexDirection: narrow ? 'row' : 'column', flexWrap: 'wrap', gap: 8, alignItems: 'stretch', flexShrink: 0 }}>
@@ -809,7 +926,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       {!loading && !error && lots.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>This seller has no active listings.</div>}
       <LotGrid cols={cols}>
             {(lot) => (
-              <LotCard key={lot.id} lot={lot} pick={bundleMode ? { selectable: isFixedActive(lot), selected: picked.includes(lot.id) } : undefined} onClick={() => bundleMode ? (isFixedActive(lot) && togglePick(lot)) : onOpenLot(lot)} watched={watched.includes(lot.id)} onWatch={onWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={onRelist} />
+              <LotCard key={lot.id} lot={lot} pick={inBundleMode ? { selectable: isFixedActive(lot), selected: appPicked.includes(lot.id) } : undefined} onClick={() => inBundleMode ? (isFixedActive(lot) && togglePick(lot)) : onOpenLot(lot)} watched={watched.includes(lot.id)} onWatch={onWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={onRelist} />
             )}
       </LotGrid>
       {hasMore && <button type="button" onClick={() => load(true)} style={{ display: 'block', margin: '16px auto 0', padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Load more</button>}
@@ -827,7 +944,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
           ))}
         </div>
       )}
-      {bundleMode && (
+      {bundleMode && !usingAppBundle && (
         <div style={{ position: 'fixed', left: 12, right: 12, bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))', zIndex: 160, maxWidth: 520, margin: '0 auto', background: '#fff', border: '1px solid #ddd', borderRadius: 16, boxShadow: '0 6px 24px rgba(0,0,0,0.18)', padding: '12px 14px' }}>
           <div style={{ fontSize: 13, fontWeight: 600 }}>
             {pickedLots.length === 0 ? 'Tap items to add them to your bundle' : `${pickedLots.length} item${pickedLots.length === 1 ? '' : 's'} · ${money(pSubtotal - pDiscount)}`}
@@ -863,7 +980,7 @@ export function Countdown({ endsAt }) {
   return <span>{time}</span>
 }
 
-export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
+export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
   const [relisting, setRelisting] = useState(false)
@@ -1075,11 +1192,22 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
       {lot.listing_type === 'fixed' && lot.min_offer_cents > 0 && lot.status === 'active' && !lot.seller_is_demo && (
         <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Minimum offer {money(lot.min_offer_cents)}</div>
       )}
-      {active && lot.listing_type === 'fixed' && !lot.seller_is_demo && !lot.seller_away && !(user && user.id === lot.seller_id) && onShopBundle && (
-        <button type="button" onClick={() => onShopBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 10, background: '#f8f4ec', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
-          🧺 Shop bundle from {lot.seller_name || 'this seller'}
-          {parseTiers(lot.seller_bundle_tiers).length > 0 && <div style={{ fontSize: 12, fontWeight: 400, color: '#7a6a3a', marginTop: 2 }}>{tierText(parseTiers(lot.seller_bundle_tiers))} · one shipping charge</div>}
-        </button>
+      {active && lot.listing_type === 'fixed' && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo && (
+        <div style={{ fontSize: 12, color: '#7a6a3a', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 8, padding: '6px 10px', marginBottom: 8 }}>Bundle discount available · {tierText(parseTiers(lot.seller_bundle_tiers))}</div>
+      )}
+      {active && lot.listing_type === 'fixed' && !lot.seller_is_demo && !lot.seller_away && !(user && user.id === lot.seller_id) && (onAddToBundle || onShopBundle) && (
+        <>
+          {onAddToBundle ? (
+            (bundle && bundle.items && bundle.items.some((i) => i.id === lot.id))
+              ? <button type="button" onClick={() => onAddToBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 8, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>In your bundle · tap to remove</button>
+              : <button type="button" onClick={() => onAddToBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 8, background: '#f8f4ec', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>🧺 Add to bundle</button>
+          ) : null}
+          {onShopBundle ? (
+            <button type="button" onClick={() => onShopBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 10, background: '#fff', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
+              Shop more from {lot.seller_name || 'this seller'}
+            </button>
+          ) : null}
+        </>
       )}
       {likerOffer && user && user.id !== lot.seller_id && (
         <div style={{ marginBottom: 10, padding: '12px 14px', background: '#f3effb', border: '1px solid #d8c8f0', borderRadius: 12 }}>
@@ -1250,6 +1378,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
           {isFixed ? <div style={{ fontSize: 11, color: '#888', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
         <div className="lot-seller" style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
+        {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <div className="lot-bundle-flag" style={{ fontSize: 11, color: '#7a6a3a', marginTop: 3 }}>Bundle discount available</div> : null}
         {canRelist && (
           <button onClick={e => { e.stopPropagation(); onRelist && onRelist(lot) }} style={{ marginTop: 8, width: '100%', padding: '8px 10px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Relist</button>
         )}

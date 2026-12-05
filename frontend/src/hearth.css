@@ -935,3 +935,22 @@
   color: #F8F0E4 !important;
   border-color: var(--price) !important;
 }
+
+[data-theme="hearth"] .bundle-tray {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  z-index: 180;
+  max-width: 520px;
+  margin: 0 auto;
+  background: var(--card-bg, #FBF6EE);
+  border: 1px solid #E6D4B8;
+  border-radius: 16px;
+  box-shadow: 0 10px 28px rgba(42, 28, 18, 0.18);
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  color: var(--text, #2A1C12);
+}
+@media (min-width: 840px) {
+  [data-theme="hearth"] .bundle-tray { bottom: 24px; }
+}

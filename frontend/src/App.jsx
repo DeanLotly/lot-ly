@@ -12,6 +12,7 @@ import {
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
   parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, browsePath,
   FilterBar, SellerPage, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
+  BundleTray,
   groupOfferChains, useLockBody, pageShellStyle, packMasonry, useLayoutMedia,
 } from './lib.jsx'
 
@@ -70,6 +71,15 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [checkout, setCheckout] = useState(null)
   const [bundleSeed, setBundleSeed] = useState(null)
+  const [shopBundleCart, setShopBundleCart] = useState(() => {
+    try {
+      const v = JSON.parse(sessionStorage.getItem('lotly-bundle-tray') || 'null')
+      if (v && v.sellerId && Array.isArray(v.items)) return v
+    } catch {}
+    return null
+  })
+  const [bundleQuote, setBundleQuote] = useState(null)
+  const [bundleQuoteError, setBundleQuoteError] = useState('')
   const [reportTarget, setReportTarget] = useState(null)
   const [adminReports, setAdminReports] = useState([])
   const [adminView, setAdminView] = useState('claims')
@@ -221,13 +231,116 @@ export default function App() {
     else go(dest, true)
   }
 
+  const slimBundleLot = (lot) => ({
+    id: lot.id,
+    title: lot.title,
+    image_keys: lot.image_keys,
+    current_bid: lot.current_bid,
+    shipping_type: lot.shipping_type,
+    shipping_cents: lot.shipping_cents,
+    seller_id: lot.seller_id,
+    listing_type: lot.listing_type,
+    status: lot.status || 'active',
+  })
+  const showToast = (msg, ms) => { setToast(msg); setTimeout(() => setToast(''), ms || 2500) }
+  const setBundleAndPersist = (next) => {
+    setShopBundleCart(next)
+    try {
+      if (next && next.sellerId) sessionStorage.setItem('lotly-bundle-tray', JSON.stringify(next))
+      else sessionStorage.removeItem('lotly-bundle-tray')
+    } catch {}
+  }
+  const clearBundleCart = () => { setBundleAndPersist(null); setBundleQuote(null); setBundleQuoteError('') }
+  const startSellerBundle = (info) => {
+    if (!user) { setShowAuth(true); return }
+    setShopBundleCart((prev) => {
+      const next = (prev && prev.sellerId === info.sellerId)
+        ? { ...prev, sellerName: info.sellerName || prev.sellerName, tiers: info.tiers || prev.tiers, shippingCents: info.shippingCents != null ? info.shippingCents : prev.shippingCents }
+        : { sellerId: info.sellerId, sellerName: info.sellerName, tiers: info.tiers || [], shippingCents: info.shippingCents != null ? info.shippingCents : null, items: [] }
+      try { sessionStorage.setItem('lotly-bundle-tray', JSON.stringify(next)) } catch {}
+      return next
+    })
+  }
+  const toggleBundleItem = (lot, extra = {}) => {
+    if (!user) { setShowAuth(true); return }
+    if (!lot || lot.listing_type !== 'fixed' || (lot.status && lot.status !== 'active') || lot.seller_is_demo || lot.seller_away) {
+      showToast("Only active buy-now items can be added to a bundle")
+      return
+    }
+    if (user.id === lot.seller_id) return
+    setShopBundleCart((prev) => {
+      const item = slimBundleLot(lot)
+      let next
+      if (prev && prev.sellerId && prev.sellerId !== lot.seller_id) {
+        setTimeout(() => showToast('Started a new bundle with ' + (lot.seller_name || extra.sellerName || 'this seller')), 0)
+        next = { sellerId: lot.seller_id, sellerName: lot.seller_name || extra.sellerName, tiers: parseTiers(lot.seller_bundle_tiers || extra.tiers), shippingCents: extra.shippingCents != null ? extra.shippingCents : null, items: [item] }
+      } else if (prev && (prev.items || []).some((i) => i.id === lot.id)) {
+        next = { ...prev, items: prev.items.filter((i) => i.id !== lot.id) }
+        if (!next.items.length) next = { ...next, items: [] }
+      } else {
+        const items = [...((prev && prev.items) || []), item]
+        if (items.length > 20) { setTimeout(() => showToast('A bundle can have up to 20 items'), 0); return prev }
+        next = {
+          sellerId: lot.seller_id,
+          sellerName: (prev && prev.sellerName) || lot.seller_name || extra.sellerName,
+          tiers: (prev && prev.tiers && prev.tiers.length) ? prev.tiers : parseTiers(lot.seller_bundle_tiers || extra.tiers),
+          shippingCents: prev && prev.shippingCents != null ? prev.shippingCents : (extra.shippingCents != null ? extra.shippingCents : null),
+          items,
+        }
+      }
+      try {
+        if (next) sessionStorage.setItem('lotly-bundle-tray', JSON.stringify(next))
+        else sessionStorage.removeItem('lotly-bundle-tray')
+      } catch {}
+      return next
+    })
+  }
+  const removeBundleItem = (id) => {
+    setShopBundleCart((prev) => {
+      if (!prev) return prev
+      const next = { ...prev, items: (prev.items || []).filter((i) => i.id !== id) }
+      try { sessionStorage.setItem('lotly-bundle-tray', JSON.stringify(next)) } catch {}
+      return next
+    })
+  }
   const shopBundle = (lot) => {
     if (!lot || !lot.seller_id) return
+    toggleBundleItem(lot)
     setBundleSeed({ sellerId: lot.seller_id, lotId: lot.id })
     setSelected(null)
     setItemError('')
     go('/seller/' + encodeURIComponent(lot.seller_id))
   }
+
+  useEffect(() => {
+    const cart = shopBundleCart
+    if (!cart || !cart.items || cart.items.length < 2 || !getToken()) { setBundleQuote(null); setBundleQuoteError(''); return }
+    let cancelled = false
+    apiFetch('/api/bundles/quote', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_ids: cart.items.map((i) => i.id), seller_id: cart.sellerId }) })
+      .then(async (r) => ({ status: r.status, d: await r.json() }))
+      .then(({ status, d }) => {
+        if (cancelled) return
+        if (d.error) {
+          const drop = d.unavailable_ids || (d.lot_id ? [d.lot_id] : [])
+          if (drop.length) {
+            setShopBundleCart((prev) => {
+              if (!prev) return prev
+              const next = { ...prev, items: (prev.items || []).filter((i) => !drop.includes(i.id)) }
+              try { sessionStorage.setItem('lotly-bundle-tray', JSON.stringify(next)) } catch {}
+              return next
+            })
+            showToast(d.error)
+          }
+          setBundleQuote(null)
+          setBundleQuoteError(d.error)
+          return
+        }
+        setBundleQuoteError('')
+        setBundleQuote(d)
+      })
+      .catch(() => { if (!cancelled) setBundleQuoteError('Could not refresh the bundle total') })
+    return () => { cancelled = true }
+  }, [shopBundleCart && shopBundleCart.sellerId, shopBundleCart && (shopBundleCart.items || []).map((i) => i.id).join(',')])
 
   const openSeller = (lotOrId) => {
     const id = typeof lotOrId === 'string' ? lotOrId : lotOrId && lotOrId.seller_id
@@ -841,11 +954,24 @@ export default function App() {
     if (!amount) return
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
-    const res = await apiFetch('/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, amount }) })
+    const payload = (opts && opts.lotIds && opts.lotIds.length >= 2)
+      ? { lot_ids: opts.lotIds, seller_id: opts.sellerId, amount }
+      : { lot_id: lotId, amount }
+    const res = await apiFetch('/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(payload) })
     const data = await res.json()
-    setToast(data.error || 'Offer sent')
-    setTimeout(() => setToast(''), 2000)
-    if (!data.error) { if (!opts || !opts.stay) closeLot(); loadOffers() }
+    setToast(data.error || (payload.lot_ids ? 'Bundle offer sent' : 'Offer sent'))
+    setTimeout(() => setToast(''), 2500)
+    if (!data.error) {
+      if (!opts || !opts.stay) closeLot()
+      loadOffers()
+      if (payload.lot_ids) {
+        const offer = data.offer || {}
+        const sellerId = offer.seller_id || payload.seller_id
+        const firstLot = offer.lot_id || payload.lot_ids[0]
+        if (sellerId && firstLot) go('/account/messages/' + encodeURIComponent(firstLot + '.' + sellerId))
+      }
+    }
+    return !data.error
   }
 
   const placeBid = async (lotId, amount) => {
@@ -1197,7 +1323,7 @@ export default function App() {
           />
         )}
         {tab === 'seller' && route.id && (
-          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} />
+          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} />
         )}
         {(tab === 'home') && (
           <div style={{ minHeight: 88 }}>
@@ -1295,7 +1421,23 @@ export default function App() {
 
       <Suspense fallback={null}>
       {claimOrder && <ClaimModal order={claimOrder} onClose={() => setClaimOrder(null)} onDone={(c) => { setClaimOrder(null); setToast('Claim opened. The seller has been notified.'); setTimeout(() => setToast(''), 2500); setOpenClaimId(c.id); go('/account/claims'); claimsChanged() }} />}
-      {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); setToast(d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
+      {shopBundleCart ? (
+        <BundleTray
+          bundle={shopBundleCart}
+          quote={bundleQuote}
+          quoteError={bundleQuoteError}
+          onRemove={removeBundleItem}
+          onClear={clearBundleCart}
+          onCheckout={() => openCheckout({ bundle: { sellerId: shopBundleCart.sellerId, lotIds: (shopBundleCart.items || []).map((i) => i.id) } })}
+          onRequest={async (amount) => {
+            const ok = await placeOffer(null, amount, { lotIds: (shopBundleCart.items || []).map((i) => i.id), sellerId: shopBundleCart.sellerId, stay: true })
+            if (ok) clearBundleCart()
+            return ok
+          }}
+          onShopSeller={() => go('/seller/' + encodeURIComponent(shopBundleCart.sellerId))}
+        />
+      ) : null}
+      {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); setToast(d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
       {reportTarget && <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onDone={() => { setReportTarget(null); setToast('Report submitted. Thanks, our team will review it.'); setTimeout(() => setToast(''), 2500); if (user && user.is_admin) loadAdminClaims() }} />}
       {route.name === 'item' && itemError && !selected && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={closeLot}>
@@ -1306,7 +1448,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail lot={selected} onShopBundle={shopBundle} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail lot={selected} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
