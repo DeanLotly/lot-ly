@@ -76,7 +76,8 @@ export const HELP_ARTICLES = [
     description: "Create a buy-now listing or an auction, add photos, and publish.",
     body: [
       p("From Sell you can list a buy-now item or start an auction. You add a title, description, category, condition, optional details (size, brand, color, material, measurements), photos (up to 10), a price or starting bid, shipping or pickup, a return policy, and optional handling time (the default is 3 days)."),
-      p("You can save a draft and publish later. After you publish, you can edit many fields while the listing is active. Sold, ended, or reserved items follow the item and order rules on their pages. You can relist a sold or ended item as a new listing."),
+      p("You can save a draft and publish later. After you publish, you can edit many fields while the listing is active. Sold, ended, or reserved items follow the item and order rules on their pages. You can relist an ended unsold (or refunded) listing as a new listing — same details, a new duration, or convert it to buy-now. Auctions can also auto-relist up to a number of times you choose if they end unsold."),
+      p("From My listings you can select several items at once to change the price (a drop notifies people watching the item), mark them sold elsewhere, move them to drafts, or delete them. Sell similar starts a new draft with the same details and a copy of the photos. You can export your listings as a CSV. The seller dashboard shows a short listing-health hint when a listing is missing photos, measurements, or other useful details."),
       p("Auctions can include a reserve price. The reserve is not shown as a dollar amount to bidders; the listing only shows whether it has been met."),
     ],
   },
@@ -101,7 +102,7 @@ export const HELP_ARTICLES = [
     description: "Profile, vacation mode, bundle discounts, and policies.",
     body: [
       p("Your public shop is at /shop/ followed by your username. In Account → Settings you can add a bio, location, and shop policies, plus an avatar. Buyers see your listings, reviews, about, and (if you enable them) bundle discount tiers."),
-      p("In Account → Settings you can also turn on vacation mode. While you are away, your listings are hidden from browse and search. People with a direct link will see that you are away and cannot buy, bid, or offer. You can add an automatic reply to messages and an optional return date."),
+      p("In Account → Settings you can also turn on vacation mode, with an optional return date (it turns itself off that day). While you are away, your listings are hidden from browse, search, and the sitemap. People with a direct link will see an “Away until” banner and cannot buy, bid, or offer. Running auctions are not cancelled — they keep counting down — and you’ll be asked to confirm before turning vacation mode on if any are live. You can add an automatic reply to messages."),
       p("Followers can get an in-app notice when you list something new."),
     ],
   },

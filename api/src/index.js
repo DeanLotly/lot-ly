@@ -14,6 +14,10 @@ import {
 } from "./auction.js";
 import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
 import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
+import {
+  listingHealth, parseAutoRelistMax, shouldAutoRelist, parseRelistOptions,
+  parseBulkBody, nextBulkPrice, listingsCsv, insertListingCopy, liveAuctionsOf, BULK_LIMIT,
+} from "./seller-tools.js";
 import { handleSupportRoutes } from "./support.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
@@ -360,6 +364,7 @@ const closeOneAuction = async (env, now, lot) => {
         });
       }
     } catch (_e) { /* auction_maxes may not exist during rollout */ }
+    try { await maybeAutoRelist(env, now, { ...lot, status: "ended", closed_reason: reason }); } catch (_e) { /* relist is best-effort */ }
     return { id: lot.id, outcome: reason };
   }
   const orderId = `ord_au_${lot.id}`;
@@ -1053,6 +1058,31 @@ const canRelistLot = async (env, lot) => {
     return !!(order && order.status === "refunded");
   }
   return false;
+};
+
+const maybeAutoRelist = async (env, now, lot) => {
+  if (!shouldAutoRelist(lot)) return null;
+  const opts = parseRelistOptions({ auto_relist_max: lot.auto_relist_max }, lot, now);
+  if (opts.error) return null;
+  const count = (Math.max(0, parseInt(lot.auto_relist_count, 10) || 0)) + 1;
+  const id = await insertListingCopy(env, now, lot, {
+    listingType: "auction", starting: opts.starting, reserve: opts.reserve, endsAt: opts.endsAt,
+    status: "active", relistedFrom: lot.id, autoRelistMax: opts.autoRelistMax, autoRelistCount: count,
+  });
+  const linked = await env.DB.prepare("UPDATE lots SET relisted_to = ? WHERE id = ? AND relisted_to IS NULL").bind(id, lot.id).run();
+  if (!linked.meta.changes) {
+    await env.DB.prepare("UPDATE lots SET status = 'ended' WHERE id = ? AND status = 'active' AND relisted_from = ?").bind(id, lot.id).run();
+    return null;
+  }
+  const relistedLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
+  if (relistedLot) await notifySavedSearchMatches(env, now, relistedLot);
+  await notify(env, now, {
+    userId: lot.seller_id, type: "auction_ended", title: "Auction relisted",
+    body: `${lot.title || "Your listing"} ended unsold and was automatically relisted (${count} of ${opts.autoRelistMax}).`,
+    link: "/item/" + encodeURIComponent(id),
+    entityType: "lot", entityId: id, eventKey: `auction_auto_relisted:${lot.id}:${id}`,
+  });
+  return id;
 };
 
 
@@ -1905,6 +1935,11 @@ const handleRequest = async (request, env, ctx) => {
           sets.push("min_offer_cents = ?");
           binds.push(parseMinOffer(body));
         }
+        if (Object.prototype.hasOwnProperty.call(body, "auto_relist_max")) {
+          const type = body.listing_type || lot.listing_type || "auction";
+          sets.push("auto_relist_max = ?");
+          binds.push(type === "auction" ? parseAutoRelistMax(body.auto_relist_max) : 0);
+        }
         let priceDropped = false;
         let oldPrice = Number(lot.current_bid) || 0;
         let newPrice = oldPrice;
@@ -2060,7 +2095,8 @@ const handleRequest = async (request, env, ctx) => {
         const measurements = String(body.measurements || "").trim().slice(0, 200);
         let size = String(body.size || "").trim().slice(0, 40);
         if (!size && measurements) size = extractStructuredSize(category, measurements) || "";
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null).run();
+        const autoRelistMax = listingType === "auction" ? parseAutoRelistMax(body.auto_relist_max) : 0;
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements, auto_relist_max, auto_relist_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null, autoRelistMax, 0).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
@@ -2070,7 +2106,7 @@ const handleRequest = async (request, env, ctx) => {
         return json({ error: e.message }, 400);
       }
     }
-    const lotAction = path.match(/^\/api\/lots\/([^/]+)\/(duplicate|sold-elsewhere|publish)$/);
+    const lotAction = path.match(/^\/api\/lots\/([^/]+)\/(duplicate|sold-elsewhere|publish|unpublish)$/);
     if (lotAction && request.method === "POST") {
       try {
         const userId = await userIdFromRequest();
@@ -2081,18 +2117,13 @@ const handleRequest = async (request, env, ctx) => {
         if (!lot) return json({ error: "Listing not found" }, 404);
         if (lot.seller_id !== userId) return json({ error: "Only the seller can do that" }, 403);
         if (action === "duplicate") {
-          const id = crypto.randomUUID();
           const title = String(lot.title || "Listing").replace(/^\s*Copy of\s+/i, "").slice(0, 100);
-          await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
-          ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none", lot.color || "", lot.material || "", lot.measurements || null).run();
-          if (lot.image_width && lot.image_height) {
-            await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
-          } else if (lot.image_keys) {
-            await syncLotImageDims(env, id, lot.image_keys, now);
-          }
-          try { await saveLotPackage(env, id, lot); } catch (_e) { /* package columns may not exist yet */ }
+          const id = await insertListingCopy(env, now, lot, {
+            title, status: "draft", listingType: lot.listing_type || "auction",
+            starting: lot.starting_bid || 100, reserve: lot.reserve_price || null,
+            endsAt: now + 90 * 86400, copyImages: true,
+            autoRelistMax: lot.listing_type === "fixed" ? 0 : lot.auto_relist_max, autoRelistCount: 0,
+          });
           const copy = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
           return json({ id, status: "draft", lot: copy });
         }
@@ -2125,6 +2156,21 @@ const handleRequest = async (request, env, ctx) => {
           const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
           if (createdLot) await notifySavedSearchMatches(env, now, createdLot);
           return json({ lot: createdLot, status: "created" });
+        }
+        if (action === "unpublish") {
+          if (lot.status !== "active") return json({ error: "Only an active listing can be moved to drafts" }, 409);
+          if (guards.has_bids) return json({ error: "A listing with bids can't be moved to drafts" }, 409);
+          if (guards.has_active_order) return json({ error: "This listing has an active order and can't be moved to drafts" }, 409);
+          const r = await env.DB.prepare("UPDATE lots SET status = 'draft', closed_reason = NULL WHERE id = ? AND seller_id = ? AND status = 'active'").bind(lot.id, userId).run();
+          if (!r.meta.changes) return json({ error: "Listing could not be updated" }, 409);
+          try {
+            const { results: offers } = await env.DB.prepare("SELECT id FROM offers WHERE lot_id = ? AND status = 'pending'").bind(lot.id).all();
+            for (const o of offers || []) {
+              await env.DB.prepare("UPDATE offers SET status = 'declined', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, o.id).run();
+            }
+          } catch (_e) {}
+          const fresh = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
+          return json({ lot: fresh, status: "draft" });
         }
         return json({ error: "Unknown action" }, 404);
       } catch (e) {
@@ -2160,17 +2206,17 @@ const handleRequest = async (request, env, ctx) => {
         const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
         const { results: titles } = await env.DB.prepare(
           `SELECT l.id, l.title FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND LOWER(l.title) LIKE LOWER(?) ESCAPE '\\'
+           WHERE l.status = 'active' ${demoSql} AND NOT ${awaySql("u")} AND LOWER(l.title) LIKE LOWER(?) ESCAPE '\\'
            ORDER BY l.created_at DESC LIMIT 5`
         ).bind(like).all();
         const { results: brands } = await env.DB.prepare(
           `SELECT DISTINCT l.brand AS brand FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND TRIM(COALESCE(l.brand,'')) != '' AND LOWER(l.brand) LIKE LOWER(?) ESCAPE '\\'
+           WHERE l.status = 'active' ${demoSql} AND NOT ${awaySql("u")} AND TRIM(COALESCE(l.brand,'')) != '' AND LOWER(l.brand) LIKE LOWER(?) ESCAPE '\\'
            LIMIT 5`
         ).bind(like).all();
         const { results: cats } = await env.DB.prepare(
           `SELECT DISTINCT l.category AS category FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND TRIM(COALESCE(l.category,'')) != '' AND LOWER(l.category) LIKE LOWER(?) ESCAPE '\\'
+           WHERE l.status = 'active' ${demoSql} AND NOT ${awaySql("u")} AND TRIM(COALESCE(l.category,'')) != '' AND LOWER(l.category) LIKE LOWER(?) ESCAPE '\\'
            LIMIT 5`
         ).bind(like).all();
         const suggestions = [];
@@ -2272,9 +2318,102 @@ const handleRequest = async (request, env, ctx) => {
           can_delete: !hasBids && !hasOrder,
           can_sold_elsewhere: l.status === "active" && !hasBids && !hasOrder,
           can_publish: l.status === "draft",
+          can_draft: l.status === "active" && !hasBids && !hasOrder,
+          health: listingHealth(l),
         });
       }
       return json({ lots: publicizeLots(lots, userId) });
+    }
+    if (path === "/api/my-lots.csv" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const { results } = await env.DB.prepare(`
+        SELECT l.id, l.title, l.current_bid, l.starting_bid, l.status, l.views, l.created_at,
+          (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count
+        FROM lots l WHERE l.seller_id = ? AND COALESCE(l.status, 'active') != 'deleted'
+        ORDER BY l.created_at DESC LIMIT 500
+      `).bind(userId).all();
+      const csv = listingsCsv(results || [], { origin: String(env.SITE_URL || "https://lot-ly.com") });
+      return new Response(csv, {
+        status: 200,
+        headers: { ...cors, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=lot-ly-listings.csv", "Cache-Control": "no-store" },
+      });
+    }
+    if (path === "/api/my-lots/bulk" && request.method === "POST") {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const parsed = parseBulkBody(await request.json().catch(() => ({})));
+        if (parsed.error) return json({ error: parsed.error }, 400);
+        const ph = parsed.ids.map(() => "?").join(",");
+        const { results } = await env.DB.prepare(`SELECT * FROM lots WHERE seller_id = ? AND id IN (${ph})`).bind(userId, ...parsed.ids).all();
+        const byId = Object.fromEntries((results || []).map((l) => [l.id, l]));
+        const updated = [];
+        const errors = [];
+        let priceDroppedN = 0;
+        for (const id of parsed.ids) {
+          const lot = byId[id];
+          if (!lot) { errors.push({ id, error: "Listing not found" }); continue; }
+          if (lot.status === "deleted") { errors.push({ id, error: "Listing was already deleted" }); continue; }
+          try {
+            if (parsed.action === "price") {
+              if (lot.status !== "active" && lot.status !== "draft") { errors.push({ id, error: "Only active or draft listings can change price" }); continue; }
+              const guards = await listingGuards(env, lot.id);
+              if (lot.listing_type !== "fixed" && (guards.has_bids || (Number(lot.current_bid) || 0) !== (Number(lot.starting_bid) || 0))) {
+                errors.push({ id, error: "You can't change the price of an auction that already has bids" }); continue;
+              }
+              const { oldPrice, newPrice } = nextBulkPrice(lot, parsed.price);
+              if (newPrice === oldPrice) { updated.push({ id, status: lot.status, price: newPrice }); continue; }
+              const sets = ["starting_bid = ?", "current_bid = ?"];
+              const binds = [newPrice, newPrice];
+              const dropped = lot.status === "active" && lot.listing_type === "fixed" && newPrice < oldPrice;
+              if (dropped) { sets.push("previous_price = ?", "price_dropped_at = ?"); binds.push(oldPrice, now); }
+              const r = await env.DB.prepare(`UPDATE lots SET ${sets.join(", ")} WHERE id = ? AND seller_id = ? AND status IN ('active', 'draft')`).bind(...binds, lot.id, userId).run();
+              if (!r.meta.changes) { errors.push({ id, error: "Listing could not be updated" }); continue; }
+              if (dropped) {
+                const fresh = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
+                if (fresh) await notifyPriceDropFavoriters(env, now, fresh, oldPrice, newPrice);
+                priceDroppedN++;
+              }
+              updated.push({ id, status: lot.status, price: newPrice, price_dropped: dropped });
+              continue;
+            }
+            if (parsed.action === "sold_elsewhere" || parsed.action === "draft" || parsed.action === "delete") {
+              const guards = await listingGuards(env, lot.id);
+              if (guards.has_bids) { errors.push({ id, error: "A listing with bids can't be updated that way" }); continue; }
+              if (guards.has_active_order) { errors.push({ id, error: "This listing has an active order" }); continue; }
+              if (parsed.action === "sold_elsewhere") {
+                if (lot.status !== "active") { errors.push({ id, error: "Only an active listing can be marked sold elsewhere" }); continue; }
+                const r = await env.DB.prepare("UPDATE lots SET status = 'sold', closed_reason = 'sold_elsewhere' WHERE id = ? AND seller_id = ? AND status = 'active'").bind(lot.id, userId).run();
+                if (!r.meta.changes) { errors.push({ id, error: "Listing could not be updated" }); continue; }
+                try {
+                  const { results: offers } = await env.DB.prepare("SELECT id FROM offers WHERE lot_id = ? AND status = 'pending'").bind(lot.id).all();
+                  for (const o of offers || []) await env.DB.prepare("UPDATE offers SET status = 'declined', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, o.id).run();
+                } catch (_e) {}
+                updated.push({ id, status: "sold" });
+              } else if (parsed.action === "draft") {
+                if (lot.status !== "active") { errors.push({ id, error: "Only an active listing can be moved to drafts" }); continue; }
+                const r = await env.DB.prepare("UPDATE lots SET status = 'draft', closed_reason = NULL WHERE id = ? AND seller_id = ? AND status = 'active'").bind(lot.id, userId).run();
+                if (!r.meta.changes) { errors.push({ id, error: "Listing could not be updated" }); continue; }
+                try {
+                  const { results: offers } = await env.DB.prepare("SELECT id FROM offers WHERE lot_id = ? AND status = 'pending'").bind(lot.id).all();
+                  for (const o of offers || []) await env.DB.prepare("UPDATE offers SET status = 'declined', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, o.id).run();
+                } catch (_e) {}
+                updated.push({ id, status: "draft" });
+              } else {
+                await env.DB.prepare("UPDATE lots SET status = 'deleted' WHERE id = ? AND seller_id = ?").bind(lot.id, userId).run();
+                try { await env.DB.prepare("DELETE FROM favorites WHERE lot_id = ?").bind(lot.id).run(); } catch (_e) {}
+                updated.push({ id, status: "deleted" });
+              }
+            }
+          } catch (e) {
+            errors.push({ id, error: e.message || "Could not update" });
+          }
+        }
+        return json({ ok: errors.length === 0, updated, errors, price_dropped: priceDroppedN });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
     }
     {
       const rm = path.match(/^\/api\/lots\/([^/]+)\/relist$/);
@@ -2290,23 +2429,12 @@ const handleRequest = async (request, env, ctx) => {
             return json({ error: "Only ended unsold or refunded listings can be relisted" }, 409);
           }
           const body = await request.json().catch(() => ({}));
-          const listingType = body.listing_type || lot.listing_type || "auction";
-          const starting = body.starting_bid != null ? Math.max(1, Math.round(Number(body.starting_bid))) : lot.starting_bid;
-          const reserve = body.reserve_price !== undefined
-            ? (body.reserve_price == null || body.reserve_price === "" ? null : Math.max(0, Math.round(Number(body.reserve_price))))
-            : (lot.reserve_price || null);
-          const endsAt = body.ends_at || (listingType === "fixed" ? now + 90 * 86400 : now + 86400);
-          const id = crypto.randomUUID();
-          await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, relisted_from, status, color, material, measurements)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
-          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || null, lot.shipping_cents || 0, listingType, starting, starting, reserve, endsAt, endsAt, lot.image_keys || null, lot.id, lot.color || "", lot.material || "", lot.measurements || null).run();
-          if (lot.image_width && lot.image_height) {
-            await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
-          } else if (lot.image_keys) {
-            await syncLotImageDims(env, id, lot.image_keys, now);
-          }
-          try { await saveLotPackage(env, id, lot); } catch (_e) { /* package columns may not exist yet */ }
+          const opts = parseRelistOptions(body, lot, now);
+          if (opts.error) return json({ error: opts.error }, 400);
+          const id = await insertListingCopy(env, now, lot, {
+            listingType: opts.listingType, starting: opts.starting, reserve: opts.reserve, endsAt: opts.endsAt,
+            status: "active", relistedFrom: lot.id, autoRelistMax: opts.autoRelistMax, autoRelistCount: 0,
+          });
           const linked = await env.DB.prepare("UPDATE lots SET relisted_to = ? WHERE id = ? AND relisted_to IS NULL").bind(id, lot.id).run();
           if (!linked.meta.changes) {
             await env.DB.prepare("UPDATE lots SET status = 'ended' WHERE id = ? AND status = 'active' AND relisted_from = ?").bind(id, lot.id).run();
@@ -4171,7 +4299,8 @@ const handleRequest = async (request, env, ctx) => {
       if (request.method === "GET") {
         const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(userId).first();
         if (!u) return json({ error: "User not found" }, 404);
-        return json({ settings: shape(u) });
+        const live = await liveAuctionsOf(env, userId, now);
+        return json({ settings: shape(u), live_auctions: live });
       }
       try {
         const body = await request.json().catch(() => ({}));
@@ -4192,10 +4321,25 @@ const handleRequest = async (request, env, ctx) => {
           }
         }
         if (Object.prototype.hasOwnProperty.call(body, "vacation_mode")) {
-          sets.push("vacation_mode = ?"); binds.push(body.vacation_mode ? 1 : 0);
+          const turningOn = !!body.vacation_mode;
+          if (turningOn) {
+            const current = await env.DB.prepare("SELECT vacation_mode, vacation_until FROM users WHERE id = ?").bind(userId).first();
+            const alreadyAway = isAwayRow(current, now);
+            if (!alreadyAway && !body.confirm_live_auctions) {
+              const live = await liveAuctionsOf(env, userId, now);
+              if (live.count > 0) {
+                return json({
+                  error: `You have ${live.count} live auction${live.count === 1 ? "" : "s"}. They will keep running, but buyers can't bid, buy, or offer while you're away.`,
+                  needs_confirm: true,
+                  live_auctions: live,
+                }, 409);
+              }
+            }
+          }
+          sets.push("vacation_mode = ?"); binds.push(turningOn ? 1 : 0);
           if (!Object.prototype.hasOwnProperty.call(body, "vacation_until")) {
             // turning off clears the return date; turning on drops a stale (past) one
-            if (!body.vacation_mode) { sets.push("vacation_until = ?"); binds.push(null); }
+            if (!turningOn) { sets.push("vacation_until = ?"); binds.push(null); }
             else { sets.push("vacation_until = CASE WHEN vacation_until > ? THEN vacation_until ELSE NULL END"); binds.push(now); }
           }
         }
@@ -4219,7 +4363,8 @@ const handleRequest = async (request, env, ctx) => {
         if (!sets.length) return json({ error: "No changes" }, 400);
         await env.DB.prepare("UPDATE users SET " + sets.join(", ") + " WHERE id = ?").bind(...binds, userId).run();
         const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(userId).first();
-        return json({ settings: shape(u) });
+        const live = await liveAuctionsOf(env, userId, now);
+        return json({ settings: shape(u), live_auctions: live });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
