@@ -116,6 +116,8 @@ const setup = () => {
     CREATE TABLE offer_items (offer_id TEXT, lot_id TEXT, price INTEGER, position INTEGER, PRIMARY KEY (offer_id, lot_id));`);
   raw.exec(readFileSync(new URL("../migrations/0037_price_research.sql", import.meta.url), "utf8"));
   raw.exec(readFileSync(new URL("../migrations/0039_multi_quantity_variations.sql", import.meta.url), "utf8"));
+  raw.exec("CREATE TABLE reviews (id TEXT PRIMARY KEY, order_id TEXT, reviewer_id TEXT, reviewee_id TEXT, role TEXT, rating INTEGER, hidden_at INTEGER)");
+  raw.exec(readFileSync(new URL("../migrations/0040_ratings_reservations_scheduling.sql", import.meta.url), "utf8"));
   raw.prepare("INSERT INTO users (id, email, name) VALUES ('s1','s@x.test','S'), ('b1','b1@x.test','B1'), ('b2','b2@x.test','B2')").run();
   // D1 serialises writers: a batch is one transaction and runs alone. Model that so racing calls really interleave.
   let chain = Promise.resolve();
