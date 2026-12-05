@@ -2,7 +2,7 @@ import { test } from '../lib/harness.mjs'
 import { createLot, call } from '../lib/api.mjs'
 import { goto, text, ok, eq, bodyText, waitBody, until } from '../lib/ui.mjs'
 
-test('favorite a listing and see the price drop', { quick: true }, async (t) => {
+test('favorite a listing and see the price drop', {}, async (t) => {
   const seller = await t.user('dropseller'), buyer = await t.user('dropbuyer')
   const title = `E2E Drop vase ${t.run} ${t.project}${t.attempt}`
   const lotId = await createLot(seller, { title, starting_bid: 6000 })

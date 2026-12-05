@@ -2,7 +2,7 @@ import { test } from '../lib/harness.mjs'
 import { createLot, buyNow, orderAction, orderOf } from '../lib/api.mjs'
 import { goto, ok, eq, click, waitBody, until } from '../lib/ui.mjs'
 
-test('return: request, accept, ship back, receive and refund', { quick: true }, async (t) => {
+test('return: request, accept, ship back, receive and refund', {}, async (t) => {
   const seller = await t.user('retseller'), buyer = await t.user('retbuyer')
   const title = `E2E Return jacket ${t.run} ${t.project}${t.attempt}`
   const lotId = await createLot(seller, { title, return_policy: '14' })

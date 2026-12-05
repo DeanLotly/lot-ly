@@ -3,7 +3,7 @@ import { createLot, call, orders } from '../lib/api.mjs'
 import { goto, text, ok, eq, click, bodyText, waitBody, until } from '../lib/ui.mjs'
 import { checkoutDialog } from './03-buy-ship-review.mjs'
 
-test('bundle tray checkout with a tier discount', { quick: true }, async (t) => {
+test('bundle tray checkout with a tier discount', {}, async (t) => {
   const seller = await t.user('bunseller'), buyer = await t.user('bunbuyer')
   const r = await call('/api/seller-settings', { method: 'PUT', token: seller.token, json: { bundle_tiers: [{ min: 2, pct: 10 }] } })
   eq(r.status, 200, 'tiers saved: ' + r.text.slice(0, 120))

@@ -12,7 +12,7 @@ async function deliveredOrder(seller, buyer, title) {
 }
 const claimsOf = (u) => call('/api/claims', { token: u.token }).then((r) => r.data.claims || [])
 
-test('claim: open with a photo, seller refunds; admin resolves a second', { quick: true }, async (t) => {
+test('claim: open with a photo, seller refunds; admin resolves a second', {}, async (t) => {
   const seller = await t.user('claimseller'), buyer = await t.user('claimbuyer')
   const t1 = `E2E Claim kettle ${t.run} ${t.project}${t.attempt}`
   const t2 = `E2E Claim toaster ${t.run} ${t.project}${t.attempt}`
