@@ -274,7 +274,7 @@ export default function App() {
     const bg = st.itemBg || itemBgRef.current
     if (bg && bg.path) itemBgRef.current = bg
     const dest = (bg && bg.path) || '/'
-    if (st.lotOverlay && st.fromApp && window.history.length > 1) window.history.back()
+    if (st.lotOverlay && st.fromApp && st.itemBg && window.history.length > 1) window.history.back()
     else go(dest, true)
   }
 
