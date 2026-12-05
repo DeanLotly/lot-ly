@@ -1,16 +1,44 @@
 export function SiteFooter({ onGo }) {
   const go = (path) => (e) => { e.preventDefault(); onGo(path) }
-  const a = { color: '#555', textDecoration: 'none', fontSize: 13 }
+  const link = (href, label) => (
+    <a href={href} onClick={go(href)}>{label}</a>
+  )
   return (
-    <footer style={{ marginTop: 28, padding: '18px 4px 8px', borderTop: '1px solid #eee', color: '#888', fontSize: 12, lineHeight: 1.6 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', marginBottom: 8 }}>
-        <a href="/help" onClick={go('/help')} style={a}>Help</a>
-        <a href="/buyer-protection" onClick={go('/buyer-protection')} style={a}>Buyer Protection</a>
-        <a href="/terms" onClick={go('/terms')} style={a}>Terms</a>
-        <a href="/privacy" onClick={go('/privacy')} style={a}>Privacy</a>
-      </div>
-      <div>Lot-ly is a secondhand marketplace. Checkout today records orders on a ledger; card payments are not charged yet.</div>
-    </footer>
+    <div className="footer-band">
+      <footer className="site-footer page-shell">
+        <div className="footer-grid">
+          <div className="footer-brand">
+            <div className="footer-brand-name">Lot-ly</div>
+            <div className="footer-tagline">Bid. Win. Own.</div>
+            <p className="footer-blurb">Buyer Protection is on every eligible order — a 5% + $0.70 fee covers a two-day window to raise a claim if an item doesn’t match the listing.</p>
+          </div>
+          <div className="footer-col">
+            <h3>Shop</h3>
+            {link('/', 'Browse the market')}
+            {link('/search?type=auction', 'Live auctions')}
+            {link('/search?type=fixed', 'Buy now')}
+            {link('/following', 'Following')}
+          </div>
+          <div className="footer-col">
+            <h3>Sell</h3>
+            {link('/account', 'Your stall')}
+            {link('/help', 'How selling works')}
+            {link('/account/wallet', 'Wallet & payouts')}
+          </div>
+          <div className="footer-col">
+            <h3>Help</h3>
+            {link('/help', 'Help center')}
+            {link('/buyer-protection', 'Buyer Protection')}
+            {link('/account/orders', 'Orders')}
+          </div>
+          <div className="footer-col">
+            <h3>Company</h3>
+            {link('/terms', 'Terms')}
+            {link('/privacy', 'Privacy')}
+          </div>
+        </div>
+        <div className="footer-note">Lot-ly is a secondhand marketplace. Checkout today records orders on a ledger; card payments are not charged yet.</div>
+      </footer>
+    </div>
   )
 }
-

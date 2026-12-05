@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
+import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSections, EmptyState, AwningStripe, useHearthCounts, usePastTiles } from './HearthHome.jsx'
 import { PAGE_META, isInfoRoute } from './page-meta.js'
 import {
   API, authHeaders, getToken, apiFetch, apiJson, sessionListeners, clearStoredSession,
@@ -72,6 +73,7 @@ export default function App() {
   const [filters, setFilters] = useState(() => filtersFromSearch(window.location.search))
   const [searchInput, setSearchInput] = useState(() => filtersFromSearch(window.location.search).q || '')
   const [lotTotal, setLotTotal] = useState(0)
+  const hearthCounts = useHearthCounts(lotTotal)
   const [lotHasMore, setLotHasMore] = useState(false)
   const [lotCursor, setLotCursor] = useState(null)
   const lotCursorRef = useRef(null)
@@ -84,6 +86,10 @@ export default function App() {
   const tab = route.name === 'search' ? 'home' : route.name
   const accountSection = route.name === 'account' ? route.section : 'overview'
   const cat = (CATS.find(c => (c.slugs || [])[0] === filters.category) || {}).id || (filters.category ? filters.category : 'All')
+  const showTiles = tab === 'home' && !filtersActive(filters)
+  const [tilesSentinelRef, pastTiles] = usePastTiles(showTiles)
+  const showChips = (tab === 'home' || tab === 'following' || tab === 'watchlist') && (filtersActive(filters) || !showTiles || pastTiles)
+  const chipsFloating = showTiles && pastTiles
   const [showCreate, setShowCreate] = useState(false)
   const [editLot, setEditLot] = useState(null)
   const [savedSearches, setSavedSearches] = useState([])
@@ -846,30 +852,30 @@ export default function App() {
 
   return (
     <div className="app-root">
-      <header className="bleed bleed-dark" style={{ color: '#fff', padding: '16px 0 14px', minHeight: phone ? 148 : 156 }}>
+      <header className="site-header bleed bleed-dark" style={{ color: '#fff', padding: '16px 0 0' }}>
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
-            <div onClick={() => go('/')} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer' }}>Lot-ly</div>
-            <div style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>BID. WIN. OWN.</div>
+            <div className="site-wordmark" onClick={() => go('/')} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer' }}>Lot-ly</div>
+            <div className="site-tagline" style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>BID. WIN. OWN.</div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: phone ? 0 : 18, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             {!phone && (
-              <nav aria-label="Primary" style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+              <nav className="header-nav" aria-label="Primary" style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
                 {[['Home', '/'], ['Following', '/following'], ['Watchlist', '/watchlist'], ['Account', user ? '/account' : null]].map(([label, path]) => (
                   <button key={label} type="button" onClick={() => path ? go(path) : (setShowAuth(true), go('/account'))} style={{ background: 'none', border: 'none', color: navItemActive(label, route.name) ? '#fff' : '#bbb', fontWeight: navItemActive(label, route.name) ? 700 : 500, fontSize: 14, cursor: 'pointer', padding: '8px 10px', minHeight: 36 }}>{label}</button>
                 ))}
-                <button type="button" onClick={() => user ? setShowCreate(true) : setShowAuth(true)} style={{ background: '#fff', color: '#111', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer', padding: '8px 12px', minHeight: 36 }}>Sell</button>
+                <button type="button" className="btn-sell" onClick={() => user ? setShowCreate(true) : setShowAuth(true)} style={{ background: '#fff', color: '#111', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer', padding: '8px 12px', minHeight: 36 }}>Sell</button>
               </nav>
             )}
             {user ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <NotificationBell unread={unreadNotifs} items={notifItems} loaded={notifLoaded} open={notifOpen} onToggle={setNotifOpen} onOpen={openNotification} onSeeAll={() => { setNotifOpen(false); go('/account/notifications') }} onMarkAll={markAllNotifs} />
                 {!narrow && <span style={{ fontSize: 14, color: '#ccc', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name || user.email}</span>}
-                <button onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
+                <button className="btn-ghost" onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
               </div>
             ) : (
-              <button onClick={() => { setShowAuth(true); setAuthMode('login') }} style={{ background: '#fff', color: '#111', border: 'none', padding: '10px 18px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>
+              <button className="btn-signin" onClick={() => { setShowAuth(true); setAuthMode('login') }} style={{ background: '#fff', color: '#111', border: 'none', padding: '10px 18px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>
             )}
           </div>
         </div>
@@ -883,19 +889,40 @@ export default function App() {
           onClearRecent={() => { writeJsonKey(RECENT_SEARCH_KEY, []); setRecentSearches([]); if (getToken()) apiFetch('/api/recent-searches', { method: 'DELETE', headers: authHeaders() }).catch(() => {}) }}
         />
         </div>
+        <AwningStripe />
       </header>
 
-      {tab === 'home' && <div className="bleed bleed-dark">
-        <div className="page-shell" style={pageShellStyle(gutter, { display: 'flex', gap: 20, overflowX: 'auto', paddingBottom: 16, WebkitOverflowScrolling: 'touch', minHeight: 48 })}>
-        {CATS.map(c => (
-          <div key={c.id} onClick={() => applyFilters({ ...filters, category: c.id === 'All' ? '' : (c.slugs[0] || '') })} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none', flexShrink: 0 }}>
-            {c.id}
-          </div>
-        ))}
-        </div>
-      </div>}
+      {tab === 'home' && !filtersActive(filters) && (
+        <HearthHero
+          listedCount={lotsLoading && !lotTotal ? null : lotTotal}
+          auctionCount={hearthCounts.auctionCount}
+          onShop={() => {
+            const el = document.getElementById('hearth-market')
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }}
+          onSell={() => user ? setShowCreate(true) : setShowAuth(true)}
+        />
+      )}
+      {showTiles && (
+        <>
+          <HearthCategoryTiles
+            active={cat}
+            onPick={(c) => applyFilters({ ...filters, category: c.id === 'All' ? '' : (c.slugs[0] || '') })}
+          />
+          <div ref={tilesSentinelRef} className="tiles-sentinel" aria-hidden="true" />
+        </>
+      )}
+      <HearthStickyChips
+        visible={showChips}
+        floating={chipsFloating}
+        active={cat}
+        onPick={(c) => applyFilters({ ...DEFAULT_FILTERS, ...(tab === 'home' ? filters : {}), category: c.id === 'All' ? '' : (c.slugs[0] || '') })}
+      />
 
-      <div className="bleed bleed-cream" style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '16px 0 40px' }}>
+      <div className="bleed bleed-cream" style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px' }}>
+        {tab === 'home' && !filtersActive(filters) && (
+          <HearthMarketSections lots={browseLots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} />
+        )}
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
         <div className="page-main">
@@ -911,7 +938,7 @@ export default function App() {
         {route.name === 'unsubscribe' && <UnsubscribePage params={route} api={apiFetch} onGo={go} />}
         {tab === 'account' && user && (
           <div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', maxWidth: '100%', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
+            <div className="account-tabs" style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', maxWidth: '100%', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
               {ACCOUNT_SECTIONS.filter(s => s !== 'admin' || (user && user.is_admin)).map(s => (
                 <div key={s} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '10px 14px', minHeight: 40, borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}{s === 'notifications' && unreadNotifs > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadNotifs}</span> : null}</div>
               ))}
@@ -1135,10 +1162,11 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'email' && <EmailSettings user={user} api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
         {tab === 'account' && user && accountSection === 'security' && <SecuritySettings api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} onLoggedOut={logout} />}
         {tab === 'account' && !user && (
-          <div style={{ textAlign: 'center', padding: 40, color: '#888' }}>
-            <div style={{ marginBottom: 12 }}>Sign in to see your account</div>
-            <button onClick={() => setShowAuth(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '12px 24px', borderRadius: 10, fontSize: 14, fontWeight: 600 }}>Sign in</button>
-          </div>
+          <EmptyState
+            title="Your stall is just a sign-in away"
+            body="Sign in to see orders, listings, messages and your wallet."
+            action={<button onClick={() => setShowAuth(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '12px 24px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>}
+          />
         )}
         {tab === 'seller' && route.id && (
           <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} />
@@ -1148,15 +1176,20 @@ export default function App() {
           <FilterBar filters={filters} total={lotsLoading && !lots.length ? undefined : lotTotal} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} onSaveSearch={saveSearch} />
           </div>
         )}
+        {tab === 'home' && (
+          <div className="market-feed-head" id="hearth-market">
+            <h2>{filtersActive(filters) ? 'In this aisle' : 'In the market'}</h2>
+          </div>
+        )}
         {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
         {tab === 'following' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Following</div>}
-        {tab === 'home' && !filtersActive(filters) && browseLots[0] && (
-          <div onClick={() => openLot(browseLots[0])} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', gap: narrow ? 0 : 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee', maxWidth: '100%', minWidth: 0 }}>
+        {false && tab === 'home' && !filtersActive(filters) && browseLots[0] && (
+          <div className="featured-card" onClick={() => openLot(browseLots[0])} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', gap: narrow ? 0 : 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee', maxWidth: '100%', minWidth: 0 }}>
             <div style={{ width: narrow ? '100%' : 280, height: narrow ? 200 : 180, background: '#f0ebe6', flexShrink: 0 }}>
               <img src={lotImageSrc(browseLots[0].image_keys, 0, { w: 800 })} alt="" width={narrow ? 800 : 560} height={narrow ? 200 : 180} loading="eager" fetchPriority="high" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
             </div>
             <div style={{ padding: narrow ? 16 : '20px 20px 20px 0', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
-              <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 4 }}>FEATURED</div>
+              <div className="featured-label" style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 4 }}>FEATURED</div>
               <div style={{ fontSize: 18, fontWeight: 700 }}>{browseLots[0].title}</div>
               <div style={{ marginTop: 8 }}><PriceView lot={browseLots[0]} /></div>
               {browseLots[0].bid_count > 0 && <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>{browseLots[0].bid_count} bids</div>}
@@ -1165,7 +1198,7 @@ export default function App() {
         )}
         {tab === 'home' && lotsLoading && !lots.length && (
           <div aria-busy="true" aria-label="Loading listings">
-            {!filtersActive(filters) && (
+            {false && !filtersActive(filters) && (
               <div style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', gap: narrow ? 0 : 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, border: '1px solid #eee', maxWidth: '100%' }}>
                 <div style={{ width: narrow ? '100%' : 280, height: narrow ? 200 : 180, background: '#f0ebe6', flexShrink: 0 }} />
                 <div style={{ padding: narrow ? 16 : '20px 20px 20px 0', flex: 1 }}>
@@ -1194,16 +1227,16 @@ export default function App() {
           </div>
         )}
         {tab === 'home' && !lotsLoading && browseLots.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '60px 20px', color: '#888' }}>
-            <div style={{ fontSize: 18, fontWeight: 600, color: '#333', marginBottom: 8 }}>{filtersActive(filters) ? 'No items match your filters' : 'No listings yet'}</div>
-            <div style={{ marginBottom: 16 }}>{filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : 'Be the first to list something'}</div>
-            {filtersActive(filters)
+          <EmptyState
+            title={filtersActive(filters) ? 'Nothing in this aisle' : 'The stalls are empty'}
+            body={filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : 'Be the first to list something with a past.'}
+            action={filtersActive(filters)
               ? <button onClick={() => applyFilters(DEFAULT_FILTERS)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Clear filters</button>
               : <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>List a lot</button>}
-          </div>
+          />
         )}
         {tab === 'watchlist' && watchLots.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888', fontSize: 14 }}>{user ? 'Save items you like and they’ll show up here.' : 'Sign in to save favorites to your watchlist.'}</div>
+          <EmptyState title="Your watchlist is quiet" body={user ? 'Tap the heart on something you like and it will land here.' : 'Sign in to save favorites to your watchlist.'} />
         )}
         {(tab === 'home' || tab === 'watchlist' || (tab === 'following' && user && browseLots.length > 0)) && (
         <LotGrid cols={cols}>
@@ -1213,19 +1246,19 @@ export default function App() {
         </LotGrid>
         )}
         </div>
-        <SiteFooter onGo={go} />
         {(tab === 'home' || tab === 'following') && lotHasMore && (
-          <div ref={sentinelRef} style={{ textAlign: 'center', marginTop: 16 }}>
+          <div ref={sentinelRef} style={{ textAlign: 'center', margin: '16px 0 24px' }}>
             <button type="button" onClick={() => loadLots({ append: true })} disabled={lotsLoadingMore} style={{ padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lotsLoadingMore ? 'Loading…' : 'Load more'}</button>
           </div>
         )}
         </Suspense>
         </div>
+        <SiteFooter onGo={go} />
       </div>
 
-      {phone && <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
+      {phone && <div className="tabbar" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
         {['Home', 'Following', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: navItemActive(item, route.name) ? '#111' : '#aaa', fontWeight: navItemActive(item, route.name) ? 700 : 500, fontSize: 11, cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, padding: '4px 0' }} aria-current={navItemActive(item, route.name) ? 'page' : undefined}>
+          <div key={item} className={'tab-item' + (navItemActive(item, route.name) ? ' is-active' : '')} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: navItemActive(item, route.name) ? '#111' : '#aaa', fontWeight: navItemActive(item, route.name) ? 700 : 500, fontSize: 11, cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, padding: '4px 0' }} aria-current={navItemActive(item, route.name) ? 'page' : undefined}>
             <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && (unreadTotal + unreadNotifs) > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal + unreadNotifs}</span>}</div>
             <span style={{ color: navItemActive(item, route.name) ? '#111' : '#aaa' }}>{item}</span>
           </div>
@@ -1246,10 +1279,10 @@ export default function App() {
         </div>
       )}
       <LotDetail lot={selected} onShopBundle={shopBundle} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
-      {toast && <div style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
+      {toast && <div className="site-toast" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
-          <div style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
+          <div className="auth-modal" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
             <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
             <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{authMode === 'forgot' ? "Enter your email and we'll send a reset link." : authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
             {authMode === 'register' && (
