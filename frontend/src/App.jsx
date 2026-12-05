@@ -43,7 +43,7 @@ import TurnstileBox from './Turnstile.jsx'
 const ClaimModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimModal })))
 const ClaimList = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimList })))
 const ClaimDetail = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimDetail })))
-const Fallback = () => <div style={{ padding: 24, color: '#888', fontSize: 14 }}>Loading…</div>
+const Fallback = () => <div style={{ padding: 24, color: '#6b6b6b', fontSize: 14 }}>Loading…</div>
 
 function readLotBoot() {
   if (typeof document === 'undefined') return null
@@ -260,14 +260,19 @@ export default function App() {
     if (route.name === 'home' && loc.includes('forgot=1')) { setAuthMode('forgot'); setShowAuth(true); go('/', true) }
   }, [loc])
 
+  // The debounce below must read the filters as they are when it fires, not when typing started: a quick filter
+  // click (Buy now, a price cap) in between would otherwise be overwritten by the stale copy.
+  const liveSearchRef = useRef({})
+  liveSearchRef.current = { filters, routeName: route.name }
   useEffect(() => {
     const t = setTimeout(() => {
-      if ((searchInput || '') === (filters.q || '')) return
-      if (route.name === 'account' || route.name === 'watchlist' || route.name === 'seller' || route.name === 'shop') {
+      const { filters: cur, routeName } = liveSearchRef.current
+      if ((searchInput || '') === (cur.q || '')) return
+      if (routeName === 'account' || routeName === 'watchlist' || routeName === 'seller' || routeName === 'shop') {
         applyFilters({ ...DEFAULT_FILTERS, q: searchInput }, true)
         return
       }
-      applyFilters({ ...filters, q: searchInput }, true)
+      applyFilters({ ...cur, q: searchInput }, true)
     }, 350)
     return () => clearTimeout(t)
   }, [searchInput])
@@ -1341,7 +1346,7 @@ export default function App() {
           <div style={{ marginBottom: 16 }}>
             <div onClick={() => go('/account/wallet')} style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #eee', cursor: 'pointer' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                <div style={{ fontSize: 13, color: '#888' }}>Available</div>
+                <div style={{ fontSize: 13, color: '#6b6b6b' }}>Available</div>
                 <div style={{ fontSize: 13, color: '#666' }}>Wallet →</div>
               </div>
               <div style={{ fontSize: 28, fontWeight: 700 }}>{money((wallet && wallet.available != null) ? wallet.available : (user.available_balance != null ? user.available_balance : user.balance))}</div>
@@ -1385,12 +1390,12 @@ export default function App() {
                 <div onClick={() => go('/account/orders')} style={{ fontSize: 12, color: '#666', cursor: 'pointer' }}>View all</div>
               </div>
               {orders.length === 0 ? (
-                <div style={{ color: '#888', fontSize: 14 }}>No orders yet.</div>
+                <div style={{ color: '#6b6b6b', fontSize: 14 }}>No orders yet.</div>
               ) : orders.slice(0, 3).map(o => (
                 <div key={o.id} onClick={() => { setOrderView(o.role === 'seller' ? 'selling' : 'buying'); go('/account/orders') }} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}>
                   <div>
                     <div style={{ fontSize: 14 }}>{o.title}</div>
-                    <div style={{ fontSize: 12, color: '#888' }}>{o.role === 'seller' ? 'Sold' : 'Bought'} · {o.status === 'awaiting_checkout' ? 'Awaiting checkout' : (o.status === 'awaiting_payment' ? 'Awaiting payment' : o.status)}</div>
+                    <div style={{ fontSize: 12, color: '#6b6b6b' }}>{o.role === 'seller' ? 'Sold' : 'Bought'} · {o.status === 'awaiting_checkout' ? 'Awaiting checkout' : (o.status === 'awaiting_payment' ? 'Awaiting payment' : o.status)}</div>
                   </div>
                   <div style={{ fontSize: 14, fontWeight: 600, color: o.role === 'seller' ? '#2a7' : '#111' }}>${((o.role === 'seller' ? o.amount : o.total) / 100).toFixed(2)}</div>
                 </div>
@@ -1402,11 +1407,11 @@ export default function App() {
                 <div onClick={() => go('/account/messages')} style={{ fontSize: 12, color: '#666', cursor: 'pointer' }}>View all</div>
               </div>
               {convs.length === 0 ? (
-                <div style={{ color: '#888', fontSize: 14 }}>No messages yet.</div>
+                <div style={{ color: '#6b6b6b', fontSize: 14 }}>No messages yet.</div>
               ) : convs.slice(0, 3).map(c => (
                 <div key={c.id} onClick={() => go('/account/messages/' + encodeURIComponent(c.id))} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                   <div style={{ fontSize: 14, fontWeight: c.unread > 0 ? 700 : 500 }}>{c.other_name}</div>
-                  <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_body}</div>
+                  <div style={{ fontSize: 12, color: '#6b6b6b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_body}</div>
                 </div>
               ))}
             </div>
@@ -1465,7 +1470,7 @@ export default function App() {
               ))}
             </div>
             {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).length === 0 && (
-              <div style={{ color: '#888', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
+              <div style={{ color: '#6b6b6b', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
             )}
             {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).map(o => (
               <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
@@ -1478,11 +1483,11 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'favorites' && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Favorites</div>
-            {watchLots.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No favorites yet</div>}
+            {watchLots.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No favorites yet</div>}
             {watchLots.map(l => (
               <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
-                <div style={{ fontSize: 13, color: '#888' }}>${(l.current_bid / 100).toFixed(2)}</div>
+                <div style={{ fontSize: 13, color: '#6b6b6b' }}>${(l.current_bid / 100).toFixed(2)}</div>
               </div>
             ))}
           </div>
@@ -1496,7 +1501,7 @@ export default function App() {
               )}
             </div>
             {recentLots.length === 0 ? (
-              <div style={{ color: '#888', fontSize: 14, padding: '20px 0' }}>Listings you open will show up here.</div>
+              <div style={{ color: '#6b6b6b', fontSize: 14, padding: '20px 0' }}>Listings you open will show up here.</div>
             ) : (
               <LotGrid cols={packMasonry(recentLots, colCount, { width, gutter })}>
                 {(lot) => (
@@ -1512,11 +1517,11 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'bids' && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Your bids</div>
-            {myBids.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No bids yet</div>}
+            {myBids.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No bids yet</div>}
             {myBids.map(l => (
               <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
-                <div style={{ fontSize: 13, color: '#888' }}>Your bid: ${(l.my_bid / 100).toFixed(2)} · Current: ${(l.current_bid / 100).toFixed(2)}</div>
+                <div style={{ fontSize: 13, color: '#6b6b6b' }}>Your bid: ${(l.my_bid / 100).toFixed(2)} · Current: ${(l.current_bid / 100).toFixed(2)}</div>
               </div>
             ))}
           </div>
@@ -1526,13 +1531,13 @@ export default function App() {
             {(() => {
               const received = groupOfferChains(offers.filter(o => o.buyer_id !== user.id))
               const sent = groupOfferChains(offers.filter(o => o.buyer_id === user.id))
-              if (offers.length === 0) return <div style={{ color: '#888', fontSize: 14 }}>No offers yet</div>
+              if (offers.length === 0) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>No offers yet</div>
               return (
                 <>
                   <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Received ({received.length})</div>
-                  {received.length === 0 ? <div style={{ color: '#888', fontSize: 14, marginBottom: 16 }}>No offers received yet</div> : received.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} />)}
+                  {received.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 16 }}>No offers received yet</div> : received.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} />)}
                   <div style={{ fontSize: 14, fontWeight: 600, margin: '16px 0 8px' }}>Sent ({sent.length})</div>
-                  {sent.length === 0 ? <div style={{ color: '#888', fontSize: 14 }}>No offers sent yet</div> : sent.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} />)}
+                  {sent.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14 }}>No offers sent yet</div> : sent.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} />)}
                 </>
               )
             })()}
@@ -1610,16 +1615,16 @@ export default function App() {
             </div>
           </div>
         )}
-        {tab === 'following' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#888', padding: 40, fontSize: 14 }}>Loading listings…</div>}
+        {tab === 'following' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#6b6b6b', padding: 40, fontSize: 14 }}>Loading listings…</div>}
         {tab === 'following' && !user && !lotsLoading && (
-          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888' }}>
+          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#6b6b6b' }}>
             <div style={{ fontSize: 16, fontWeight: 600, color: '#333', marginBottom: 8 }}>Follow sellers you like</div>
             <div style={{ marginBottom: 16 }}>Sign in to see new listings from people you follow.</div>
             <button onClick={() => setShowAuth(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>
           </div>
         )}
         {tab === 'following' && user && !lotsLoading && browseLots.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888' }}>
+          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#6b6b6b' }}>
             <div style={{ fontSize: 16, fontWeight: 600, color: '#333', marginBottom: 8 }}>No listings from people you follow</div>
             <div>Open a seller’s page and tap Follow to see their new items here.</div>
           </div>
@@ -1714,7 +1719,7 @@ export default function App() {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
           <div ref={authRef} className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
             <div id="auth-title" style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
-            <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{authMode === 'forgot' ? "Enter your email and we'll send a reset link." : authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
+            <div style={{ fontSize: 14, color: '#6b6b6b', marginBottom: 20 }}>{authMode === 'forgot' ? "Enter your email and we'll send a reset link." : authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
             {authMode === 'register' && (
               <input placeholder="Name" aria-label="Name" value={authName} onChange={e => setAuthName(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
             )}
@@ -1725,7 +1730,7 @@ export default function App() {
             {authMode === 'forgot' && forgotSent && <div style={{ background: '#e6f6ea', color: '#1a7a36', borderRadius: 10, padding: '10px 12px', fontSize: 13, marginBottom: 12 }}>If that email has a Lot-ly account, a reset link is on its way. It expires in 1 hour.</div>}
             {authError && <div id="auth-error" role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 12 }}>{authError}</div>}
             <button onClick={authMode === 'forgot' ? doForgot : doAuth} disabled={authMode === 'forgot' && forgotBusy} style={{ width: '100%', padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, marginBottom: 12, opacity: forgotBusy ? 0.6 : 1 }}>{authMode === 'forgot' ? (forgotBusy ? 'Sending…' : forgotSent ? 'Send again' : 'Send reset link') : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
-            {authMode === 'forgot' ? <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}><span onClick={() => setAuthMode('login')} style={{ color: '#111', fontWeight: 600, cursor: 'pointer' }}>Back to sign in</span></div> : <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}>
+            {authMode === 'forgot' ? <div style={{ textAlign: 'center', fontSize: 13, color: '#6b6b6b' }}><span onClick={() => setAuthMode('login')} style={{ color: '#111', fontWeight: 600, cursor: 'pointer' }}>Back to sign in</span></div> : <div style={{ textAlign: 'center', fontSize: 13, color: '#6b6b6b' }}>
               {authMode === 'login' ? "Don't have an account? " : 'Already have an account? '}
               <span onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')} style={{ color: '#111', fontWeight: 600, cursor: 'pointer' }}>{authMode === 'login' ? 'Sign up' : 'Sign in'}</span>
             </div>}
