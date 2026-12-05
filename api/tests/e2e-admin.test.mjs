@@ -25,7 +25,7 @@ test('seed, cleanup and status are admin only', async () => {
     path, request: req(method, body), env: {}, now: 1, json,
     userIdFromRequest: async () => uid || null, isAdmin: async () => !!admin, deps: {},
   })
-  for (const [path, method] of [['/api/admin/e2e/seed-user', 'POST'], ['/api/admin/e2e/cleanup', 'POST'], ['/api/admin/e2e/status', 'GET']]) {
+  for (const [path, method] of [['/api/admin/e2e/seed-user', 'POST'], ['/api/admin/e2e/cleanup', 'POST'], ['/api/admin/e2e/status', 'GET'], ['/api/admin/e2e/age', 'POST']]) {
     assert.equal((await call(path, method)).status, 401, path + ' signed out')
     assert.equal((await call(path, method, { uid: 'u1', admin: false })).status, 403, path + ' non-admin')
   }
