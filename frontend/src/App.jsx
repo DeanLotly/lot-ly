@@ -2714,13 +2714,27 @@ export default function App() {
   const [authName, setAuthName] = useState('')
   const [authError, setAuthError] = useState('')
 
+  const itemBgRef = useRef(null)
+
   const go = (path, replace = false) => {
     const next = path || '/'
     if ((window.location.pathname + window.location.search) === next) {
       setLoc(next)
       return
     }
-    window.history[replace ? 'replaceState' : 'pushState']({ fromApp: true }, '', next)
+    const fromItem = /^\/item\//.test(window.location.pathname)
+    const toItem = /^\/item\//.test((next.split('?')[0] || '/'))
+    if (fromItem && toItem) replace = true
+    let state = { fromApp: true }
+    if (toItem) {
+      const prev = window.history.state || {}
+      const bg = fromItem
+        ? (prev.itemBg || itemBgRef.current)
+        : { path: window.location.pathname + window.location.search || '/', scroll: window.scrollY || window.pageYOffset || 0 }
+      if (!fromItem) itemBgRef.current = bg
+      state = { fromApp: true, lotOverlay: true, itemBg: bg }
+    }
+    window.history[replace ? 'replaceState' : 'pushState'](state, '', next)
     setLoc(next)
   }
 
@@ -2775,8 +2789,12 @@ export default function App() {
   const closeLot = () => {
     setSelected(null)
     setItemError('')
-    if (window.history.state && window.history.state.fromApp && window.history.length > 1) window.history.back()
-    else go(filtersActive(filters) ? browsePath(filters) : '/')
+    const st = window.history.state || {}
+    const bg = st.itemBg || itemBgRef.current
+    if (bg && bg.path) itemBgRef.current = bg
+    const dest = (bg && bg.path) || '/'
+    if (st.lotOverlay && st.fromApp && window.history.length > 1) window.history.back()
+    else go(dest, true)
   }
 
   const shopBundle = (lot) => {
@@ -3058,6 +3076,16 @@ export default function App() {
     if (route.name !== 'item') {
       if (selected) setSelected(null)
       setItemError('')
+      const bg = itemBgRef.current
+      const here = window.location.pathname + window.location.search
+      if (bg && typeof bg.scroll === 'number' && here === bg.path) {
+        const y = bg.scroll
+        requestAnimationFrame(() => {
+          window.scrollTo(0, y)
+          requestAnimationFrame(() => window.scrollTo(0, y))
+        })
+      }
+      itemBgRef.current = null
       return
     }
     setItemError('')
