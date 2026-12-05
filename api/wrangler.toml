@@ -32,3 +32,9 @@ USPS_ENABLED = "false"
 USPS_LABELS_ENABLED = "false"
 # Production host; use https://apis-tem.usps.com for the Testing Environment for Mailers.
 USPS_API_BASE = "https://apis.usps.com"
+
+# Feature 30 — card payments (Stripe Connect) are built but OFF until Levi follows docs/PAYMENTS.md.
+# STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and STRIPE_PUBLISHABLE_KEY are Worker secrets (wrangler secret put), never committed.
+# The ledger checkout stays the default; the flag only takes effect when all three secrets exist.
+STRIPE_ENABLED = "false"
+STRIPE_API_BASE = "https://api.stripe.com"
