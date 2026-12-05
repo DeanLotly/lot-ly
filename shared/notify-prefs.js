@@ -10,6 +10,7 @@ export const NOTIFY_CATEGORIES = [
   { id: "saved_searches", label: "Saved searches", types: ["saved_search_match"] },
   { id: "follows", label: "Follows", types: ["new_follower", "followed_seller_listing"] },
   { id: "reviews", label: "Reviews", types: ["review_received"] },
+  { id: "reservations", label: "Reservations and scheduled listings", types: ["item_reserved", "reservation_ended", "reservation_released", "listing_live"] },
   { id: "support", label: "Support", types: ["support_reply", "claim_opened", "claim_updated", "claim_resolved"] },
   { id: "safety", label: "Safety and security", types: ["safety_warning"], locked: true },
 ]

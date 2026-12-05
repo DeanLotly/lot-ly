@@ -261,6 +261,34 @@ export const HELP_ARTICLES = [
   },
   {
     category: "selling",
+    slug: "reserving-for-a-buyer",
+    title: "Reserving an item for a buyer",
+    description: "Hold a buy-now listing for one buyer for 24 or 48 hours, from a message thread or a pending offer.",
+    body: [
+      p("When a buyer says \u201cI\u2019ll take it, but I need until tomorrow\u201d, you can reserve the listing for them. Open the conversation (or the offer) and choose Reserve, then pick 24 or 48 hours. You can reserve for someone who has messaged you about the item or made an offer on it."),
+      h2("What buyers see"),
+      p("While the reservation is live only that buyer can buy it, offer on it or add it to a bundle. Everyone else sees \u201cReserved\u201d: the listing stays visible but can\u2019t be bought. The buyer gets a notification and a message in your conversation, and the item page shows how long they have."),
+      h2("Quantity and variations"),
+      p("A single-item listing is held whole. If you sell several units, you choose how many units to hold, and the rest stay on sale. If the listing has variations, you reserve one option (for example Size M in Blue), so every other option can still be bought. Only buy-now listings can be reserved; auctions are decided by bids."),
+      h2("Ending a reservation"),
+      p("It ends by itself when the time is up, when the buyer buys, or when you or the buyer release it early. Both of you are told when it ends. You can hold up to 30 reservations at once. An accepted offer already holds the item for the buyer\u2019s checkout, so there is nothing more to reserve."),
+    ],
+  },
+  {
+    category: "selling",
+    slug: "scheduling-a-listing",
+    title: "Scheduling a listing to go live later",
+    description: "Set a go-live time in your own time zone. The listing stays hidden until then, and followers are alerted when it goes live.",
+    body: [
+      p("When you list an item (or edit a draft) tick \u201cSchedule for later\u201d and pick a date and time. The time is in your own time zone, and we store it as an exact moment so daylight saving changes can\u2019t move it. You can schedule from a couple of minutes to 60 days ahead, and hold up to 100 scheduled listings."),
+      h2("While it waits"),
+      p("A scheduled listing is hidden from search, shops and public pages. You see it under My listings \u2192 Scheduled with its go-live time. You can change the time, publish it now, or move it back to drafts. It can\u2019t be bought, bid on or messaged about until it is live."),
+      h2("At go-live"),
+      p("Within about a minute of the time you chose, the listing turns active and counts as brand new in search. Auctions start their clock then and run for the length you picked. Shoppers who follow your shop and saved searches that match are alerted at go-live, not when you scheduled it. You get a notice when it goes live."),
+    ],
+  },
+  {
+    category: "selling",
     slug: "seller-insights",
     title: "Seller insights: sold prices, price nudges and sales by source",
     description: "See what similar items sold for, get a heads-up when a listing is priced high, and see how your sales happen.",
@@ -364,6 +392,7 @@ export const HELP_ARTICLES = [
     description: "Leaving a review, following a shop, blocking, and reporting.",
     body: [
       p("After an order is confirmed, the buyer and seller can leave a review for 14 days. Reviews can include a photo. A seller may reply to a review on their shop. Lot-ly can hide a review if it breaks the rules."),
+      p("Buyers can also rate three details from 1 to 5 stars: item as described, shipping speed, and communication. They are optional, and each average appears on the shop and on the seller card once a seller has 3 or more ratings for it. Older reviews without these ratings still count toward the overall rating."),
       p("You can follow a shop to see it under Account → Following and to hear about new listings when those notices are on."),
       p("You can block a member from their profile or conversation, and you can report a listing, message, or user. Reports go to Lot-ly staff. Blocking stops new contact between you."),
       p("Pay only through Lot-ly. If someone asks you to use a payment app, share a phone number, or move to another chat app, stay on the thread and report the conversation. See Prohibited items for what can't be listed."),
