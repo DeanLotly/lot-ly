@@ -992,3 +992,7 @@
     flex: 1 1 100% !important;
   }
 }
+
+@media (max-width: 559px) {
+  [data-theme="hearth"] .shop-meta { min-height: 104px; }
+}

@@ -1044,7 +1044,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             {seller.away ? <span style={{ fontSize: 11, fontWeight: 700, color: '#8a5a10', background: '#fff4d6', borderRadius: 999, padding: '2px 8px' }}>Away</span> : null}
           </div>
           {seller.username ? <div style={{ color: '#666', fontSize: 14, marginTop: 2 }}>@{seller.username}</div> : null}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', marginTop: 8, fontSize: 13, color: '#555' }}>
+          <div className="shop-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', marginTop: 8, fontSize: 13, color: '#555', minHeight: 40 }}>
             {metaBits.map((bit) => <span key={bit}>{bit}</span>)}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', marginTop: 8, fontSize: 14 }}>
