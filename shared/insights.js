@@ -62,7 +62,8 @@ export const buildChart = (points, { width = 320, height = 168, marker = null } 
   const X = (t) => Math.round((m.l + (tMax === tMin ? iw / 2 : ((t - tMin) / (tMax - tMin)) * iw)) * 10) / 10;
   const Y = (p) => Math.round((m.t + ih - ((p - y0) / (y1 - y0)) * ih) * 10) / 10;
   const med = median(prices);
-  const ticks = [y0 + (y1 - y0) * 0.1, (y0 + y1) / 2, y1 - (y1 - y0) * 0.1].map((v) => ({ y: Y(v), label: dollars(v) }));
+  // Axis labels sit on whole dollars so they read cleanly ($20, $55, $90 rather than $18.60).
+  const ticks = [y0 + (y1 - y0) * 0.1, (y0 + y1) / 2, y1 - (y1 - y0) * 0.1].map((v) => { const r = Math.max(0, Math.round(v / 100) * 100); return { y: Y(r), label: dollars(r) }; });
   return {
     width, height, plot: { x: m.l, y: m.t, w: iw, h: ih },
     dots: pts.map((x) => ({ x: X(x.t), y: Y(x.p), t: x.t, p: x.p })),

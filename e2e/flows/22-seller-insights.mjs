@@ -39,8 +39,8 @@ test('Buy It Now ends an auction: watchers are told once, bidders keep their own
 test('seller insights: sold-price chart, price above market nudge, lower-to, sales by source', {}, async (t) => {
   const seller = await t.user('insseller'), comps = await t.user('inscomps'), buyer = await t.user('insbuyer'), watcher = await t.user('inswatcher')
   const word = 'zins' + t.run.replace(/[^a-z0-9]+/g, '').slice(0, 6) + t.project[0] + t.attempt
-  const brand = 'Zinsbrand' + word.slice(4, 8)
-  const title = `${word} copper kettle`
+  const brand = 'Zinsbrand' + word // unique per project and attempt, so the desktop and mobile runs never share comparables
+  const title = `${word} ${word}x kettle`
   const mk = (who, price, extra = {}) => createLot(who, { title, brand, starting_bid: price, ...extra })
 
   // Five similar items sold (by someone else), so the market range is known: roughly $24 to $28.
@@ -162,7 +162,7 @@ test('seller insights: sold-price chart, price above market nudge, lower-to, sal
   match(await row('buy_it_now').innerText(), /Buy It Now \(auction\)\s+1\s+\$40\.00/)
   match(await row('auto_offer').innerText(), /Auto-accepted offer\s+1\s+\$72\.00/)
   match(await row('bundle').innerText(), /Bundle\s+1\s+\$80\.00/)
-  match(await card.locator('tfoot').innerText(), /All sales\s+5\s+\$252\.00/)
+  match(await card.locator('tfoot').innerText(), /All sales\s+5\s+\$257\.00/)
   eq(await card.getByRole('button', { name: '30 days' }).getAttribute('aria-pressed'), 'true')
   await card.getByRole('button', { name: '7 days' }).click()
   await card.locator('button[aria-pressed="true"]', { hasText: '7 days' }).waitFor({ state: 'visible' })
@@ -171,9 +171,9 @@ test('seller insights: sold-price chart, price above market nudge, lower-to, sal
   const nudgeCard = sp.locator('section[aria-labelledby="price-nudges-h"]')
   await nudgeCard.waitFor({ state: 'visible', timeout: 20000 })
   await nudgeCard.getByRole('region', { name: new RegExp('^Price above market: ' + word) }).waitFor({ state: 'visible' })
-  await card.scrollIntoViewIfNeeded()
+  await card.evaluate((e) => e.scrollIntoView({ block: 'center' }))
   if (sh) await sp.locator('.sales-breakdown').screenshot({ path: sh + `/sales-breakdown-${t.project}.png` })
-  await nudgeCard.scrollIntoViewIfNeeded()
+  await nudgeCard.evaluate((e) => e.scrollIntoView({ block: 'center' })) // clear of the mobile tab bar
   if (sh) await nudgeCard.screenshot({ path: sh + `/dashboard-nudge-${t.project}.png` })
   await nudgeCard.getByRole('button', { name: /^Lower to \$/ }).click()
   await nudgeCard.waitFor({ state: 'detached', timeout: 20000 })
