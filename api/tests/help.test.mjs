@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   HELP_ARTICLES, HELP_CATEGORIES, helpArticle, helpArticlePath, helpSitemapPaths,
-  helpStaticMeta, parseHelpPath, searchHelp, BUYER_PROTECTION_HELP, CLAIM_HELP, BIDDING_HELP, FEE_HELP,
+  helpStaticMeta, helpBody, parseHelpPath, searchHelp, BUYER_PROTECTION_HELP, CLAIM_HELP, BIDDING_HELP, FEE_HELP,
 } from '../../shared/help.js'
 
 test('nine help categories and unique article slugs', () => {
@@ -39,17 +39,54 @@ test('search finds fees, claims, and bidding articles', () => {
   assert.deepEqual(searchHelp('x'), [])
 })
 
-test('articles do not invent live USPS labels or card payments', () => {
-  const text = HELP_ARTICLES.map((a) => JSON.stringify(a.body)).join('\n').toLowerCase()
-  assert.ok(text.includes('coming soon'))
+const bodyText = (cardOn) => HELP_ARTICLES.map((a) => JSON.stringify(helpBody(a, cardOn))).join('\n').toLowerCase()
+
+test('flag off (default): articles say card payments are coming soon and never claim Stripe is live', () => {
+  const text = bodyText(false)
   assert.ok(/card payments are coming soon|paying with a card is coming soon/.test(text))
+  assert.ok(!/stripe/.test(text), 'no Stripe wording while the flag is off')
+  assert.ok(!/set up payouts|pay by card/.test(text))
   assert.ok(/usps/.test(text) && /coming soon/.test(text))
   assert.ok(!/buy a (usps )?label/.test(text))
 })
 
+test('flag on: articles describe card checkout, held funds, payouts and card refunds', () => {
+  const text = bodyText(true)
+  assert.ok(/stripe/.test(text))
+  assert.ok(/pay by card|pays by card|pay the total by card|one card payment/.test(text))
+  assert.ok(/set up payouts/.test(text))
+  assert.ok(/back to the card you paid with/.test(text))
+  assert.ok(!/card payments are coming soon|paying with a card is coming soon|bank payouts are coming soon|no real money/.test(text), 'no stale coming-soon claims when card payments are live')
+  assert.ok(!/wallet-only|your lot-ly ledger/.test(text))
+})
+
+test('both modes keep the shared policy facts and never promise a wallet charge', () => {
+  for (const on of [false, true]) {
+    const text = bodyText(on)
+    assert.ok(text.includes('5% of the item subtotal plus $0.70'))
+    assert.ok(text.includes('two days'))
+    assert.ok(!/taken from your available wallet balance|wallet charge|enough wallet balance/.test(text))
+  }
+  for (const a of HELP_ARTICLES) assert.ok(helpBody(a, true).length > 0 && helpBody(a, false).length > 0, a.slug)
+})
+
+test('SEO descriptions and category blurbs are accurate in either mode', () => {
+  const payment = HELP_ARTICLES.filter((a) => !/tracking/.test(a.slug)).map((a) => a.description)
+  const static_ = JSON.stringify([payment, HELP_CATEGORIES.map((c) => c.blurb)]).toLowerCase()
+  assert.ok(!/stripe|wallet-only|coming soon|check out with your|card payments/.test(static_))
+})
+
+test('search follows the payment mode', () => {
+  assert.ok(searchHelp('stripe').length === 0)
+  assert.ok(searchHelp('stripe', { cardPayments: true }).some((a) => a.slug === 'how-payments-work'))
+  assert.ok(searchHelp('set up payouts', { cardPayments: true }).some((a) => a.slug === 'getting-paid' || a.slug === 'your-wallet'))
+  assert.ok(searchHelp('card payments coming soon').some((a) => a.slug === 'how-payments-work'))
+  assert.ok(!searchHelp('card payments coming soon', { cardPayments: true }).some((a) => a.slug === 'how-payments-work'))
+})
+
 test('fee, claim, and auction facts in the catalog match the product', () => {
   const fees = HELP_ARTICLES.find((a) => a.slug === 'fees-at-checkout')
-  const blob = JSON.stringify(fees.body)
+  const blob = JSON.stringify(helpBody(fees, false)) + JSON.stringify(helpBody(fees, true))
   assert.ok(blob.includes('5%') && blob.includes('$0.70'))
   const bid = HELP_ARTICLES.find((a) => a.slug === 'how-bidding-works')
   assert.ok(JSON.stringify(bid.body).includes('Under $1.00: increment $0.05'))
