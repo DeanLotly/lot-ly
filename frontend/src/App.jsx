@@ -561,7 +561,7 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
             ))}
           </div>
         )}
-        <div style={{ flex: 1, overflowY: 'auto', padding: 20, overscrollBehavior: 'contain' }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20, overscrollBehavior: 'contain' }}>
           <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 4 }}>{lot.title}{lot.seller_is_demo ? <span style={{ marginLeft: 8 }}><DemoBadge /></span> : null}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10, fontSize: 12 }}>
             {lot.brand && <span style={{ color: '#555' }}>{lot.brand}</span>}
