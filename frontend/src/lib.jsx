@@ -1049,7 +1049,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   }
   const block = async () => {
     if (!user) { onNeedAuth && onNeedAuth(); return }
-    if (!window.confirm('Block this seller? Their listings will be hidden from you.')) return
+    if (!window.confirm('Block this member? You will stop seeing each other\u2019s listings, and they won\u2019t be able to buy, bid, make offers or message you.')) return
     setBusy(true)
     try {
       await apiFetch('/api/blocks', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ user_id: seller.id }) })

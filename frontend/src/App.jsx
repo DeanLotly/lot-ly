@@ -793,7 +793,7 @@ export default function App() {
     try {
       const res = await apiFetch('/api/orders/' + orderId + '/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body || {}) })
       const data = await res.json()
-      setToast(data.error || ({ ship: 'Marked as shipped', deliver: 'Marked as delivered', confirm: 'Receipt confirmed', pickup: 'Marked as picked up', label: 'Label request sent', cancel: 'Order cancelled and refunded', 'cancel-request': 'Cancellation request sent', 'cancel-decline': 'Request declined' })[action])
+      setToast(data.error || ({ ship: 'Marked as shipped', deliver: 'Marked as delivered', confirm: 'Receipt confirmed', pickup: 'Marked as picked up', label: 'Label request sent', cancel: 'Order cancelled and refunded', 'cancel-request': 'Cancellation request sent', 'cancel-decline': 'Request declined', 'cancel-unpaid': 'Unpaid order cancelled' })[action])
     } catch {
       setToast('Could not update order')
     }
@@ -1478,7 +1478,7 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'messages' && (
           <div style={{ marginBottom: 16 }}>
             {route.convId
-              ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} onBuy={(lot) => openCheckout({ lotId: lot.id })} onMakeOffer={(lot, amount) => placeOffer(lot.id, amount, { stay: true })} onViewOrder={() => go('/account/orders')} onReport={openReport} onBlock={toggleBlock} onOpenLot={(id) => openLot(id)} />
+              ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} onBuy={(lot) => openCheckout({ lotId: lot.id })} onMakeOffer={(lot, amount) => placeOffer(lot.id, amount, { stay: true })} onViewOrder={() => go('/account/orders')} onReport={openReport} onBlock={toggleBlock} onOpenLot={(id) => openLot(id)} onCheckoutOrder={openCheckout} />
               : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} showingArchived={showingArchived} onToggleView={setInboxView} onArchive={toggleArchive} />}
           </div>
         )}
@@ -1499,7 +1499,7 @@ export default function App() {
           />
         )}
         {tab === 'account' && user && accountSection === 'dashboard' && (
-          <SellerDashboard stats={stats} myLots={myLots} onLowerPrice={lowerPrice} reloadKey={stats} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} />
+          <SellerDashboard stats={stats} myLots={myLots} onLowerPrice={lowerPrice} reloadKey={stats} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} onReloadLots={loadMyLots} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />
         )}
         {tab === 'account' && user && accountSection === 'returns' && (
           <ReturnsPage />

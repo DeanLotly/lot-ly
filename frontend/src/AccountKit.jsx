@@ -17,7 +17,8 @@ import {
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
 import { StockEditor, initialStock } from './Variations.jsx'
 import { ReservePanel } from './Reserve.jsx'
-import { SubRatingInputs, SubRatingLine, ScheduleFields, initialSchedule, scheduleBody } from './Listing42.jsx'
+import { BuyerProtections, SecondChanceSection, SecondChanceThread, SalesExport } from './Protections.jsx'
+import { SubRatingInputs, SubRatingLine, ScheduleFields, initialSchedule, scheduleBody, fmtWhen } from './Listing42.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
 export function RelistModal({ lot, onClose, onConfirm }) {
@@ -1122,6 +1123,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         <div style={{ marginBottom: 10, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Complete checkout</div>
           <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Add a shipping address so the seller can ship. You'll see the item, Buyer Protection fee, and shipping total first.</div>
+          {order.pay_by ? <div className="pay-by" style={{ fontSize: 12, color: '#7a3b16', marginBottom: 8 }}>Please check out by <b>{fmtWhen(order.pay_by)}</b>. Orders that aren't paid in time are cancelled and count as an unpaid-item strike.</div> : null}
           <button type="button" onClick={() => onCheckout && onCheckout({ orderId: order.id })} style={btn}>Check out</button>
         </div>
       )}
@@ -1140,7 +1142,12 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         <div style={{ fontSize: 12, color: '#7a3b16', background: '#f8efe4', border: '1px solid #e6d4be', borderRadius: 8, padding: '8px 10px', marginBottom: 8 }}>Your payout of {money((order.amount || 0) + (order.shipping || 0))} is waiting for you to finish payout setup. <a href="/account/wallet" style={{ color: '#111', fontWeight: 600 }}>Open Wallet</a></div>
       )}
       {order.status === 'awaiting_checkout' && isSeller && (
-        <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>Waiting for the buyer to complete checkout and add a shipping address.</div>
+        <div style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 12, color: '#6b6b6b' }}>Waiting for the buyer to complete checkout and add a shipping address.{order.pay_by ? <> They have until <b>{fmtWhen(order.pay_by)}</b>, then the order cancels itself.</> : null}</div>
+          {order.can_cancel_unpaid ? (
+            <button type="button" className="cancel-unpaid" disabled={busy} onClick={async () => { if (!window.confirm('Cancel this unpaid order? The buyer gets an unpaid-item strike and the item can be relisted.')) return; setBusy(true); await onAction(order.id, 'cancel-unpaid'); setBusy(false) }} style={{ ...btn, marginTop: 6, background: '#fff', color: '#2A1C12', border: '1px solid #D7C0A6' }}>Cancel unpaid order</button>
+          ) : order.can_cancel_unpaid_at ? <div style={{ fontSize: 11, color: '#6b5d50', marginTop: 4 }}>If it stays unpaid you can cancel it from {fmtWhen(order.can_cancel_unpaid_at)}.</div> : null}
+        </div>
       )}
       {isSeller && order.ship_line1 && (
         <div style={{ marginBottom: 10, padding: 10, background: '#f8f8f8', borderRadius: 8, fontSize: 12, color: '#333', whiteSpace: 'pre-line' }}>
@@ -1231,7 +1238,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         </div>
       )}
       <CancelPanel order={order} onAction={onAction} />
-      {cancelled && <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 6 }}>{cancelledSummary(order, order.role)}{order.cancel_note ? ` “${order.cancel_note}”` : ''}{isSeller && order.cancel_by !== 'seller' ? ' You can relist the item from My listings.' : ''}</div>}
+      {cancelled && <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 6 }}>{cancelledSummary(order, order.role)}{order.cancel_note ? ` “${order.cancel_note}”` : ''}{isSeller && order.cancel_by !== 'seller' && order.cancel_reason !== 'nonpayment' ? ' You can relist the item from My listings.' : ''}</div>}
       {refunded && <div style={{ fontSize: 12, color: '#c00', fontWeight: 600, marginTop: 6 }}>{isSeller ? 'Order refunded to the buyer' : `Refunded ${money(order.total)} ${order.payment_method === 'stripe' ? 'to your card' : 'to your balance'}`}</div>}
       <ReturnPanel order={order} isSeller={isSeller} onReload={onReload} />
       {!isSeller && order.can_claim && onClaim && (
@@ -1538,7 +1545,7 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
   )
 }
 
-export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer, onBuy, onMakeOffer, onViewOrder, onReport, onBlock, onOpenLot }) {
+export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer, onBuy, onMakeOffer, onViewOrder, onReport, onBlock, onOpenLot, onCheckoutOrder }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [text, setText] = useState('')
@@ -1775,6 +1782,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
           </div>
         </div>
       ) : null}
+      {lot && lot.listing_type !== 'fixed' && user ? <SecondChanceThread lotId={lot.id} userId={user.id} onCheckout={onCheckoutOrder} onChanged={() => load().catch(() => {})} /> : null}
       <div className="msg-stream" aria-live="polite" aria-relevant="additions">
         {data && msgs.length === 0 && <div style={{ textAlign: 'center', color: '#8A7460', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
         {msgs.map((m, i) => {
@@ -2223,6 +2231,7 @@ export function SellerSettings({ onToast }) {
         )}
         <button type="button" disabled={busy === 'vacation'} onClick={saveVacation} style={{ ...small, opacity: busy === 'vacation' ? 0.6 : 1 }}>Save vacation settings</button>
       </div>
+      <BuyerProtections onToast={onToast} />
     </div>
   )
 }
@@ -2318,7 +2327,7 @@ export function SalesBreakdown({ reloadKey }) {
   )
 }
 
-export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRelist, onLowerPrice, reloadKey }) {
+export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRelist, onLowerPrice, reloadKey, onReloadLots, onToast }) {
   const { narrow } = useMedia()
   if (!stats || stats.error) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>{stats && stats.error ? stats.error : 'Loading dashboard...'}</div>
   const link = { padding: '10px 14px', background: '#fff', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
@@ -2351,6 +2360,8 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
       </div>
       <SalesChart daily={stats.daily || []} />
       <SalesBreakdown reloadKey={reloadKey} />
+      <SalesExport onToast={onToast} />
+      <SecondChanceSection lots={myLots} onOpenLot={onOpenLot} onToast={onToast} onChanged={onReloadLots} />
       {onLowerPrice ? <PriceNudges onOpenLot={onOpenLot} onLowerPrice={onLowerPrice} reloadKey={reloadKey} /> : null}
       {myLots && myLots.some(l => l.status === 'active' && l.health && l.health.hints && l.health.hints.length) && (
         <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
