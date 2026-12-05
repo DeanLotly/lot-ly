@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/materialize-brand-assets.mjs && vite build",
+    "build": "node scripts/materialize-brand-assets.mjs && vite build && node scripts/write-sw.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
