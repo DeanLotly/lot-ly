@@ -1184,6 +1184,8 @@ export default function App() {
   }
 
   const usingForYou = tab === 'home' && !!user && homeFeed === 'for_you'
+  // One element reserves the grid space while the first page loads, so swapping in cards never pushes the footer.
+  const gridLoading = tab === 'home' && (usingForYou ? (feedLoading && !feedLots.length) : (lotsLoading && !lots.length))
   const browseLots = tab === 'watchlist' ? watchLots : (usingForYou ? feedLots : lots)
   const { cols: colCount, narrow, phone, gutter, width } = useLayoutMedia()
   const cols = (tab === 'home' || tab === 'watchlist' || tab === 'following')
@@ -1568,22 +1570,6 @@ export default function App() {
             </div>
           </div>
         )}
-        {tab === 'home' && (usingForYou ? (feedLoading && !feedLots.length) : (lotsLoading && !lots.length)) && (
-          <div aria-busy="true" aria-label="Loading listings">
-            {false && !filtersActive(filters) && (
-              <div style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', gap: narrow ? 0 : 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, border: '1px solid #eee', maxWidth: '100%' }}>
-                <div style={{ width: narrow ? '100%' : 280, height: narrow ? 200 : 180, background: '#f0ebe6', flexShrink: 0 }} />
-                <div style={{ padding: narrow ? 16 : '20px 20px 20px 0', flex: 1 }}>
-                  <div style={{ height: 11, width: 80, background: '#eee', borderRadius: 6, marginBottom: 10 }} />
-                  <div style={{ height: 18, width: '70%', background: '#eee', borderRadius: 6 }} />
-                  <div style={{ height: 22, width: 90, background: '#eee', borderRadius: 6, marginTop: 10 }} />
-                </div>
-              </div>
-            )}
-            {/* Reserve grid space so swapping in real masonry cards does not push the hero, filters, or footer in the first viewport. */}
-            <div style={{ minHeight: narrow ? 560 : 640 }} aria-hidden="true" />
-          </div>
-        )}
         {tab === 'following' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#888', padding: 40, fontSize: 14 }}>Loading listings…</div>}
         {tab === 'following' && !user && !lotsLoading && (
           <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888' }}>
@@ -1611,7 +1597,7 @@ export default function App() {
           <EmptyState title="Your watchlist is quiet" body={user ? 'Tap the heart on something you like and it will land here.' : 'Sign in to save favorites to your watchlist.'} />
         )}
         {(tab === 'home' || tab === 'watchlist' || (tab === 'following' && user && browseLots.length > 0)) && (
-        <div className="market-grid-slot" ref={gridSlotRef} style={gridMinH ? { minHeight: gridMinH } : undefined}>
+        <div className="market-grid-slot" ref={gridSlotRef} aria-busy={gridLoading ? 'true' : undefined} style={gridLoading ? { minHeight: narrow ? 560 : 640 } : (gridMinH ? { minHeight: gridMinH } : undefined)}>
         <LotGrid cols={cols}>
               {(lot) => (
                 <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={openRelist} priority={tab === 'home' && filtersActive(filters) && browseLots[0] && browseLots[0].id === lot.id} />
