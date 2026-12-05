@@ -852,8 +852,9 @@ export default function App() {
     if (!token) { setShowAuth(true); return }
     const res = await apiFetch('/api/bids', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: lotId, amount }) })
     const data = await res.json()
-    setToast(data.error || 'Bid placed')
-    setTimeout(() => setToast(''), 2000)
+    const okMsg = data.my_bid_state === 'winning' ? "You're winning — your max is private" : (data.my_bid_state === 'outbid' ? "Outbid. The current bid is below your max." : 'Bid placed')
+    setToast(data.error || (data.extended ? okMsg + ' · Time extended' : okMsg))
+    setTimeout(() => setToast(''), 3200)
     if (!data.error) {
       apiFetch('/api/lots/' + encodeURIComponent(lotId), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.lot) setSelected(d.lot) }).catch(() => {})
       loadLots({ append: false })

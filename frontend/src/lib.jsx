@@ -777,7 +777,9 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
   const desktop = width >= 900
   const photoCount = lot ? lotImageList(lot.image_keys).length : 0
   useLockBody(!!lot)
-  useEffect(() => { setIdx(0) }, [lot && lot.id])
+  const [liveLot, setLiveLot] = useState(null)
+  const [bidHistory, setBidHistory] = useState([])
+  useEffect(() => { setIdx(0); setLiveLot(null); setBidHistory([]); setAmount('') }, [lot && lot.id])
   useEffect(() => {
     if (!lot || photoCount < 2) return
     const onKey = (e) => {
@@ -789,8 +791,38 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lot && lot.id, photoCount])
+  useEffect(() => {
+    if (!lot || lot.listing_type === 'fixed') return
+    let cancelled = false
+    let timer
+    const tick = async () => {
+      if (cancelled) return
+      if (typeof document !== 'undefined' && document.hidden) {
+        timer = setTimeout(tick, 5000)
+        return
+      }
+      try {
+        const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id), { headers: authHeaders() })
+        const d = await res.json()
+        if (!cancelled && d.lot) {
+          setLiveLot(d.lot)
+          if (d.bid_history) setBidHistory(d.bid_history)
+        }
+      } catch { /* keep last */ }
+      if (!cancelled) {
+        const ends = ((liveLot && liveLot.ends_at) || lot.ends_at || 0) * 1000
+        const delay = ends && ends - Date.now() < 5 * 60 * 1000 ? 5000 : 15000
+        timer = setTimeout(tick, delay)
+      }
+    }
+    tick()
+    const onVis = () => { if (!document.hidden) { clearTimeout(timer); tick() } }
+    document.addEventListener('visibilitychange', onVis)
+    return () => { cancelled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis) }
+  }, [lot && lot.id])
   if (!lot) return null
-  const active = lot.status === 'active' || !lot.status
+  const item = (liveLot && liveLot.id === lot.id) ? { ...lot, ...liveLot } : lot
+  const active = item.status === 'active' || !item.status
   const list = lotImageList(lot.image_keys)
   const prev = () => setIdx(i => (i - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1))
   const next = () => setIdx(i => (i + 1) % Math.max(list.length, 1))
@@ -852,10 +884,11 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
   const priceBlock = (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '8px 0 12px' }}>
       <div>
-        <div style={{ fontSize: 12, color: '#999' }}>{lot.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
-        <PriceView lot={lot} />
+        <div style={{ fontSize: 12, color: '#999' }}>{item.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
+        <PriceView lot={item} />
+        {item.listing_type !== 'fixed' && item.my_bid_state ? <div style={{ marginTop: 6 }}><BidStateBadge lot={item} /></div> : null}
       </div>
-      {lot.listing_type !== 'fixed' && active && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>}
+      {item.listing_type !== 'fixed' && active && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={item.ends_at} /></div>}
     </div>
   )
 
@@ -915,9 +948,9 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
           <b>Demo listing — not for sale.</b> This sample item is here so you can browse the catalog. You can message the demo seller, but you can't buy, bid, or make an offer.
         </div>
       )}
-      {lot.reserve_price > 0 && lot.listing_type !== 'fixed' && (
-        <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>
-          {lot.closed_reason === 'reserve_not_met' ? 'Ended: reserve not met' : (lot.current_bid >= lot.reserve_price && (lot.bid_count > 0 || lot.status === 'sold') ? 'Reserve met' : 'Reserve not yet met')}
+      {(item.has_reserve || item.closed_reason === 'reserve_not_met' || (item.listing_type !== 'fixed' && item.reserve_price > 0)) && (
+        <div className={'reserve-flag' + (item.reserve_met ? ' is-met' : '')} style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>
+          {item.closed_reason === 'reserve_not_met' ? 'Reserve not met' : (item.reserve_met ? 'Reserve met' : 'Reserve not met')}
         </div>
       )}
       {protectionBox}
@@ -984,15 +1017,49 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
           <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
         </div>
       ) : active && !lot.seller_is_demo && !lot.seller_away ? (
-        <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ width: '100%', marginBottom: 8, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
+        <div className="bid-panel" style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 12, color: '#5C4A3A', marginBottom: 6 }}>
+            Enter your maximum. We'll bid the minimum needed, up to that amount. Min bid {money(item.min_bid || item.current_bid)}.
+            {item.my_max ? ' Your max: ' + money(item.my_max) + '.' : ''}
+          </div>
+          <div className="bid-quick" style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+            {[0, 1, 2].map((n) => {
+              const inc = item.bid_increment || 100
+              const minB = item.min_bid || ((item.current_bid || 0) + inc)
+              const cents = minB + n * inc
+              return (
+                <button key={n} type="button" className="bid-quick-btn" onClick={() => onBid(lot.id, (cents / 100).toFixed(2))} style={{ flex: 1, minHeight: 40, padding: '8px 10px', background: '#fff', color: '#111', border: '1px solid #D7C0A6', borderRadius: 12, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                  +{n + 1} · {money(cents)}
+                </button>
+              )
+            })}
+          </div>
+          <button type="button" onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ width: '100%', marginBottom: 8, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Set max bid</button>
+        </div>
       ) : null)}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {active && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
+        {active && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your max bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
         <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
         {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
       </div>
     </div>
   )
+
+  const historyBlock = item.listing_type !== 'fixed' && (bidHistory.length > 0 || Number(item.bid_count) > 0) ? (
+    <section className="bid-history" style={{ margin: '0 0 16px' }} aria-labelledby="bid-history-heading">
+      <div id="bid-history-heading" style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Bid history{item.bid_count ? ' · ' + item.bid_count : ''}</div>
+      {bidHistory.length === 0 ? <div style={{ fontSize: 13, color: '#888' }}>No bids yet.</div> : (
+        <div style={{ border: '1px solid #eee', borderRadius: 12, overflow: 'hidden' }}>
+          {bidHistory.map((b, i) => (
+            <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '10px 12px', fontSize: 13, borderTop: i ? '1px solid #f0f0f0' : 'none', background: b.is_you ? '#FBF6EE' : (i % 2 ? '#fafafa' : '#fff') }}>
+              <span style={{ fontWeight: b.is_you ? 700 : 500 }}>{b.display_name}</span>
+              <span style={{ color: '#5C4A3A', whiteSpace: 'nowrap' }}>{money(b.amount)} · {new Date(b.created_at * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  ) : null
 
   const rails = (
     <div style={{ marginTop: desktop ? 28 : 20, paddingTop: 8, borderTop: '1px solid #eee' }}>
@@ -1007,6 +1074,7 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
       {priceBlock}
       {descriptionBlock}
       {detailsBlock}
+      {historyBlock}
       {sellerCard}
       {actions}
     </div>
@@ -1017,6 +1085,7 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
       {actions}
       {descriptionBlock}
       {detailsBlock}
+      {historyBlock}
       {sellerCard}
     </div>
   )
@@ -1040,6 +1109,12 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
 }
 
 
+export function BidStateBadge({ lot }) {
+  if (!lot || lot.listing_type === 'fixed' || !lot.my_bid_state) return null
+  const winning = lot.my_bid_state === 'winning'
+  return <span className={'lot-badge ' + (winning ? 'is-winning' : 'is-outbid')}>{winning ? "You're winning" : 'Outbid'}</span>
+}
+
 export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, pick, priority }) {
   const imgSrc = lotImageSrc(lot.image_keys, 0, { w: 400 })
   const isFixed = lot.listing_type === 'fixed'
@@ -1050,6 +1125,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         {isFixed
           ? <div className="lot-badge is-buynow" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Buy now</div>
           : <div className="lot-badge is-auction" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Auction</div>}
+        {lot.my_bid_state ? <div style={{ position: 'absolute', top: 36, left: 8 }}><BidStateBadge lot={lot} /></div> : null}
         {lotImageList(lot.image_keys).length > 1 && <div style={{ position: 'absolute', bottom: 8, right: 8, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>📷 {lotImageList(lot.image_keys).length}</div>}
         {!!lot.seller_away && <div style={{ position: 'absolute', bottom: 8, left: 8, background: '#f3effb', color: '#5b4a8a', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Seller away</div>}
         {pick && pick.selectable && <div style={{ position: 'absolute', top: 36, left: 8, width: 22, height: 22, borderRadius: 6, background: pick.selected ? '#111' : 'rgba(255,255,255,0.92)', color: '#fff', border: '2px solid #111', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700 }}>{pick.selected ? '✓' : ''}</div>}
@@ -1140,6 +1216,9 @@ export const NOTIF_PREF_LABELS = {
   auction_won: 'Auction won',
   auction_outbid: 'Outbid',
   auction_ended: 'Auction ended',
+  auction_winning: "You're winning",
+  auction_ending_soon: 'Auction ending soon',
+  auction_lost: 'Auction lost',
   new_message: 'New messages',
   claim_opened: 'Claims opened',
   claim_updated: 'Claim updates',
