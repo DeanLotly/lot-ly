@@ -1,4 +1,4 @@
-import { CATS, lotImageSrc, Countdown, PriceView, apiFetch, BidStateBadge } from './lib.jsx'
+import { CATS, lotImageSrc, Countdown, PriceView, apiFetch, BidStateBadge, itemPath, lotPhotoAlt } from './lib.jsx'
 import { useEffect, useRef, useState } from 'react'
 
 export const HEARTH_THEME = 'hearth'
@@ -336,21 +336,21 @@ export function HearthRail({ children }) {
 
 function RailCard({ lot, onOpen, watched, onWatch }) {
   return (
-    <div className="hearth-rail-card lot-card" onClick={() => onOpen(lot)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(lot) }}>
+    <div className="hearth-rail-card lot-card">
       <div className="hearth-rail-photo lot-photo">
-        <img src={lotImageSrc(lot.image_keys, 0, { w: 400 })} alt="" loading="lazy" decoding="async" />
+        <img src={lotImageSrc(lot.image_keys, 0, { w: 400 })} alt={lotPhotoAlt(lot, 0)} loading="lazy" decoding="async" />
         <span className={'lot-badge ' + (lot.listing_type === 'fixed' ? 'is-buynow' : 'is-auction')}>
           {lot.listing_type === 'fixed' ? 'Buy now' : 'Auction'}
         </span>
         {lot.my_bid_state ? <span style={{ position: 'absolute', top: 36, left: 8 }}><BidStateBadge lot={lot} /></span> : null}
         {onWatch && (
-          <button type="button" className={'watch-btn' + (watched ? ' is-on' : '')} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} onClick={(e) => { e.stopPropagation(); onWatch(lot.id) }}>
+          <button type="button" className={'watch-btn' + (watched ? ' is-on' : '')} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }}>
             {watched ? '♥' : '♡'}
           </button>
         )}
       </div>
       <div className="hearth-rail-meta">
-        <div className="lot-title">{lot.title}</div>
+        <div className="lot-title"><a href={itemPath(lot)} className="lot-card-open" onClick={(e) => { e.preventDefault(); onOpen(lot) }}>{lot.title}</a></div>
         <div className="hearth-rail-price"><PriceView lot={lot} compact />{lot.listing_type !== 'fixed' ? <span className="rail-count"><Countdown endsAt={lot.ends_at} /></span> : null}</div>
       </div>
     </div>

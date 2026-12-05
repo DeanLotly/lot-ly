@@ -530,7 +530,7 @@ export const CONDITION_OPTIONS = [
   ...CONDITIONS.map((c) => [c.id, c.label]),
 ]
 
-export { itemPath, shopPath, categoryPath, categoryFromSlug, matchesItemParam, isUnavailableLot, unavailableCopy }
+export { itemPath, shopPath, categoryPath, categoryFromSlug, matchesItemParam, isUnavailableLot, unavailableCopy, lotPhotoAlt, groupNotifications }
 
 export function parsePath(pathname, search) {
   const path = (pathname || '/').replace(/\/+$/, '') || '/'
@@ -1125,14 +1125,14 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             {seller.is_demo ? <DemoBadge /> : null}
             {seller.away ? <span style={{ fontSize: 11, fontWeight: 700, color: '#8a5a10', background: '#fff4d6', borderRadius: 999, padding: '2px 8px' }}>Away</span> : null}
           </div>
-          {seller.username ? <div style={{ color: '#666', fontSize: 14, marginTop: 2 }}>@{seller.username}</div> : null}
+          {seller.username ? <div style={{ color: '#5C4A3A', fontSize: 14, marginTop: 2 }}>@{seller.username}</div> : null}
           <div className="shop-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', marginTop: 8, fontSize: 13, color: '#555', minHeight: 40 }}>
             {metaBits.map((bit) => <span key={bit}>{bit}</span>)}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', marginTop: 8, fontSize: 14 }}>
             {seller.rating_count > 0
               ? <span><StarRating value={seller.rating_avg} size={14} /> {Number(seller.rating_avg).toFixed(1)} ({seller.rating_count})</span>
-              : <span style={{ color: '#888' }}>No reviews yet</span>}
+              : <span style={{ color: '#5C4A3A' }}>No reviews yet</span>}
             <span>{sold} sold</span>
             <span>{seller.follower_count || 0} follower{(seller.follower_count || 0) === 1 ? '' : 's'}</span>
             {data.active_count != null ? <span>{data.active_count} listed</span> : null}
@@ -1705,7 +1705,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
   const imgSrc = lotImageSrc(lot.image_keys, 0, { w: 400 })
   const isFixed = lot.listing_type === 'fixed'
   return (
-    <div className="lot-card" role="link" tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick && onClick(e) } }} style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+    <div className="lot-card" style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
       <div className="lot-photo" style={{ aspectRatio: String(lotCardAspect(lot)), background: '#f0ebe6', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
         <img src={imgSrc} alt={lotPhotoAlt(lot, 0)} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', maxWidth: '100%', display: 'block' }} />
         {isFixed
@@ -1716,12 +1716,12 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         {!!lot.seller_away && <div style={{ position: 'absolute', bottom: 8, left: 8, background: '#f3effb', color: '#5b4a8a', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Seller away</div>}
         {pick && pick.selectable && <div style={{ position: 'absolute', top: 36, left: 8, width: 22, height: 22, borderRadius: 6, background: pick.selected ? '#111' : 'rgba(255,255,255,0.92)', color: '#fff', border: '2px solid #111', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700 }}>{pick.selected ? '✓' : ''}</div>}
         {!!lot.seller_is_demo && <div className="badge-demo" style={{ position: 'absolute', top: 8, left: 88, background: '#efe6d0', color: '#6a5416', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Demo</div>}
-        <button className={'watch-btn' + (watched ? ' is-on' : '')} onClick={e => { e.stopPropagation(); onWatch(lot.id) }} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: 18, minWidth: 36, minHeight: 36, padding: '0 8px', fontSize: 15, cursor: 'pointer' }}>
+        <button type="button" className={'watch-btn' + (watched ? ' is-on' : '')} onClick={e => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} style={{ position: 'absolute', top: 8, right: 8, zIndex: 2, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: 18, minWidth: 36, minHeight: 36, padding: '0 8px', fontSize: 15, cursor: 'pointer' }}>
           {watched ? '♥' : '♡'}{Number(lot.favorite_count) > 0 ? <span style={{ fontSize: 10, marginLeft: 3, color: '#666' }}>{lot.favorite_count}</span> : null}
         </button>
       </div>
       <div style={{ padding: '10px 10px 12px', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-        <div className="lot-title" style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, minHeight: '2.6em', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{lot.title}</div>
+        <div className="lot-title" style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, minHeight: '2.6em', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}><a href={itemPath(lot)} className="lot-card-open" onClick={(e) => { e.preventDefault(); onClick && onClick(e) }}>{lot.title}</a></div>
         <div className="lot-meta" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 3, minHeight: '1.2em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {[lot.brand, lot.size, lot.condition && lot.condition.replace(/-/g, ' ')].filter(Boolean).join(' · ')}
         </div>
@@ -1735,7 +1735,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
           <div className="feed-explain">{lot.feed_explain.reasons.join(' · ')}</div>
         )}
         {canRelist && (
-          <button onClick={e => { e.stopPropagation(); onRelist && onRelist(lot) }} style={{ marginTop: 8, width: '100%', padding: '8px 10px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Relist</button>
+          <button type="button" className="relist-btn" onClick={e => { e.preventDefault(); e.stopPropagation(); onRelist && onRelist(lot) }} style={{ marginTop: 8, width: '100%', padding: '8px 10px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', position: 'relative', zIndex: 2 }}>Relist</button>
         )}
       </div>
     </div>

@@ -1247,3 +1247,25 @@
   color: var(--footer-link-on-dark);
   margin: 0 0 10px;
 }
+
+
+[data-theme="hearth"] .lot-card,
+[data-theme="hearth"] .hearth-rail-card { position: relative; }
+[data-theme="hearth"] a.lot-card-open {
+  color: inherit;
+  text-decoration: none;
+}
+[data-theme="hearth"] a.lot-card-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+[data-theme="hearth"] .lot-card .watch-btn,
+[data-theme="hearth"] .hearth-rail-card .watch-btn,
+[data-theme="hearth"] .lot-card .relist-btn { z-index: 2; }
+[data-theme="hearth"] .lot-card:has(.lot-card-open:focus-visible),
+[data-theme="hearth"] .hearth-rail-card:has(.lot-card-open:focus-visible) {
+  outline: 3px solid var(--terracotta);
+  outline-offset: 3px;
+}

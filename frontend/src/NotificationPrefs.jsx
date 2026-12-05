@@ -18,8 +18,8 @@ export default function NotificationPrefs() {
       else setData({
         matrix: d.matrix || defaultMatrix(),
         quiet_hours: d.quiet_hours || { ...DEFAULT_QUIET },
-        categories: d.categories || NOTIFY_CATEGORIES,
-        channels: d.channels || CHANNELS,
+        categories: (d.categories && d.categories.length) ? d.categories : NOTIFY_CATEGORIES,
+        channels: (d.channels && d.channels.length) ? d.channels : CHANNELS,
       })
     }).catch(() => setErr('Could not load notification preferences'))
   }, [])

@@ -1308,7 +1308,7 @@ export function NotificationsPage({ items, loaded, hasMore, loadingMore, onOpen,
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <div style={{ fontSize: 16, fontWeight: 700 }}>Notifications</div>
+        <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Notifications</h1>
         {unread > 0 && <button type="button" onClick={onMarkAll} style={{ background: '#fff', border: '1px solid #ddd', borderRadius: 10, padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Mark all read</button>}
       </div>
       <NotificationList items={items} loaded={loaded} onOpen={onOpen} />
