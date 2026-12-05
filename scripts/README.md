@@ -24,3 +24,30 @@ To remove the seed later:
 DELETE FROM lots WHERE seller_id IN (SELECT id FROM users WHERE is_demo = 1);
 DELETE FROM users WHERE is_demo = 1 AND id != 'demo';
 ```
+
+
+## `smoke.mjs`
+
+Post-deploy (and pre-deploy) smoke test. Loads the site in headless Chromium at desktop and mobile, asserts the home page renders listing cards with no console errors or uncaught exceptions, opens a listing, and checks key API endpoints.
+
+```sh
+# After every site or API deploy (production):
+node scripts/smoke.mjs
+
+# Before every deploy, against a local production build:
+cd frontend && npm run build && npx vite preview --host 127.0.0.1 --port 4173
+node scripts/smoke.mjs --base http://127.0.0.1:4173
+```
+
+Requires `playwright-core` (or `playwright`) on `NODE_PATH` and a Chrome/Chromium binary (`CHROME_PATH`, or `/usr/bin/google-chrome`).
+
+Exit code 1 on failure. If a production smoke fails after a deploy, immediately roll back:
+
+```sh
+# Site worker
+wrangler rollback --name yellow-scene-5a2b -y -m "smoke failed"
+# API worker
+wrangler rollback --name lot-ly-api -y -m "smoke failed"
+```
+
+Then fix and redeploy, running this script again before and after.
