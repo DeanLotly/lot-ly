@@ -131,7 +131,7 @@ export const computeOverview = async (env, { from, to, prev_from, prev_to, inclu
 
   const usersSql = `SELECT COUNT(*) AS n FROM users u WHERE u.created_at >= ? AND u.created_at < ? AND NOT ${xu("u")}`;
   const newLotsSql = `SELECT COUNT(*) AS n FROM lots l JOIN users su ON su.id = l.seller_id
-     WHERE l.created_at >= ? AND l.created_at < ? AND l.status NOT IN ('deleted', 'draft') AND NOT ${xl("l", "su")}`;
+     WHERE l.created_at >= ? AND l.created_at < ? AND l.status NOT IN ('deleted', 'draft', 'scheduled') AND NOT ${xl("l", "su")}`;
   const activeSql = `SELECT COUNT(*) AS n FROM lots l JOIN users su ON su.id = l.seller_id
      WHERE l.status = 'active' AND NOT ${xl("l", "su")}`;
   const offersSql = `SELECT COUNT(*) AS made,
@@ -198,7 +198,7 @@ export const computeOverview = async (env, { from, to, prev_from, prev_to, inclu
      GROUP BY day`;
   const dailyListingsSql = `SELECT ${dayExpr("l.created_at")} AS day, COUNT(*) AS listings
      FROM lots l JOIN users su ON su.id = l.seller_id
-     WHERE l.created_at >= ? AND l.created_at < ? AND l.status NOT IN ('deleted', 'draft') AND NOT ${xl("l", "su")}
+     WHERE l.created_at >= ? AND l.created_at < ? AND l.status NOT IN ('deleted', 'draft', 'scheduled') AND NOT ${xl("l", "su")}
      GROUP BY day`;
 
   const catSql = `SELECT COALESCE(NULLIF(l.category, ''), 'Uncategorized') AS category,
@@ -372,7 +372,7 @@ export const rollupDay = async (env, dayStart, includeDemo) => {
   const gmv = await first(env, `SELECT COALESCE(SUM(o.amount), 0) AS v ${orderJoin} AND o.status = 'confirmed' AND o.confirmed_at >= ? AND o.confirmed_at < ?`, [from, to]);
   const orders = await first(env, `SELECT COUNT(*) AS v ${orderJoin} AND o.created_at >= ? AND o.created_at < ?`, [from, to]);
   const signups = await first(env, `SELECT COUNT(*) AS v FROM users u WHERE u.created_at >= ? AND u.created_at < ? AND NOT ${xu}`, [from, to]);
-  const listings = await first(env, `SELECT COUNT(*) AS v FROM lots l JOIN users su ON su.id = l.seller_id WHERE l.created_at >= ? AND l.created_at < ? AND l.status NOT IN ('deleted', 'draft') AND NOT ${xl}`, [from, to]);
+  const listings = await first(env, `SELECT COUNT(*) AS v FROM lots l JOIN users su ON su.id = l.seller_id WHERE l.created_at >= ? AND l.created_at < ? AND l.status NOT IN ('deleted', 'draft', 'scheduled') AND NOT ${xl}`, [from, to]);
   const views = await first(env, `SELECT COUNT(*) AS v FROM analytics_events e LEFT JOIN lots l ON l.id = e.lot_id LEFT JOIN users su ON su.id = l.seller_id WHERE e.name = '${EVENT_VIEW}' AND e.created_at >= ? AND e.created_at < ? AND (e.lot_id IS NULL OR NOT ${xl})`, [from, to]);
   const active = await first(env, `SELECT COUNT(*) AS v FROM lots l JOIN users su ON su.id = l.seller_id WHERE l.status = 'active' AND NOT ${xl}`);
   const tickets = await first(env, `SELECT COUNT(*) AS v FROM support_tickets t JOIN users u ON u.id = t.user_id WHERE ${OPEN_TICKETS} AND NOT ${xu}`);

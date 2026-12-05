@@ -264,7 +264,7 @@ export const loadAccountLimits = async (env, userId, now) => {
   const sales = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'confirmed'").bind(userId).first();
   const completed = Number(sales && sales.n) || 0;
   const limited = isNewAccountLimited(user, completed, now);
-  const listings = await env.DB.prepare("SELECT COUNT(*) AS n FROM lots WHERE seller_id = ? AND status = 'active'").bind(userId).first();
+  const listings = await env.DB.prepare("SELECT COUNT(*) AS n FROM lots WHERE seller_id = ? AND status IN ('active', 'scheduled')").bind(userId).first();
   const day = startOfUtcDay(now);
   const chats = await env.DB.prepare(
     `SELECT COUNT(*) AS n FROM messages m

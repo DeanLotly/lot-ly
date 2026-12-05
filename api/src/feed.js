@@ -383,6 +383,7 @@ export const loadFeedCandidates = async (env, userId, now, { followed = [], filt
   const favSelect = ", EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited";
   const { results } = await env.DB.prepare(
     `SELECT l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_width, l.image_height, l.status, l.views, l.created_at, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from,
+            (SELECT COALESCE(SUM(r.quantity), 0) FROM reservations r WHERE r.lot_id = l.id AND r.status = 'active' AND r.expires_at > CAST(strftime('%s','now') AS INTEGER)) AS held_units,
             u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
             0 AS seller_away, NULL AS seller_away_until,
             u.bundle_tiers AS seller_bundle_tiers,

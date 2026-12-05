@@ -4,7 +4,7 @@ import { similarSold, priceSuggestion } from "./pricing.js";
 import { claimBuyItNow } from "./buy-it-now.js";
 import { priceNudgesFor, salesBreakdown, forgetInsights, watchersToNotify } from "./insights.js";
 import { sellFromStock, pickStock, resolveStockInput, stockWriteStatements, loadVariants, loadVariantsFor, publicVariant, decrementStatement, stockLineStatement, afterSaleStatements } from "./stock.js";
-import { variantLabel, lineLabel, parseDims, isStocked, normSize } from "../../shared/variants.js";
+import { variantLabel, lineLabel, parseDims, isStocked, normSize, MAX_BUY_QTY } from "../../shared/variants.js";
 import { parseBuyNow, parseOfferRules, offerDecision, bundleOfferRules, AUTO_DECLINE_MESSAGE, buyNowAvailable } from "../../shared/negotiate.js";
 import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel.js";
 import { parseStoredPrefs, applyPrefPatch, channelEnabled, isLockedType, NOTIFY_CATEGORIES, CHANNELS, normalizeImageAlts } from "../../shared/notify-prefs.js";
@@ -22,6 +22,9 @@ import {
   notifyEndingSoon, leadingBidderForClose, minNextBid, bidIncrement,
 } from "./auction.js";
 import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
+import { RESERVE_HOURS, RESERVED_MSG, NOT_RESERVED_BY_OTHERS_SQL, reservationBlock, reservationView, completeReservation, createReservation, releaseReservation, sweepExpired, activeReservations, publicReservation, MAX_ACTIVE_PER_SELLER } from "./reservations.js";
+import { parseGoLive, MAX_SCHEDULED_PER_SELLER, formatInZone } from "../../shared/schedule.js";
+import { SUB_RATINGS, parseSubRatings, subRatingSummary } from "../../shared/ratings.js";
 import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
 import {
   scanMessage, scanListing, publicizeMessageRow, prohibitedBlockMessage, PROHIBITED_HELP,
@@ -242,6 +245,7 @@ const createOrder = async (env, now, { lot, buyerId, amount, source, id, status,
     ...(card ? [cardOrderSql(env, orderId, now)] : []),
   ]);
   forgetInsights(lot.seller_id);
+  await completeReservation(env, now, lot.id, buyerId);
   try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lot.id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   return { id: orderId, amount, fee, shipping: ship.cents, shipping_type: ship.type, total, status: st, checkout_completed_at: checked };
 };
@@ -262,6 +266,7 @@ const createStockOrder = async (env, now, { lot, variant = null, qty = 1, unit, 
   });
   if (!r.ok) return null;
   forgetInsights(lot.seller_id);
+  await completeReservation(env, now, lot.id, buyerId);
   try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lot.id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   const label = variant ? variantLabel(lot.variant_dims, variant) : null;
   return {
@@ -479,6 +484,67 @@ const closeOneAuction = async (env, now, lot) => {
   return { id: lot.id, outcome: "sold", order_id: order && order.id };
 };
 
+/** Feature 42(c): what a listing triggers when it becomes visible: saved-search matches (follower notices follow in the maintenance pass). */
+const alertsForNewListing = async (env, now, lot) => {
+  try {
+    if (parseDims(lot.variant_dims)) {
+      const { results } = await env.DB.prepare("SELECT size FROM lot_variants WHERE lot_id = ? AND quantity > 0 AND size IS NOT NULL").bind(lot.id).all();
+      lot.variant_sizes = (results || []).map((r) => r.size);
+    }
+    await notifySavedSearchMatches(env, now, lot);
+  } catch (_e) { /* alerts are best-effort */ }
+};
+
+/** Make one scheduled listing live: active, "new" as of now, the auction clock (or 90 days) starts now. Returns false if it was not scheduled any more. */
+const goLiveLot = async (env, now, lot, { manual = false } = {}) => {
+  const span = Math.max(3600, (Number(lot.ends_at) || 0) - (Number(lot.scheduled_at) || now));
+  const ends = now + span;
+  const r = await env.DB.prepare("UPDATE lots SET status = 'active', created_at = ?, ends_at = ?, original_ends_at = ? WHERE id = ? AND status = 'scheduled'").bind(now, ends, ends, lot.id).run();
+  if (!r.meta || !r.meta.changes) return false;
+  const live = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
+  if (live) await alertsForNewListing(env, now, live);
+  if (!manual) {
+    await notify(env, now, {
+      userId: lot.seller_id, type: "listing_live",
+      title: "Your scheduled listing is live", body: `${lot.title || "Your listing"} just went live.`,
+      link: "/item/" + encodeURIComponent(lot.id), entityType: "lot", entityId: lot.id, eventKey: `listing_live:${lot.id}`,
+    });
+  }
+  return true;
+};
+
+/** Cron (every minute): activate scheduled listings that are due, then tell followers. One indexed query when nothing is due. */
+const activateScheduledListings = async (env, now) => {
+  const { results } = await env.DB.prepare("SELECT * FROM lots WHERE status = 'scheduled' AND scheduled_at <= ? ORDER BY scheduled_at ASC LIMIT 50").bind(now).all();
+  let n = 0;
+  for (const lot of results || []) { if (await goLiveLot(env, now, lot)) n += 1; }
+  if (n) { try { await notifyFollowersOfNewListings(env, now, notify); } catch (_e) { /* follower notices are best-effort */ } }
+  return n;
+};
+
+/** Cron (every minute): end lapsed reservations and tell both sides. */
+const expireDueReservations = async (env, now) => {
+  const gone = await sweepExpired(env, now);
+  for (const r of gone) {
+    const lot = await env.DB.prepare("SELECT id, title FROM lots WHERE id = ?").bind(r.lot_id).first();
+    const title = (lot && lot.title) || "the listing";
+    await notify(env, now, {
+      userId: r.buyer_id, type: "reservation_ended", title: "Your reservation ended",
+      body: `The hold on ${title} has ended. It's open to everyone again, so buy it now if you still want it.`,
+      link: "/item/" + encodeURIComponent(r.lot_id), entityType: "reservation", entityId: r.id, eventKey: `reservation_ended:${r.id}`,
+    });
+    await notify(env, now, {
+      userId: r.seller_id, type: "reservation_ended", title: "A reservation ended",
+      body: `${title} wasn't bought in time and is available to everyone again.`,
+      link: "/item/" + encodeURIComponent(r.lot_id), entityType: "reservation", entityId: r.id + ":seller", eventKey: `reservation_ended:${r.id}:seller`,
+    });
+    try {
+      await postThreadEvent(env, { id: `msg_resv_exp_${r.id}`, lotId: r.lot_id, fromUser: r.seller_id, toUser: r.buyer_id, kind: "system", now, body: "The reservation ended. The listing is available to everyone again." });
+    } catch (_e) { /* best-effort */ }
+  }
+  return gone.length;
+};
+
 const closeExpiredAuctions = async (env, now) => {
   const { results } = await env.DB.prepare(
     `SELECT l.* FROM lots l
@@ -527,6 +593,7 @@ const computeSellerBadges = async (env, now) => {
       seller_rating_avg = (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL),
       seller_rating_count = (SELECT COUNT(*) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL)
   `).run();
+  try { await env.DB.prepare(`UPDATE users SET ${SUB_RATING_SET} WHERE id IN (SELECT DISTINCT reviewee_id FROM reviews WHERE rating_item IS NOT NULL OR rating_shipping IS NOT NULL OR rating_comms IS NOT NULL) OR COALESCE(sub_item_n, 0) + COALESCE(sub_ship_n, 0) + COALESCE(sub_comm_n, 0) > 0`).run(); } catch (_e) { /* best-effort */ }
   await env.DB.prepare(`
     UPDATE users SET badge_top_rated = CASE
       WHEN COALESCE(seller_rating_count, 0) >= 10 AND COALESCE(seller_rating_avg, 0) >= 4.8 THEN 1 ELSE 0 END
@@ -809,7 +876,7 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
           const stockLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(offer.lot_id).first();
           if (stockLot && isStocked(stockLot)) {
             // Feature 41: an offer buys one unit (of the offer's variant). The listing price is never touched.
-            const pick = await pickStock(env, stockLot, offer.variant_id, 1, { single: true });
+            const pick = await pickStock(env, stockLot, offer.variant_id, 1, { single: true, buyerId: offer.buyer_id, now });
             if (pick.error) return { fail: { body: { error: pick.code === "out_of_stock" ? "That option has sold out" : pick.error, code: pick.code }, status: 409 } };
             const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
             if (!accepted.meta.changes) return { fail: { body: { error: "This offer was already updated" }, status: 409 } };
@@ -822,8 +889,12 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
             await afterStockSale(env, now, lot);
           } else {
             if (offer.lot_status !== "active") return { fail: { body: { error: "Lot is no longer available" }, status: 409 } };
-            const sold = await env.DB.prepare("UPDATE lots SET status = 'sold', current_bid = ? WHERE id = ? AND status = 'active'").bind(offer.amount, offer.lot_id).run();
-            if (!sold.meta.changes) return { fail: { body: { error: "Lot is no longer available" }, status: 409 } };
+            const sold = await env.DB.prepare(`UPDATE lots SET status = 'sold', current_bid = ? WHERE id = ? AND status = 'active' AND ${NOT_RESERVED_BY_OTHERS_SQL}`).bind(offer.amount, offer.lot_id, now, offer.buyer_id).run();
+            if (!sold.meta.changes) {
+              const held = await env.DB.prepare("SELECT 1 AS x FROM reservations WHERE lot_id = ? AND status = 'active' AND expires_at > ? AND buyer_id != ?").bind(offer.lot_id, now, offer.buyer_id).first();
+              if (held) return { fail: { body: { error: "This listing is reserved for another buyer. Release the reservation first, or wait for it to end.", code: "reserved" }, status: 409 } };
+              return { fail: { body: { error: "Lot is no longer available" }, status: 409 } };
+            }
             const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
             if (!accepted.meta.changes) {
               await env.DB.prepare("UPDATE lots SET status = 'active', current_bid = ? WHERE id = ? AND status = 'sold'").bind(offer.list_price, offer.lot_id).run();
@@ -1211,11 +1282,16 @@ const bundleQuote = async (env, now, buyerId, body) => {
     if (l.listing_type !== "fixed") return { error: `${l.title} is an auction and can't be bundled`, status: 400, lot_id: l.id, unavailable_ids: [l.id] };
     if (l.status !== "active") return { error: `${l.title} is no longer available`, status: 409, lot_id: l.id, unavailable_ids: [l.id] };
     l._unit = Number(l.current_bid) || 0;
+    if (!isStocked(l)) {
+      // Feature 42: a listing held for another buyer can't be bundled.
+      const held = await reservationBlock(env, l, buyerId, now);
+      if (held) return { error: `${l.title} is reserved for another buyer`, code: "reserved", status: 409, lot_id: l.id, unavailable_ids: [l.id] };
+    }
     if (isStocked(l)) {
       // Feature 41: one unit of each stocked listing; variation listings need the chosen variant.
-      const pick = await pickStock(env, l, picked[l.id], 1, { single: true });
+      const pick = await pickStock(env, l, picked[l.id], 1, { single: true, buyerId, now });
       if (pick.error) {
-        const msg = pick.code === "variant_required" ? `Choose an option for ${l.title}` : `${l.title}${pick.label ? ` (${pick.label})` : ""} is sold out`;
+        const msg = pick.code === "variant_required" ? `Choose an option for ${l.title}` : pick.code === "reserved" ? `${l.title} is reserved for another buyer` : `${l.title}${pick.label ? ` (${pick.label})` : ""} is sold out`;
         return { error: msg, code: pick.code, status: pick.code === "variant_required" ? 400 : 409, lot_id: l.id, unavailable_ids: pick.code === "variant_required" ? [] : [l.id] };
       }
       l._variant = pick.variant;
@@ -1264,7 +1340,7 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
     if (isStocked(l)) {
       // Feature 41: guarded decrement, then the line only if it changed a row (stock.js), then keep totals in step.
       const itemId = crypto.randomUUID();
-      stmts.push(decrementStatement(env, { lot: l, variant: l._variant || null, qty: 1, price: l.current_bid }));
+      stmts.push(decrementStatement(env, { lot: l, variant: l._variant || null, qty: 1, price: l.current_bid, buyerId, now }));
       stmts.push(stockLineStatement(env, { itemId, orderId, lot: l, variant: l._variant || null, qty: 1, unit: l._unit, position: i, now }));
       stmts.push(...afterSaleStatements(env, { lot: l, variant: l._variant || null, qty: 1, itemId }));
       return;
@@ -1273,8 +1349,9 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
     stmts.push(env.DB.prepare(
       `INSERT INTO order_items (id, order_id, lot_id, price, position, title, image_keys, created_at)
        SELECT ?, ?, l.id, l.current_bid, ?, l.title, l.image_keys, ? FROM lots l
-       WHERE l.id = ? AND l.status = 'active' AND l.listing_type = 'fixed' AND l.seller_id = ? AND l.current_bid = ?`
-    ).bind(crypto.randomUUID(), orderId, i, now, l.id, seller.id, l.current_bid));
+       WHERE l.id = ? AND l.status = 'active' AND l.listing_type = 'fixed' AND l.seller_id = ? AND l.current_bid = ?
+         AND NOT EXISTS (SELECT 1 FROM reservations r WHERE r.lot_id = l.id AND r.status = 'active' AND r.expires_at > ? AND r.buyer_id != ?)`
+    ).bind(crypto.randomUUID(), orderId, i, now, l.id, seller.id, l.current_bid, now, buyerId));
   });
   // Guard: if any lot was sold/changed meanwhile, this violates NOT NULL and aborts + rolls back the whole batch.
   stmts.push(env.DB.prepare(
@@ -1290,6 +1367,7 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
     throw e;
   }
   forgetInsights(seller.id);
+  for (const l of lots) await completeReservation(env, now, l.id, buyerId);
   try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lots[0] && lots[0].id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   return { id: orderId };
 };
@@ -1379,9 +1457,12 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
 const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
-          (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
+          (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count,
+          (SELECT COALESCE(SUM(r.quantity), 0) FROM reservations r WHERE r.lot_id = l.id AND r.status = 'active' AND r.expires_at > CAST(strftime('%s','now') AS INTEGER)) AS held_units`;
 
 const LOT_SELECT = `l.*, ${SELLER_SELECT},
+          (SELECT COALESCE(SUM(r.quantity), 0) FROM reservations r WHERE r.lot_id = l.id AND r.status = 'active' AND r.expires_at > CAST(strftime('%s','now') AS INTEGER)) AS held_units,
+          u.sub_item_avg AS seller_sub_item_avg, u.sub_item_n AS seller_sub_item_n, u.sub_ship_avg AS seller_sub_ship_avg, u.sub_ship_n AS seller_sub_ship_n, u.sub_comm_avg AS seller_sub_comm_avg, u.sub_comm_n AS seller_sub_comm_n,
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
 
@@ -1397,7 +1478,10 @@ const ratingSummary = async (env, userId) => {
       AVG(CASE WHEN role = 'seller' THEN rating END) AS buyer_avg,
       COUNT(CASE WHEN role = 'seller' THEN 1 END) AS buyer_count,
       AVG(rating) AS avg,
-      COUNT(*) AS count
+      COUNT(*) AS count,
+      AVG(CASE WHEN role = 'buyer' THEN rating_item END) AS sub_item_avg, COUNT(CASE WHEN role = 'buyer' THEN rating_item END) AS sub_item_n,
+      AVG(CASE WHEN role = 'buyer' THEN rating_shipping END) AS sub_ship_avg, COUNT(CASE WHEN role = 'buyer' THEN rating_shipping END) AS sub_ship_n,
+      AVG(CASE WHEN role = 'buyer' THEN rating_comms END) AS sub_comm_avg, COUNT(CASE WHEN role = 'buyer' THEN rating_comms END) AS sub_comm_n
     FROM reviews WHERE reviewee_id = ? AND hidden_at IS NULL
   `).bind(userId).first();
   const num = (v) => (v == null ? null : Math.round(Number(v) * 10) / 10);
@@ -1408,14 +1492,28 @@ const ratingSummary = async (env, userId) => {
     buyer_rating_count: (row && row.buyer_count) || 0,
     overall_avg: num(row && row.avg),
     overall_count: (row && row.count) || 0,
+    // Feature 42: averages for item as described, shipping speed and communication, once there are 3+ of each.
+    sub_ratings: row ? subRatingSummary(row) : [],
   };
+};
+
+/** Feature 42: keep the per-seller sub-rating averages (used on item pages) in step with their visible buyer reviews. */
+const SUB_RATING_SET = `
+  sub_item_avg = (SELECT AVG(r.rating_item) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL),
+  sub_item_n = (SELECT COUNT(r.rating_item) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL),
+  sub_ship_avg = (SELECT AVG(r.rating_shipping) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL),
+  sub_ship_n = (SELECT COUNT(r.rating_shipping) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL),
+  sub_comm_avg = (SELECT AVG(r.rating_comms) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL),
+  sub_comm_n = (SELECT COUNT(r.rating_comms) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL)`;
+const refreshSubRatings = async (env, userId) => {
+  try { await env.DB.prepare(`UPDATE users SET ${SUB_RATING_SET} WHERE id = ?`).bind(userId).run(); } catch (_e) { /* columns arrive with migration 0040 */ }
 };
 
 const attachReviews = async (env, now, orders, userId) => {
   if (!orders.length) return orders;
   const ids = orders.map((o) => o.id);
   const ph = ids.map(() => "?").join(",");
-  const { results } = await env.DB.prepare(`SELECT id, order_id, reviewer_id, reviewee_id, role, rating, body, created_at FROM reviews WHERE order_id IN (${ph})`).bind(...ids).all();
+  const { results } = await env.DB.prepare(`SELECT id, order_id, reviewer_id, reviewee_id, role, rating, rating_item, rating_shipping, rating_comms, body, created_at FROM reviews WHERE order_id IN (${ph})`).bind(...ids).all();
   const byOrder = {};
   for (const r of results) (byOrder[r.order_id] ||= []).push(r);
   return orders.map((o) => {
@@ -1596,6 +1694,9 @@ export default {
     const at = new Date(Number(_event && _event.scheduledTime) || Date.now());
     const minute = at.getUTCMinutes();
     try {
+      // Feature 42: both are one small indexed query when nothing is due.
+      try { await activateScheduledListings(env, now); } catch (_e) { /* retried next minute */ }
+      try { await expireDueReservations(env, now); } catch (_e) { /* retried next minute */ }
       if (minute % 10 !== 0) {
         await closeExpiredAuctions(env, now);
       } else {
@@ -1630,10 +1731,12 @@ const handleRequest = async (request, env, ctx) => {
     const PUBLIC_CATALOG_CACHE = { "Cache-Control": "public, max-age=45, s-maxage=45, stale-while-revalidate=180" };
     const isAnonymousRequest = !request.headers.get("Authorization");
     const catalogCacheHeaders = () => (isAnonymousRequest ? PUBLIC_CATALOG_CACHE : { "Cache-Control": "private, no-store" });
+    // `fresh` asks for a current copy: skip the shared edge cache and don't store the answer in it.
+    const wantsFresh = url.searchParams.has("fresh");
     const cachePublicJson = async (payload) => {
-      const headers = catalogCacheHeaders();
+      const headers = wantsFresh ? { "Cache-Control": "private, no-store" } : catalogCacheHeaders();
       const res = json(payload, 200, headers);
-      if (isAnonymousRequest && url.searchParams.get("following") !== "1") {
+      if (isAnonymousRequest && !wantsFresh && url.searchParams.get("following") !== "1") {
         try {
           const cache = caches.default;
           const key = new Request(new URL(request.url), { method: "GET" });
@@ -1643,7 +1746,7 @@ const handleRequest = async (request, env, ctx) => {
       return res;
     };
     const matchPublicCatalog = async () => {
-      if (!isAnonymousRequest || url.searchParams.get("following") === "1") return null;
+      if (!isAnonymousRequest || wantsFresh || url.searchParams.get("following") === "1") return null;
       try { return await caches.default.match(new Request(new URL(request.url), { method: "GET" })); }
       catch (_e) { return null; }
     };
@@ -2235,7 +2338,7 @@ const handleRequest = async (request, env, ctx) => {
       if (!showDemo(env) && lot.seller_is_demo) return json({ error: "Listing not found" }, 404);
       if (viewer && await blockedPair(env, viewer, lot.seller_id)) return json({ error: "Listing not found" }, 404);
       const isOwnerOrAdmin = viewer === lot.seller_id || !!(viewer && await isAdmin(viewer));
-      if (lot.status === "draft" && !isOwnerOrAdmin) return json({ error: "Listing not found" }, 404);
+      if ((lot.status === "draft" || lot.status === "scheduled") && !isOwnerOrAdmin) return json({ error: "Listing not found" }, 404);
       if ((lot.status === "deleted" || lot.status === "hidden") && !isOwnerOrAdmin) {
         const rel = await relatedLots(env, lot, viewer);
         return json({
@@ -2281,10 +2384,20 @@ const handleRequest = async (request, env, ctx) => {
         ).bind(lot.id).all();
         bid_history = shapeBidHistory(bidRows, { viewerId: viewer, sellerId: lot.seller_id });
       } catch (_e) { bid_history = []; }
+      let variantRows = [];
       if (parseDims(lot.variant_dims)) {
-        try { lot.variants = (await loadVariants(env, lot.id)).map(publicVariant); } catch (_e) { lot.variants = []; }
+        try { variantRows = await loadVariants(env, lot.id); } catch (_e) { variantRows = []; }
       }
+      // Feature 42: who is holding what. Variants carry the units held for someone else, from this viewer's side.
+      let resv = null;
+      if (lot.status === "active" && lot.listing_type === "fixed") {
+        try { resv = await reservationView(env, lot, variantRows, viewer, now); } catch (_e) { resv = null; }
+      }
+      if (variantRows.length) lot.variants = variantRows.map((v) => ({ ...publicVariant(v), held: v.held || 0 }));
       const presented = publicizeLot(lot, viewer);
+      if (resv) { presented.reserved = resv.reserved; presented.reservation = { held_others: resv.held_others, mine: resv.mine, reservations: resv.reservations }; }
+      presented.seller_sub_ratings = subRatingSummary({ sub_item_avg: lot.seller_sub_item_avg, sub_item_n: lot.seller_sub_item_n, sub_ship_avg: lot.seller_sub_ship_avg, sub_ship_n: lot.seller_sub_ship_n, sub_comm_avg: lot.seller_sub_comm_avg, sub_comm_n: lot.seller_sub_comm_n });
+      for (const k of ["seller_sub_item_avg", "seller_sub_item_n", "seller_sub_ship_avg", "seller_sub_ship_n", "seller_sub_comm_avg", "seller_sub_comm_n"]) delete presented[k];
       return json({ lot: presented, similar: publicizeLots(similar, viewer), more_from_seller: publicizeLots(more_from_seller, viewer), liker_offer, bid_history, show_demo: showDemo(env) });
       });
     }
@@ -2299,11 +2412,18 @@ const handleRequest = async (request, env, ctx) => {
         // Feature 41: a sold-out stocked listing stays editable so the seller can restock it.
         const soldOutStock = lot.status === "sold" && lot.quantity != null;
         if (!soldOutStock && (lot.status === "sold" || lot.status === "ended" || lot.status === "deleted")) return json({ error: "This listing can no longer be edited" }, 409);
-        if (!soldOutStock && lot.status !== "active" && lot.status !== "draft") return json({ error: "This listing can no longer be edited" }, 409);
+        if (!soldOutStock && lot.status !== "active" && lot.status !== "draft" && lot.status !== "scheduled") return json({ error: "This listing can no longer be edited" }, 409);
         const bidCount = await lotHasBids(env, lot.id);
         if (bidCount > 0) return json({ error: "A listing with bids can't be edited" }, 409);
         const body = await request.json().catch(() => ({}));
-        const publishing = !!(body.publish || (body.status === "active" && lot.status === "draft"));
+        const publishing = !!(body.publish || (body.status === "active" && (lot.status === "draft" || lot.status === "scheduled")));
+        // Feature 42(c): reschedule a scheduled listing, schedule a draft, or take a scheduled listing back to drafts.
+        const sched = parseGoLive(body, now);
+        if (sched && sched.error) return json({ error: sched.error }, 400);
+        if (sched && lot.status !== "draft" && lot.status !== "scheduled") return json({ error: "Only a draft or a scheduled listing can be scheduled" }, 409);
+        const unschedule = !!body.unschedule && lot.status === "scheduled" && !publishing;
+        const scheduling = !!sched && !publishing && !unschedule;
+        const schedSpan = lot.status === "scheduled" && lot.scheduled_at && lot.ends_at ? Math.max(3600, Number(lot.ends_at) - Number(lot.scheduled_at)) : (lot.listing_type === "fixed" ? 90 * 86400 : 86400);
         const sets = [];
         const binds = [];
         const str = (key, col, max) => {
@@ -2434,6 +2554,23 @@ const handleRequest = async (request, env, ctx) => {
             sets.push("ends_at = ?"); binds.push(endsAt);
           }
         }
+        if (scheduling) {
+          const title = body.title != null ? String(body.title).trim() : String(lot.title || "").trim();
+          if (!title || title === "Untitled draft") return json({ error: "Add a title before scheduling" }, 400);
+          const imgs = body.image_keys != null || body.image_key != null
+            ? normalizeImageKeys(body.image_keys != null ? body.image_keys : body.image_key)
+            : normalizeImageKeys(lot.image_keys);
+          if (imgs.error) return json({ error: imgs.error }, 400);
+          if (!imgs.count) return json({ error: "Add at least one photo before scheduling" }, 400);
+          sets.push("status = ?", "scheduled_at = ?", "scheduled_tz = ?", "ends_at = ?", "original_ends_at = ?");
+          binds.push("scheduled", sched.at, sched.tz, sched.at + schedSpan, sched.at + schedSpan);
+        }
+        if (unschedule) { sets.push("status = ?", "scheduled_at = ?", "scheduled_tz = ?"); binds.push("draft", null, null); }
+        if (publishing && lot.status === "scheduled") {
+          // Publish now: the clock for an auction (or the 90 days of a fixed listing) starts now, and it counts as new.
+          sets.push("ends_at = ?", "original_ends_at = ?", "created_at = ?");
+          binds.push(now + schedSpan, now + schedSpan, now);
+        }
         let stockEdit = null;
         {
           const priceNow = parsedPrice != null ? parsedPrice : Number(lot.current_bid) || 0;
@@ -2466,11 +2603,11 @@ const handleRequest = async (request, env, ctx) => {
         };
         const editScan = scanListing(mergedListing);
         if (editScan.hard) return json({ error: prohibitedBlockMessage(editScan.hard), help: PROHIBITED_HELP }, 400);
-        if (publishing) {
-          const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: 1 });
+        if (publishing || scheduling) {
+          const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: lot.status === "scheduled" ? 0 : 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
         }
-        const updated = await env.DB.prepare("UPDATE lots SET " + sets.join(", ") + ` WHERE id = ? AND seller_id = ? AND (status IN ('active', 'draft')${soldOutStock ? " OR (status = 'sold' AND quantity IS NOT NULL)" : ""})`).bind(...binds, lot.id, userId).run();
+        const updated = await env.DB.prepare("UPDATE lots SET " + sets.join(", ") + ` WHERE id = ? AND seller_id = ? AND (status IN ('active', 'draft', 'scheduled')${soldOutStock ? " OR (status = 'sold' AND quantity IS NOT NULL)" : ""})`).bind(...binds, lot.id, userId).run();
         if (!updated.meta.changes) return json({ error: "Listing could not be updated" }, 409);
         if (stockEdit) await env.DB.batch(stockWriteStatements(env, lot.id, stockEdit, await loadVariants(env, lot.id), now));
         if (body.image_key != null || body.image_keys != null) {
@@ -2484,6 +2621,10 @@ const handleRequest = async (request, env, ctx) => {
           WHERE l.id = ?
         `).bind(userId, lot.id).first();
         if (priceDropped && fresh) await notifyPriceDropFavoriters(env, now, fresh, oldPrice, newPrice);
+        if (publishing && lot.status === "scheduled" && fresh) {
+          const live = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
+          if (live) await alertsForNewListing(env, now, live);
+        }
         if (parsedPrice != null) forgetInsights(lot.seller_id);
         if (fresh) await queueListingIfSoft(env, now, fresh, editScan, userId);
         return json({ lot: fresh, price_dropped: priceDropped });
@@ -2512,7 +2653,7 @@ const handleRequest = async (request, env, ctx) => {
           env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(resolvedSellerId).first(),
           viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, resolvedSellerId).first() : null,
           viewer ? env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer, resolvedSellerId).first() : null,
-          env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
+          env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.rating_item, r.rating_shipping, r.rating_comms, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
               l.id AS lot_id, l.title AS lot_title, l.image_keys AS lot_image_keys
             FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
             LEFT JOIN orders o ON o.id = r.order_id
@@ -2559,7 +2700,19 @@ const handleRequest = async (request, env, ctx) => {
         const id = crypto.randomUUID();
         const listingType = body.listing_type || "auction";
         const asDraft = !!(body.draft || body.status === "draft");
-        const endsAt = body.ends_at || (listingType === "fixed" || asDraft ? now + 90 * 86400 : now + 86400);
+        // Feature 42(c): a go-live time in the seller's time zone (stored in UTC) holds the listing back until then.
+        const sched = parseGoLive(body, now);
+        if (sched && sched.error) return json({ error: sched.error }, 400);
+        if (sched && asDraft) return json({ error: "Save a draft first, then schedule it from My listings" }, 400);
+        const asScheduled = !!sched;
+        if (asScheduled) {
+          const have = await env.DB.prepare("SELECT COUNT(*) AS n FROM lots WHERE seller_id = ? AND status = 'scheduled'").bind(sellerId).first();
+          if (have && Number(have.n) >= MAX_SCHEDULED_PER_SELLER) return json({ error: `You can have up to ${MAX_SCHEDULED_PER_SELLER} scheduled listings at once` }, 409);
+        }
+        const wantedSpan = body.ends_at ? Math.max(3600, Number(body.ends_at) - now) : null;
+        const endsAt = asScheduled
+          ? sched.at + (listingType === "fixed" ? 90 * 86400 : (wantedSpan || 86400))
+          : (body.ends_at || (listingType === "fixed" || asDraft ? now + 90 * 86400 : now + 86400));
         const reserve = body.reserve_price != null && body.reserve_price !== "" ? Math.max(0, Math.round(Number(body.reserve_price))) : null;
         let shippingType = String(body.shipping_type || body.shipping_method || "flat").toLowerCase();
         if (!["flat", "free", "pickup"].includes(shippingType)) shippingType = "flat";
@@ -2594,7 +2747,8 @@ const handleRequest = async (request, env, ctx) => {
           const cap = await assertAccountCap(env, sellerId, now, "listing", { extraActive: 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
         }
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, image_alts, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements, auto_relist_max, auto_relist_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, imageAlts, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null, autoRelistMax, 0).run();
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, image_alts, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements, auto_relist_max, auto_relist_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, imageAlts, minOffer, asDraft ? "draft" : (asScheduled ? "scheduled" : "active"), pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null, autoRelistMax, 0).run();
+        if (asScheduled) await env.DB.prepare("UPDATE lots SET scheduled_at = ?, scheduled_tz = ? WHERE id = ?").bind(sched.at, sched.tz, id).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         if (stockIn.touched && (stockIn.stock.dims || stockIn.stock.quantity != null)) await env.DB.batch(stockWriteStatements(env, id, stockIn.stock, [], now));
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
@@ -2604,7 +2758,7 @@ const handleRequest = async (request, env, ctx) => {
         }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
         if (createdLot) await queueListingIfSoft(env, now, createdLot, listingScan, sellerId);
-        if (createdLot && !asDraft) {
+        if (createdLot && !asDraft && !asScheduled) {
           if (stockIn.touched && stockIn.stock.dims) createdLot.variant_sizes = stockIn.stock.rows.filter((r) => r.size && r.quantity > 0).map((r) => r.size);
           await notifySavedSearchMatches(env, now, createdLot);
           try {
@@ -2612,9 +2766,117 @@ const handleRequest = async (request, env, ctx) => {
             await maybeQueueNewAccountAnomaly(env, now, sellerId, lim);
           } catch (_e) { /* anomaly queue is best-effort */ }
         }
-        return json({ id, status: asDraft ? "draft" : "created", lot: createdLot });
+        return json({ id, status: asDraft ? "draft" : (asScheduled ? "scheduled" : "created"), lot: createdLot });
       } catch (e) {
         return json({ error: e.message }, 400);
+      }
+    }
+    // ---- Feature 42(b): reserve a listing (or some units of it) for one buyer, 24 or 48 hours ----
+    {
+      const rv = path.match(/^\/api\/lots\/([^/]+)\/(reserve|release|reservations)$/);
+      if (rv && (request.method === "POST" || (rv[2] === "reservations" && request.method === "GET"))) {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const lotId = decodeURIComponent(rv[1]);
+        const op = rv[2];
+        const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
+        if (!lot) return json({ error: "Listing not found" }, 404);
+        const variantRows = parseDims(lot.variant_dims) ? await loadVariants(env, lot.id) : [];
+        if (op === "reservations") {
+          const view = await reservationView(env, lot, variantRows, userId, now);
+          const mine = view.mine ? [view.mine] : [];
+          return json({ reservations: lot.seller_id === userId ? (view.reservations || []) : mine, mine: view.mine, reserved: view.reserved }, 200, { "Cache-Control": "private, no-store" });
+        }
+        const body = await request.json().catch(() => ({}));
+        const titleOf = (label, qty) => itemWithLine(lot.title, label, qty);
+        if (op === "reserve") {
+          if (lot.seller_id !== userId) return json({ error: "Only the seller can reserve a listing" }, 403);
+          if (lot.listing_type !== "fixed") return json({ error: "Only buy-now listings can be reserved. Auctions are decided by bids." }, 400);
+          if (lot.status !== "active") return json({ error: "Only an active listing can be reserved" }, 409);
+          const hours = parseInt(body.hours, 10) || 24;
+          if (!RESERVE_HOURS.includes(hours)) return json({ error: "Choose 24 or 48 hours" }, 400);
+          let buyerId = body.buyer_id ? String(body.buyer_id) : "";
+          let offerId = null;
+          let variantId = body.variant_id ? String(body.variant_id) : null;
+          if (body.offer_id) {
+            const off = await env.DB.prepare("SELECT * FROM offers WHERE id = ? AND lot_id = ?").bind(String(body.offer_id), lot.id).first();
+            if (!off) return json({ error: "Offer not found for this listing" }, 404);
+            if (off.status === "accepted") return json({ error: "That offer was accepted, so the item is already held for the buyer's checkout.", code: "offer_accepted" }, 409);
+            if (off.status !== "pending") return json({ error: "That offer is no longer open" }, 409);
+            const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM offer_items WHERE offer_id = ?").bind(off.id).first();
+            if (n && Number(n.n) > 1) return json({ error: "Reserve each item of a bundle offer from its own conversation" }, 400);
+            buyerId = off.buyer_id;
+            offerId = off.id;
+            if (off.variant_id) variantId = off.variant_id;
+          }
+          if (!buyerId) return json({ error: "Choose who to reserve it for" }, 400);
+          if (buyerId === userId) return json({ error: "You can't reserve a listing for yourself" }, 400);
+          const buyer = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(buyerId).first();
+          if (!buyer) return json({ error: "Buyer not found" }, 404);
+          if (await blockedPair(env, userId, buyerId)) return json({ error: BLOCK_MSG }, 403);
+          if (!offerId) {
+            const talked = await env.DB.prepare(
+              `SELECT 1 AS ok FROM messages WHERE lot_id = ? AND ((from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)) LIMIT 1`
+            ).bind(lot.id, buyerId, userId, userId, buyerId).first();
+            const offered = talked ? null : await env.DB.prepare("SELECT 1 AS ok FROM offers WHERE lot_id = ? AND buyer_id = ? LIMIT 1").bind(lot.id, buyerId).first();
+            if (!talked && !offered) return json({ error: "You can reserve a listing for someone who has messaged you about it or made an offer." }, 400);
+          }
+          const live = await env.DB.prepare("SELECT COUNT(*) AS n FROM reservations WHERE seller_id = ? AND status = 'active' AND expires_at > ?").bind(userId, now).first();
+          if (live && Number(live.n) >= MAX_ACTIVE_PER_SELLER) return json({ error: `You can hold up to ${MAX_ACTIVE_PER_SELLER} reservations at once. Release one first.` }, 409);
+          let variant = null;
+          let qty = 1;
+          if (isStocked(lot)) {
+            const dims = parseDims(lot.variant_dims);
+            if (dims) {
+              if (!variantId) return json({ error: `Choose which ${dims.join(" and ").toLowerCase()} to reserve`, code: "variant_required" }, 400);
+              variant = variantRows.find((v) => v.id === variantId) || null;
+              if (!variant) return json({ error: "That option isn't available", code: "variant_required" }, 400);
+            }
+            qty = Math.max(1, Math.min(MAX_BUY_QTY, parseInt(body.quantity, 10) || 1));
+          }
+          const made = await createReservation(env, now, { lot, buyerId, hours, variant, quantity: qty, offerId });
+          if (made.error) return json({ error: made.error, code: made.code }, made.status || 400);
+          const label = variant ? variantLabel(parseDims(lot.variant_dims), variant) : null;
+          const sellerRow = await env.DB.prepare("SELECT name, username FROM users WHERE id = ?").bind(userId).first();
+          const sellerName = (sellerRow && (sellerRow.name || sellerRow.username)) || "The seller";
+          await notify(env, now, {
+            userId: buyerId, actorId: userId, type: "item_reserved",
+            title: "Reserved for you",
+            body: `${sellerName} is holding ${titleOf(label, qty)} for you for ${hours} hours. Buy it before the reservation ends.`,
+            link: "/item/" + encodeURIComponent(lot.id), entityType: "reservation", entityId: made.id, eventKey: `item_reserved:${made.id}`,
+          });
+          try {
+            await postThreadEvent(env, { id: `msg_resv_${made.id}`, lotId: lot.id, fromUser: userId, toUser: buyerId, kind: "system", now,
+              body: `Reserved for ${buyer.name || "the buyer"} for ${hours} hours${label ? ` (${label}${qty > 1 ? ` × ${qty}` : ""})` : qty > 1 ? ` (${qty} units)` : ""}. Only they can buy it until then.` });
+            await unarchiveThread(env, { userId: buyerId, otherId: userId, lotId: lot.id });
+          } catch (_e) { /* never block a reservation on messaging */ }
+          const row = await env.DB.prepare("SELECT r.*, u.name AS buyer_name FROM reservations r LEFT JOIN users u ON u.id = r.buyer_id WHERE r.id = ?").bind(made.id).first();
+          return json({ status: "reserved", reservation: publicReservation({ ...row, variant_label: label }) }, 201);
+        }
+        // release
+        const live = await activeReservations(env, lot.id, now);
+        let target = null;
+        if (body.reservation_id) target = live.find((r) => r.id === String(body.reservation_id)) || null;
+        else if (body.buyer_id) target = live.find((r) => r.buyer_id === String(body.buyer_id)) || null;
+        else if (live.length === 1) target = live[0];
+        else if (lot.seller_id !== userId) target = live.find((r) => r.buyer_id === userId) || null;
+        if (!target) return json({ error: live.length > 1 ? "Say which reservation to release" : "There is no active reservation to release" }, live.length > 1 ? 400 : 404);
+        const byBuyer = target.buyer_id === userId;
+        if (lot.seller_id !== userId && !byBuyer) return json({ error: "Only the seller or the reserved buyer can release it" }, 403);
+        const done = await releaseReservation(env, now, target.id);
+        if (!done) return json({ error: "That reservation already ended" }, 409);
+        const otherId = byBuyer ? lot.seller_id : target.buyer_id;
+        await notify(env, now, {
+          userId: otherId, actorId: userId, type: "reservation_released",
+          title: byBuyer ? "A buyer released their reservation" : "Reservation released",
+          body: byBuyer ? `${lot.title || "Your listing"} is back on sale for everyone.` : `The seller released the reservation on ${lot.title || "the listing"}. Anyone can buy it now.`,
+          link: byBuyer ? "/account/listings" : "/item/" + encodeURIComponent(lot.id), entityType: "reservation", entityId: target.id, eventKey: `reservation_released:${target.id}`,
+        });
+        try {
+          await postThreadEvent(env, { id: `msg_resv_rel_${target.id}`, lotId: lot.id, fromUser: userId, toUser: otherId, kind: "system", now,
+            body: byBuyer ? "The buyer released the reservation. The listing is available to everyone again." : "The seller released the reservation. The listing is available to everyone again." });
+        } catch (_e) { /* best-effort */ }
+        return json({ status: "released", id: target.id });
       }
     }
     const lotAction = path.match(/^\/api\/lots\/([^/]+)\/(duplicate|sold-elsewhere|publish|unpublish)$/);
@@ -2655,12 +2917,19 @@ const handleRequest = async (request, env, ctx) => {
           return json({ lot: fresh, status: "sold_elsewhere" });
         }
         if (action === "publish") {
-          if (lot.status !== "draft") return json({ error: "Only a draft can be published" }, 409);
+          if (lot.status !== "draft" && lot.status !== "scheduled") return json({ error: "Only a draft or a scheduled listing can be published" }, 409);
           if (!String(lot.title || "").trim() || lot.title === "Untitled draft") return json({ error: "Add a title before publishing" }, 400);
           const imgs = normalizeImageKeys(lot.image_keys);
           if (!imgs.count) return json({ error: "Add at least one photo before publishing" }, 400);
           const pubScan = scanListing(listingFieldsOf(lot));
           if (pubScan.hard) return json({ error: prohibitedBlockMessage(pubScan.hard), help: PROHIBITED_HELP }, 400);
+          if (lot.status === "scheduled") {
+            // Publish now: the scheduled listing already counted against the account cap.
+            const went = await goLiveLot(env, now, lot, { manual: true });
+            if (!went) return json({ error: "Listing could not be published" }, 409);
+            const live = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
+            return json({ lot: live, status: "created" });
+          }
           const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
           const body = await request.json().catch(() => ({}));
@@ -2707,6 +2976,7 @@ const handleRequest = async (request, env, ctx) => {
         if (guards.has_bids) return json({ error: "A listing with bids can't be deleted" }, 409);
         if (guards.has_active_order) return json({ error: "This listing has an active order and can't be deleted" }, 409);
         await env.DB.prepare("UPDATE lots SET status = 'deleted' WHERE id = ? AND seller_id = ?").bind(lot.id, userId).run();
+        try { await env.DB.prepare("UPDATE reservations SET status = 'released', ended_at = ? WHERE lot_id = ? AND status = 'active'").bind(now, lot.id).run(); } catch (_e) {}
         try { await env.DB.prepare("DELETE FROM favorites WHERE lot_id = ?").bind(lot.id).run(); } catch (_e) {}
         return json({ ok: true, status: "deleted" });
       } catch (e) {
@@ -2832,10 +3102,12 @@ const handleRequest = async (request, env, ctx) => {
         lots.push({
           ...l,
           can_relist: await canRelistLot(env, l),
-          can_edit: (l.status === "active" || l.status === "draft") && !hasBids,
+          can_edit: (l.status === "active" || l.status === "draft" || l.status === "scheduled") && !hasBids,
           can_delete: !hasBids && !hasOrder,
           can_sold_elsewhere: l.status === "active" && !hasBids && !hasOrder,
-          can_publish: l.status === "draft",
+          can_publish: l.status === "draft" || l.status === "scheduled",
+          can_unschedule: l.status === "scheduled",
+          scheduled_label: l.status === "scheduled" && l.scheduled_at ? formatInZone(l.scheduled_at, l.scheduled_tz) : null,
           can_draft: l.status === "active" && !hasBids && !hasOrder,
           health: listingHealth(l),
         });
@@ -3208,8 +3480,13 @@ const handleRequest = async (request, env, ctx) => {
         let offerVariant = null;
         let offerLabel = null;
         let offerPrice = Number(lot.current_bid) || 0;
+        if (!isStocked(lot)) {
+          // Feature 42: a listing held for another buyer takes no offers from anyone else.
+          const held = await reservationBlock(env, lot, userId, now);
+          if (held) return json({ error: held.error, code: held.code }, 409);
+        }
         if (isStocked(lot)) {
-          const pick = await pickStock(env, lot, body.variant_id, 1, { single: true });
+          const pick = await pickStock(env, lot, body.variant_id, 1, { single: true, buyerId: userId, now });
           if (pick.error) return json({ error: pick.error, code: pick.code }, pick.status || 400);
           offerVariant = pick.variant ? pick.variant.id : null;
           offerLabel = pick.label;
@@ -4200,7 +4477,7 @@ const handleRequest = async (request, env, ctx) => {
       if (isStocked(lot)) {
         // Feature 41: buy one or more units (of one variant) out of stock.
         if (lot.listing_type !== "fixed") return json({ error: "Lot not available" }, 400);
-        const pick = await pickStock(env, lot, body.variant_id, body.quantity);
+        const pick = await pickStock(env, lot, body.variant_id, body.quantity, { buyerId: userId, now });
         if (pick.error) return json({ error: pick.error, code: pick.code, stock: pick.stock }, pick.status || 400);
         const stripeOn = stripeEnabled(env);
         const order = await createStockOrder(env, now, { lot, variant: pick.variant, qty: pick.qty, unit: pick.unit, buyerId: userId, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn });
@@ -4222,8 +4499,12 @@ const handleRequest = async (request, env, ctx) => {
       }
       const itemPrice = lot.current_bid;
       const quote = checkoutQuote(lot, itemPrice);
-      const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
-      if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
+      const sold = await env.DB.prepare(`UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active' AND ${NOT_RESERVED_BY_OTHERS_SQL}`).bind(lot.id, now, userId).run();
+      if (!sold.meta.changes) {
+        const held = await reservationBlock(env, lot, userId, now);
+        if (held) return json({ error: held.error, code: held.code }, 409);
+        return json({ error: "Lot not available" }, 400);
+      }
       const stripeOn = stripeEnabled(env);
       const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn });
       if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
@@ -4277,8 +4558,12 @@ const handleRequest = async (request, env, ctx) => {
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
         { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
         amount = lot.current_bid;
+        if (!isStocked(lot)) {
+          const held = await reservationBlock(env, lot, userId, now);
+          if (held) return json({ error: held.error, code: held.code }, 409);
+        }
         if (isStocked(lot)) {
-          const pick = await pickStock(env, lot, url.searchParams.get("variant_id"), url.searchParams.get("quantity"));
+          const pick = await pickStock(env, lot, url.searchParams.get("variant_id"), url.searchParams.get("quantity"), { buyerId: userId, now });
           if (pick.error) return json({ error: pick.error, code: pick.code, stock: pick.stock }, pick.status || 400);
           amount = pick.unit * pick.qty;
           stockQuote = { quantity: pick.qty, unit_price: pick.unit, variant_id: pick.variant ? pick.variant.id : null, variant_label: pick.label, stock: pick.stock };
@@ -4340,6 +4625,10 @@ const handleRequest = async (request, env, ctx) => {
         const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
         const role = order.buyer_id === userId ? "buyer" : "seller";
         const revieweeId = role === "buyer" ? order.seller_id : order.buyer_id;
+        // Feature 42: optional sub-ratings, only for a buyer rating the seller.
+        const subs = parseSubRatings(body);
+        if (subs.error) return json({ error: subs.error }, 400);
+        if (role !== "buyer") { subs.rating_item = null; subs.rating_shipping = null; subs.rating_comms = null; }
         let photoKey = null;
         if (body.photo_key || body.image_key) {
           const k = String(body.photo_key || body.image_key || "").trim();
@@ -4348,12 +4637,13 @@ const handleRequest = async (request, env, ctx) => {
         }
         const id = crypto.randomUUID();
         try {
-          await env.DB.prepare("INSERT INTO reviews (id, order_id, reviewer_id, reviewee_id, role, rating, body, photo_key, is_demo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)").bind(id, order.id, userId, revieweeId, role, rating, text, photoKey, now).run();
+          await env.DB.prepare("INSERT INTO reviews (id, order_id, reviewer_id, reviewee_id, role, rating, body, photo_key, is_demo, created_at, rating_item, rating_shipping, rating_comms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)").bind(id, order.id, userId, revieweeId, role, rating, text, photoKey, now, subs.rating_item, subs.rating_shipping, subs.rating_comms).run();
         } catch (e) {
           if (/UNIQUE/i.test(String(e.message || e))) return json({ error: "You already reviewed this order" }, 409);
           throw e;
         }
-        const review = { id, order_id: order.id, reviewer_id: userId, reviewee_id: revieweeId, role, rating, body: text, photo_key: photoKey, created_at: now };
+        if (subs.rating_item || subs.rating_shipping || subs.rating_comms) await refreshSubRatings(env, revieweeId);
+        const review = { id, order_id: order.id, reviewer_id: userId, reviewee_id: revieweeId, role, rating, rating_item: subs.rating_item, rating_shipping: subs.rating_shipping, rating_comms: subs.rating_comms, body: text, photo_key: photoKey, created_at: now };
         await notify(env, now, {
           userId: revieweeId, actorId: userId, type: "review_received",
           title: "You received a review", body: `${rating} star${rating === 1 ? "" : "s"}${text ? ": " + text : "."}`,
@@ -4372,7 +4662,7 @@ const handleRequest = async (request, env, ctx) => {
       const binds = roleSql ? [userId, role] : [userId];
       const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get("limit") || "30", 10) || 30));
       const { results } = await env.DB.prepare(`
-        SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
+        SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.rating_item, r.rating_shipping, r.rating_comms, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
                l.id AS lot_id, l.title AS lot_title, l.image_keys AS lot_image_keys
         FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
         LEFT JOIN orders o ON o.id = r.order_id
@@ -4405,9 +4695,11 @@ const handleRequest = async (request, env, ctx) => {
         if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
         if (action === "hide") {
           await env.DB.prepare("UPDATE reviews SET hidden_at = ?, hidden_by = ? WHERE id = ?").bind(now, userId, review.id).run();
+          await refreshSubRatings(env, review.reviewee_id);
           return json({ ok: true, hidden: true, id: review.id });
         }
         await env.DB.prepare("UPDATE reviews SET hidden_at = NULL, hidden_by = NULL WHERE id = ?").bind(review.id).run();
+        await refreshSubRatings(env, review.reviewee_id);
         return json({ ok: true, hidden: false, id: review.id });
       }
     }
