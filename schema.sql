@@ -42,3 +42,4 @@ CREATE INDEX idx_bids_lot ON bids(lot_id, created_at DESC);
 -- users: password_hash, name, balance, is_admin, is_demo
 -- sessions, offers, messages (kind: user|system), orders, claims: see api/migrations/
 -- Demo catalog: scripts/seed-listings.mjs (idempotent; no passwords in the repo)
+-- Browse: GET /api/lots filters + pagination; public GET /api/lots/:id and /api/sellers/:id; SPA routes + OG rewrite on the site Worker
