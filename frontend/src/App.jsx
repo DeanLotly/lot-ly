@@ -203,14 +203,91 @@ function CreateModal({ onClose, onCreate }) {
   )
 }
 
+const ORDER_STEPS = [
+  { key: 'pending', label: 'Order placed', at: 'created_at' },
+  { key: 'shipped', label: 'Shipped', at: 'shipped_at' },
+  { key: 'delivered', label: 'Delivered', at: 'delivered_at' },
+  { key: 'confirmed', label: 'Receipt confirmed', at: 'confirmed_at' },
+]
+
+function fmtDate(ts) {
+  if (!ts) return ''
+  return new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+function OrderCard({ order, onAction }) {
+  const [carrier, setCarrier] = useState('')
+  const [tracking, setTracking] = useState('')
+  const [busy, setBusy] = useState(false)
+  const isSeller = order.role === 'seller'
+  const current = ORDER_STEPS.findIndex(s => s.key === order.status)
+  const other = isSeller ? order.buyer_name || 'Buyer' : order.seller_name || 'Seller'
+  const act = async (action, body) => {
+    setBusy(true)
+    await onAction(order.id, action, body)
+    setBusy(false)
+  }
+  const btn = { padding: '10px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+  const input = { flex: 1, minWidth: 0, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 13 }
+  return (
+    <div style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 10, border: '1px solid #eee' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>{order.title}</div>
+        <div style={{ fontSize: 14, fontWeight: 600, color: isSeller ? '#2a7' : '#111' }}>${((isSeller ? order.amount : order.total) / 100).toFixed(2)}</div>
+      </div>
+      <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>
+        {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : ''}
+      </div>
+      <div style={{ marginBottom: 12 }}>
+        {ORDER_STEPS.map((step, i) => {
+          const done = i <= current
+          return (
+            <div key={step.key} style={{ display: 'flex', gap: 10, alignItems: 'stretch' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 16 }}>
+                <div style={{ width: 12, height: 12, borderRadius: '50%', marginTop: 3, background: done ? '#2a7' : '#fff', border: '2px solid ' + (done ? '#2a7' : '#ccc'), boxSizing: 'border-box' }} />
+                {i < ORDER_STEPS.length - 1 && <div style={{ flex: 1, width: 2, background: i < current ? '#2a7' : '#e5e5e5', minHeight: 14 }} />}
+              </div>
+              <div style={{ paddingBottom: 8, fontSize: 13, color: done ? '#111' : '#aaa', fontWeight: i === current ? 600 : 400 }}>
+                {step.label}
+                {done && order[step.at] ? <span style={{ color: '#888', fontWeight: 400 }}> · {fmtDate(order[step.at])}</span> : null}
+                {step.key === 'shipped' && done && (order.carrier || order.tracking_number) && (
+                  <div style={{ fontSize: 12, color: '#666', fontWeight: 400 }}>{[order.carrier, order.tracking_number && 'Tracking ' + order.tracking_number].filter(Boolean).join(' · ')}</div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {isSeller && order.status === 'pending' && (
+        <div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+            <input placeholder="Carrier (optional)" value={carrier} onChange={e => setCarrier(e.target.value)} style={input} />
+            <input placeholder="Tracking number (optional)" value={tracking} onChange={e => setTracking(e.target.value)} style={input} />
+          </div>
+          <button disabled={busy} onClick={() => act('ship', { carrier, tracking_number: tracking })} style={btn}>Mark as shipped</button>
+        </div>
+      )}
+      {order.status === 'shipped' && (
+        <button disabled={busy} onClick={() => act('deliver')} style={btn}>Mark as delivered</button>
+      )}
+      {!isSeller && order.status === 'delivered' && (
+        <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I received it</button>
+      )}
+      {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the seller to ship.</div>}
+      {isSeller && order.status === 'delivered' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the buyer to confirm receipt.</div>}
+      {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
+    </div>
+  )
+}
+
 export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
   const [myBids, setMyBids] = useState([])
   const [offers, setOffers] = useState([])
   const [orders, setOrders] = useState([])
+  const [orderView, setOrderView] = useState('buying')
   const [messages, setMessages] = useState([])
-  const [stats, setStats] = useState(null)
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
   const [search, setSearch] = useState('')
@@ -229,6 +306,27 @@ export default function App() {
   const [authName, setAuthName] = useState('')
   const [authError, setAuthError] = useState('')
 
+  const loadOrders = () => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) return
+    fetch(API + '/api/orders', { headers: { Authorization: 'Bearer ' + token } })
+      .then(r => r.json()).then(d => setOrders(d.orders || [])).catch(() => {})
+  }
+
+  const orderAction = async (orderId, action, body) => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) return
+    try {
+      const res = await fetch(API + '/api/orders/' + orderId + '/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body || {}) })
+      const data = await res.json()
+      setToast(data.error || ({ ship: 'Marked as shipped', deliver: 'Marked as delivered', confirm: 'Receipt confirmed' })[action])
+    } catch {
+      setToast('Could not update order')
+    }
+    setTimeout(() => setToast(''), 2500)
+    loadOrders()
+  }
+
   useEffect(() => {
     fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
@@ -236,11 +334,9 @@ export default function App() {
     if (token) {
       fetch(API + '/api/my-bids', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
-      fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
       fetch(API + '/api/messages', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMessages(d.messages || [])).catch(() => {})
-      fetch(API + '/api/orders', { headers: { Authorization: 'Bearer ' + token } })
-        .then(r => r.json()).then(d => setOrders(d.orders || [])).catch(() => {})
+      loadOrders()
       fetch(API + '/api/offers', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setOffers(d.offers || [])).catch(() => {})
     }
@@ -278,22 +374,13 @@ export default function App() {
     })
   }
 
-  const openClaim = async (lotId) => {
-    const token = localStorage.getItem('lotly-token')
-    if (!token) return
-    const reason = prompt('Reason for claim:')
-    if (!reason) return
-    await fetch(API + '/api/claims', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, reason }) })
-    setToast('Claim opened')
-    setTimeout(() => setToast(''), 2000)
-  }
-
   const respondOffer = async (offerId, action) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
     await fetch(API + '/api/offers/respond', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ offer_id: offerId, action }) })
     setToast(action === 'accepted' ? 'Offer accepted' : 'Offer declined')
     setTimeout(() => setToast(''), 2000)
+    if (action === 'accepted') loadOrders()
   }
 
   const sendMessage = async (lot) => {
@@ -312,7 +399,7 @@ export default function App() {
     const res = await fetch(API + '/api/purchase', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId }) })
     const data = await res.json()
     if (data.error) { setToast(data.error) }
-    else { setToast('Purchased! Fee: $' + (data.fee / 100).toFixed(2)) }
+    else { setToast('Purchased! Fee: $' + (data.fee / 100).toFixed(2)); loadOrders() }
     setTimeout(() => setToast(''), 2000)
     setSelected(null)
   }
@@ -392,28 +479,8 @@ export default function App() {
               <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
               <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
             </div>
-            {stats && accountSection === 'overview' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Sales</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.sales || 0}</div>
-                </div>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Active</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.active || 0}</div>
-                </div>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Revenue</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>${((stats.revenue || 0) / 100).toFixed(0)}</div>
-                </div>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Offers</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.pendingOffers || 0}</div>
-                </div>
-              </div>
-            )}
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
-              {['overview', 'bids', 'offers', 'messages', 'favorites'].map(s => (
+              {['overview', 'orders', 'bids', 'offers', 'messages', 'favorites'].map(s => (
                 <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}</div>
               ))}
             </div>
@@ -432,16 +499,35 @@ export default function App() {
         )}
         {tab === 'account' && user && accountSection === 'overview' && orders.length > 0 && (
           <div style={{ marginBottom: 16 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Sold</div>
-            {orders.map(o => (
-              <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>Recent orders</div>
+              <div onClick={() => setAccountSection('orders')} style={{ fontSize: 12, color: '#666', cursor: 'pointer' }}>View all</div>
+            </div>
+            {orders.slice(0, 3).map(o => (
+              <div key={o.id} onClick={() => { setOrderView(o.role === 'seller' ? 'selling' : 'buying'); setAccountSection('orders') }} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}>
+                <div>
                   <div style={{ fontSize: 14 }}>{o.title}</div>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: '#2a7' }}>${(o.current_bid / 100).toFixed(2)}</div>
+                  <div style={{ fontSize: 12, color: '#888', textTransform: 'capitalize' }}>{o.role === 'seller' ? 'Sold' : 'Bought'} · {o.status}</div>
                 </div>
-                <div style={{ fontSize: 12, color: '#888', marginBottom: 6 }}>Status: {o.order_status || 'pending'}</div>
-                <button onClick={() => openClaim(o.id)} style={{ padding: '4px 10px', background: '#fff', border: '1px solid #ddd', borderRadius: 6, fontSize: 11 }}>Open claim</button>
+                <div style={{ fontSize: 14, fontWeight: 600, color: o.role === 'seller' ? '#2a7' : '#111' }}>${((o.role === 'seller' ? o.amount : o.total) / 100).toFixed(2)}</div>
               </div>
+            ))}
+          </div>
+        )}
+        {tab === 'account' && user && accountSection === 'orders' && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+              {[['buying', 'Purchases', 'buyer'], ['selling', 'Sales', 'seller']].map(([key, label, role]) => (
+                <div key={key} onClick={() => setOrderView(key)} style={{ flex: 1, textAlign: 'center', padding: '10px 0', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: orderView === key ? '#111' : '#fff', color: orderView === key ? '#fff' : '#333', border: '1px solid #eee' }}>
+                  {label} ({orders.filter(o => o.role === role).length})
+                </div>
+              ))}
+            </div>
+            {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).length === 0 && (
+              <div style={{ color: '#888', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
+            )}
+            {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).map(o => (
+              <OrderCard key={o.id} order={o} onAction={orderAction} />
             ))}
           </div>
         )}

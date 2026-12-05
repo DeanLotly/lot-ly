@@ -35,3 +35,8 @@ CREATE TABLE bids (
 
 CREATE INDEX idx_lots_status_ends ON lots(status, ends_at);
 CREATE INDEX idx_bids_lot ON bids(lot_id, created_at DESC);
+
+-- Added after the initial schema (see api/migrations/ for the incremental versions):
+-- users: password_hash TEXT, name TEXT, balance INTEGER DEFAULT 0
+-- lots: condition TEXT DEFAULT 'good', listing_type TEXT DEFAULT 'auction', order_status TEXT DEFAULT 'pending' (legacy)
+-- sessions, offers, messages, orders: see api/migrations/0002_orders.sql

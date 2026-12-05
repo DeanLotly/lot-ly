@@ -6,6 +6,7 @@ compatibility_date = "2024-12-01"
 binding = "DB"
 database_name = "lot-ly-db"
 database_id = "f67d7d0c-07fe-4e84-8370-a404ce0e9fe7"
+migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "IMAGES"
