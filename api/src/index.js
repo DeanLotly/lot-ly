@@ -6,19 +6,126 @@ const orderFee = (itemPrice) => Math.round(itemPrice * 0.05) + 70;
 const moneyText = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : e));
 
-const createOrder = async (env, now, { lot, buyerId, amount, source, id }) => {
+const showDemo = (env) => {
+  const v = String(env.SHOW_DEMO ?? "true").toLowerCase();
+  return v !== "0" && v !== "false" && v !== "off" && v !== "no";
+};
+
+const lotShipping = (lot) => {
+  const typed = String((lot && lot.shipping_type) || "").toLowerCase();
+  const centsCol = Math.max(0, parseInt(lot && lot.shipping_cents, 10) || 0);
+  const text = String((lot && lot.shipping) || "").trim();
+  const lower = text.toLowerCase();
+  if (typed === "pickup" || (!typed && /\bpick\s*up\b|\bcollect in person\b/.test(lower))) {
+    return { type: "pickup", cents: 0, label: text || "Local pickup" };
+  }
+  if (typed === "free" || (!typed && /\bfree\b|\bincluded\b|\bprepaid\b/.test(lower))) {
+    return { type: "free", cents: 0, label: text || "Free shipping" };
+  }
+  const cents = typed === "flat" || centsCol > 0 ? centsCol : 0;
+  return { type: "flat", cents, label: text || (cents ? "Flat-rate shipping " + moneyText(cents) : "Shipping") };
+};
+
+const DEMO_SALE_MSG = "This is a demo listing and isn\u2019t for sale.";
+
+const isDemoSeller = async (env, sellerId) => {
+  if (!sellerId) return false;
+  const u = await env.DB.prepare("SELECT is_demo FROM users WHERE id = ?").bind(sellerId).first();
+  return !!(u && u.is_demo);
+};
+
+const isDemoUser = async (env, userId) => {
+  if (!userId) return false;
+  const u = await env.DB.prepare("SELECT is_demo FROM users WHERE id = ?").bind(userId).first();
+  return !!(u && u.is_demo);
+};
+
+const blockedPair = async (env, a, b) => {
+  if (!a || !b || a === b) return false;
+  const row = await env.DB.prepare(
+    "SELECT 1 AS ok FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)"
+  ).bind(a, b, b, a).first();
+  return !!(row && row.ok);
+};
+
+const BLOCK_MSG = "You can\u2019t do that because one of you has blocked the other.";
+
+const parseAddress = (raw) => {
+  if (!raw || typeof raw !== "object") return { error: "A shipping address is required" };
+  const trim = (k, max, required) => {
+    const v = typeof raw[k] === "string" ? raw[k].trim().slice(0, max) : "";
+    if (required && !v) return null;
+    return v;
+  };
+  const name = trim("name", 80, true);
+  const line1 = trim("line1", 120, true);
+  const line2 = trim("line2", 120, false) || "";
+  const city = trim("city", 80, true);
+  const state = trim("state", 40, true);
+  const zip = trim("zip", 20, true);
+  const country = (trim("country", 40, false) || "US").toUpperCase();
+  if (![name, line1, city, state, zip].every(Boolean)) return { error: "Name, address, city, state, and ZIP are required" };
+  return { address: { name, line1, line2, city, state, zip, country } };
+};
+
+const loadAddress = async (env, userId, body) => {
+  if (body && body.address_id) {
+    const row = await env.DB.prepare("SELECT * FROM addresses WHERE id = ? AND user_id = ?").bind(body.address_id, userId).first();
+    if (!row) return { error: "Saved address not found" };
+    return { address: { name: row.name, line1: row.line1, line2: row.line2 || "", city: row.city, state: row.state, zip: row.zip, country: row.country || "US" }, saved_id: row.id };
+  }
+  return parseAddress(body && (body.address || body));
+};
+
+const saveAddressForUser = async (env, userId, address, now, makeDefault) => {
+  const id = crypto.randomUUID();
+  const others = await env.DB.prepare("SELECT COUNT(*) AS n FROM addresses WHERE user_id = ?").bind(userId).first();
+  const isDefault = makeDefault || !others || !others.n ? 1 : 0;
+  if (isDefault) await env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId).run();
+  await env.DB.prepare(
+    "INSERT INTO addresses (id, user_id, name, line1, line2, city, state, zip, country, is_default, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(id, userId, address.name, address.line1, address.line2 || "", address.city, address.state, address.zip, address.country || "US", isDefault, now, now).run();
+  return id;
+};
+
+const createOrder = async (env, now, { lot, buyerId, amount, source, id, status, address }) => {
   const orderId = id || crypto.randomUUID();
   const fee = orderFee(amount);
+  const ship = lotShipping(lot);
+  const st = status || (address ? "pending" : "awaiting_checkout");
+  const total = amount + fee + ship.cents;
+  const a = address || {};
+  const checked = address ? now : null;
   await env.DB.prepare(
-    "INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, total, source, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
-  ).bind(orderId, lot.id, buyerId, lot.seller_id, amount, fee, amount + fee, source, now, now).run();
-  return { id: orderId, amount, fee, total: amount + fee };
+    `INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, shipping, shipping_type, total, source, status, created_at, updated_at,
+      ship_name, ship_line1, ship_line2, ship_city, ship_state, ship_zip, ship_country, checkout_completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    orderId, lot.id, buyerId, lot.seller_id, amount, fee, ship.cents, ship.type, total, source, st, now, now,
+    a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, checked
+  ).run();
+  return { id: orderId, amount, fee, shipping: ship.cents, shipping_type: ship.type, total, status: st, checkout_completed_at: checked };
 };
+
+const checkoutQuote = (lot, amount) => {
+  const item = Number(amount);
+  const fee = orderFee(item);
+  const ship = lotShipping(lot);
+  return {
+    item_price: item,
+    fee,
+    shipping: ship.cents,
+    shipping_type: ship.type,
+    shipping_label: ship.label,
+    total: item + fee + ship.cents,
+  };
+};
+
 
 const releaseToSeller = async (env, now, order, extraSets, extraBinds, guardSql) => {
   const batch = await env.DB.batch([
     env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
-    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind(order.amount, order.seller_id, order.id),
+    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind((order.amount || 0) + (order.shipping || 0), order.seller_id, order.id),
     env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
   ]);
   return batch[0].meta.changes > 0;
@@ -34,7 +141,7 @@ const refundBuyer = async (env, now, order) => {
 };
 
 const autoConfirmDue = async (env, now) => {
-  const { results } = await env.DB.prepare(`SELECT id, seller_id, amount FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
+  const { results } = await env.DB.prepare(`SELECT id, seller_id, amount, shipping FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
   for (const o of results) {
     await releaseToSeller(env, now, o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
   }
@@ -47,7 +154,7 @@ const highestBid = async (env, lotId) => {
 };
 
 const notifyAuctionWon = async (env, now, lot, bid, order) => {
-  const body = `Auction ended: this listing sold for ${moneyText(bid.amount)}. A pending order was created (Buyer Protection fee ${moneyText(order.fee)}, total ${moneyText(order.total)}). The seller should ship the item; the buyer can track it under Purchases.`;
+  const body = `Auction ended: this listing sold for ${moneyText(bid.amount)}. Complete checkout under Purchases to add a shipping address (Buyer Protection fee ${moneyText(order.fee)}, shipping ${moneyText(order.shipping || 0)}, total ${moneyText(order.total)}). The seller can ship after you check out.`;
   try {
     await env.DB.prepare(
       "INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, 'system')"
@@ -212,6 +319,13 @@ const listLots = async (env, url, userId = null) => {
     where.push("l.seller_id IN (SELECT seller_id FROM follows WHERE follower_id = ?)");
     binds.push(userId);
   }
+  if (!showDemo(env)) {
+    where.push("COALESCE(u.is_demo, 0) = 0");
+  }
+  if (userId) {
+    where.push("l.seller_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND l.seller_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)");
+    binds.push(userId, userId);
+  }
   if (condition) { where.push("LOWER(COALESCE(l.condition, '')) = LOWER(?)"); binds.push(condition); }
   if (size) { where.push("LOWER(TRIM(COALESCE(l.size, ''))) = LOWER(?)"); binds.push(size); }
   if (brand) { where.push("LOWER(COALESCE(l.brand, '')) LIKE LOWER(?) ESCAPE '\\'"); binds.push("%" + escapeLike(brand) + "%"); }
@@ -226,7 +340,7 @@ const listLots = async (env, url, userId = null) => {
   }
 
   const baseWhere = where.join(" AND ");
-  const countRow = await env.DB.prepare(`SELECT COUNT(*) AS n FROM lots l WHERE ${baseWhere}`).bind(...binds).first();
+  const countRow = await env.DB.prepare(`SELECT COUNT(*) AS n FROM lots l LEFT JOIN users u ON u.id = l.seller_id WHERE ${baseWhere}`).bind(...binds).first();
   const total = countRow?.n || 0;
 
   let listWhere = baseWhere;
@@ -266,6 +380,7 @@ const listLots = async (env, url, userId = null) => {
     next_cursor,
     next_page: !useCursor && has_more ? page + 1 : null,
     has_more,
+    show_demo: showDemo(env),
   };
 };
 
@@ -278,7 +393,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" };
+    const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" };
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     const json = (data, status = 200) => Response.json(data, { status, headers: { ...cors, "Content-Type": "application/json" } });
     const now = Math.floor(Date.now() / 1000);
@@ -306,14 +421,20 @@ export default {
       const claimActive = ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(o.claim_status);
       const windowOpen = o.status === "shipped" || (o.status === "delivered" && now < deadline);
       return { ...o, role, claim_deadline: o.status === "delivered" ? deadline : null, claim_active: claimActive,
-        can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3 };
+        can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
+        needs_checkout: o.status === "awaiting_checkout" && role === "buyer",
+        ship_address: o.ship_line1 ? { name: o.ship_name, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, country: o.ship_country } : null };
     };
     const isAdmin = async (userId) => {
       if ((env.ADMIN_USER_IDS || "").split(",").map((x) => x.trim()).filter(Boolean).includes(userId)) return true;
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers)/.test(path)) await runMaintenance(env, now);
+    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout)/.test(path)) await runMaintenance(env, now);
+
+    if (path === "/api/config" && request.method === "GET") {
+      return json({ show_demo: showDemo(env) });
+    }
     if (path === "/api/register" && request.method === "POST") {
       try {
         const { email, password, name } = await request.json();
@@ -370,32 +491,36 @@ export default {
         WHERE l.id = ?
       `).bind(viewer || "", lotId).first();
       if (!lot) return json({ error: "Listing not found" }, 404);
-      return json({ lot });
+      if (!showDemo(env) && lot.seller_is_demo) return json({ error: "Listing not found" }, 404);
+      if (viewer && await blockedPair(env, viewer, lot.seller_id)) return json({ error: "Listing not found" }, 404);
+      return json({ lot, show_demo: showDemo(env) });
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       const sellerId = decodeURIComponent(path.split("/")[3]);
       const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at FROM users WHERE id = ?").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
+      if (!showDemo(env) && seller.is_demo) return json({ error: "Seller not found" }, 404);
       const viewer = await userIdFromRequest();
       const listUrl = new URL(url);
       if (!listUrl.searchParams.get("seller_id") && !listUrl.searchParams.get("seller")) listUrl.searchParams.set("seller_id", sellerId);
       if (!listUrl.searchParams.get("status")) listUrl.searchParams.set("status", "active");
       try {
         const result = await listLots(env, listUrl, viewer);
-        const [counts, rating, followRow, followingRow, reviewPage] = await Promise.all([
+        const [counts, rating, followRow, followingRow, blockedRow, reviewPage] = await Promise.all([
           env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(sellerId).first(),
           ratingSummary(env, sellerId),
           env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(sellerId).first(),
           viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, sellerId).first() : null,
+          viewer ? env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer, sellerId).first() : null,
           env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.is_demo, r.created_at, u.name AS reviewer_name
             FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
-            WHERE r.reviewee_id = ? ORDER BY r.created_at DESC LIMIT 30`).bind(sellerId).all(),
+            WHERE r.reviewee_id = ? ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"} ORDER BY r.created_at DESC LIMIT 30`).bind(sellerId).all(),
         ]);
         return json({
           seller: {
             id: seller.id, name: seller.name || seller.username || "Seller", username: seller.username,
             is_demo: seller.is_demo, member_since: seller.created_at,
-            ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok),
+            ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok), blocked: !!(blockedRow && blockedRow.ok),
           },
           reviews: reviewPage.results,
           active_count: counts?.active || 0, sold_count: counts?.sold || 0,
@@ -418,7 +543,10 @@ export default {
         const listingType = body.listing_type || "auction";
         const endsAt = listingType === "fixed" ? (body.ends_at || now + 90 * 86400) : (body.ends_at || now + 86400);
         const reserve = body.reserve_price != null && body.reserve_price !== "" ? Math.max(0, Math.round(Number(body.reserve_price))) : null;
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, body.image_key || null).run();
+        let shippingType = String(body.shipping_type || body.shipping_method || "flat").toLowerCase();
+        if (!["flat", "free", "pickup"].includes(shippingType)) shippingType = "flat";
+        const shippingCents = shippingType === "flat" ? Math.max(0, parseInt(body.shipping_cents, 10) || Math.round((parseFloat(body.shipping_cost) || 0) * 100)) : 0;
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, body.image_key || null).run();
         return json({ id, status: "created" });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -463,9 +591,9 @@ export default {
           const endsAt = body.ends_at || (listingType === "fixed" ? now + 90 * 86400 : now + 86400);
           const id = crypto.randomUUID();
           await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, relisted_from, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
-          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", listingType, starting, starting, reserve, endsAt, lot.image_keys || null, lot.id).run();
+            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, relisted_from, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
+          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || null, lot.shipping_cents || 0, listingType, starting, starting, reserve, endsAt, lot.image_keys || null, lot.id).run();
           const linked = await env.DB.prepare("UPDATE lots SET relisted_to = ? WHERE id = ? AND relisted_to IS NULL").bind(id, lot.id).run();
           if (!linked.meta.changes) {
             await env.DB.prepare("UPDATE lots SET status = 'ended' WHERE id = ? AND status = 'active' AND relisted_from = ?").bind(id, lot.id).run();
@@ -539,7 +667,11 @@ export default {
         const amount = Math.round(parseFloat(body.amount) * 100);
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
         if (!lot) return json({ error: "Lot not found" }, 404);
+        if (lot.seller_id === session.user_id) return json({ error: "You can't offer on your own listing" }, 400);
+        if (await blockedPair(env, session.user_id, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, session.user_id))) return json({ error: DEMO_SALE_MSG }, 409);
         if (lot.listing_type !== "fixed") return json({ error: "Offers only on fixed price listings" }, 400);
+        if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
         if (amount >= lot.current_bid) return json({ error: "Offer must be below the price" }, 400);
         const id = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO offers (id, lot_id, buyer_id, amount) VALUES (?, ?, ?, ?)").bind(id, body.lot_id, session.user_id, amount).run();
@@ -564,17 +696,18 @@ export default {
     if (path === "/api/bids" && request.method === "POST") {
       try {
         const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        let bidderId = "demo";
-        if (token) {
-          const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-          if (session) bidderId = session.user_id;
-        }
+        if (!token) return json({ error: "Sign in to bid" }, 401);
+        const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
+        if (!session) return json({ error: "Sign in to bid" }, 401);
+        const bidderId = session.user_id;
         const body = await request.json();
         const amount = Math.round(parseFloat(body.amount) * 100);
         const lotId = body.lot_id;
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
         if (!lot) return json({ error: "Lot not found" }, 404);
         if (lot.seller_id === bidderId) return json({ error: "You can't bid on your own listing" }, 400);
+        if (await blockedPair(env, bidderId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, bidderId))) return json({ error: DEMO_SALE_MSG }, 409);
         if (lot.ends_at && lot.ends_at <= now) {
           await closeExpiredAuctions(env, now);
           return json({ error: "Auction has ended" }, 400);
@@ -599,6 +732,7 @@ export default {
         const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
         if (!text) return json({ error: "Message can't be empty" }, 400);
         if (!body.to_user || body.to_user === session.user_id) return json({ error: "Invalid recipient" }, 400);
+        if (await blockedPair(env, session.user_id, body.to_user)) return json({ error: BLOCK_MSG }, 403);
         const id = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, body.lot_id || null, session.user_id, body.to_user, text, now).run();
         return json({ status: "sent", id });
@@ -904,7 +1038,9 @@ export default {
           let result;
           if (action === "ship") {
             if (!isSeller) return json({ error: "Only the seller can mark an order as shipped" }, 403);
+            if (order.status === "awaiting_checkout") return json({ error: "The buyer hasn't completed checkout with a shipping address yet" }, 409);
             if (order.status !== "pending") return json({ error: `Cannot ship an order that is ${order.status}` }, 409);
+            if (!order.checkout_completed_at || !order.ship_line1) return json({ error: "The buyer hasn't completed checkout with a shipping address yet" }, 409);
             const body = await request.json().catch(() => ({}));
             const carrier = typeof body.carrier === "string" ? body.carrier.trim().slice(0, 40) || null : null;
             const tracking = typeof body.tracking_number === "string" ? body.tracking_number.trim().slice(0, 64) || null : null;
@@ -1012,28 +1148,88 @@ export default {
         return json({ error: e.message }, 400);
       }
     }
-    if (path === "/api/purchase" && request.method === "POST") {
+    const runCheckout = async (userId, body) => {
+      const loaded = await loadAddress(env, userId, body);
+      if (loaded.error) return json({ error: loaded.error }, 400);
+      const address = loaded.address;
+      if (body.order_id) {
+        const order = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(body.order_id).first();
+        if (!order) return json({ error: "Order not found" }, 404);
+        if (order.buyer_id !== userId) return json({ error: "Not your order" }, 403);
+        if (order.status !== "awaiting_checkout") return json({ error: order.checkout_completed_at ? "Checkout is already complete" : "This order can't be checked out" }, 409);
+        if (await blockedPair(env, userId, order.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        const done = await env.DB.prepare(
+          `UPDATE orders SET status = 'pending', ship_name = ?, ship_line1 = ?, ship_line2 = ?, ship_city = ?, ship_state = ?, ship_zip = ?, ship_country = ?, checkout_completed_at = ?, updated_at = ?
+           WHERE id = ? AND status = 'awaiting_checkout'`
+        ).bind(address.name, address.line1, address.line2 || "", address.city, address.state, address.zip, address.country, now, now, order.id).run();
+        if (!done.meta.changes) return json({ error: "Checkout is already complete" }, 409);
+        if (body.save_address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
+        const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(order.lot_id).first();
+        const quote = checkoutQuote(lot || { shipping_cents: order.shipping, shipping_type: order.shipping_type, shipping: "" }, order.amount);
+        return json({ status: "checked_out", order_id: order.id, ...quote, address });
+      }
+      const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
+      if (!lot) return json({ error: "Lot not found" }, 404);
+      if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
+      if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
+      if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+      if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
+      const itemPrice = lot.current_bid;
+      const quote = checkoutQuote(lot, itemPrice);
+      const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
+      if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
+      const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: "pending", address });
+      if (body.save_address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
+      return json({ status: "purchased", order_id: order.id, itemPrice, ...quote, address });
+    };
+
+    if ((path === "/api/purchase" || path === "/api/checkout") && request.method === "POST") {
       try {
-        const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        if (!token) return json({ error: "Sign in to purchase" }, 401);
-        const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-        if (!session) return json({ error: "Invalid session" }, 401);
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to check out" }, 401);
         const body = await request.json();
-        const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
-        if (!lot) return json({ error: "Lot not found" }, 404);
-        if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
-        if (lot.seller_id === session.user_id) return json({ error: "You can't buy your own listing" }, 400);
-        const itemPrice = lot.current_bid;
-        const fee = orderFee(itemPrice);
-        const total = itemPrice + fee;
-        const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
-        if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
-        // Seller funds are held as pending on the order and only credited to balance when the buyer confirms receipt.
-        const order = await createOrder(env, now, { lot, buyerId: session.user_id, amount: itemPrice, source: "purchase" });
-        return json({ status: "purchased", itemPrice, fee, total, order_id: order.id });
+        if (path === "/api/purchase" && !body.address_id && !body.address && !body.line1 && !body.order_id) {
+          return json({ error: "Complete checkout with a shipping address" }, 400);
+        }
+        return await runCheckout(userId, body);
       } catch (e) {
         return json({ error: e.message }, 400);
       }
+    }
+    if (path === "/api/checkout" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in to check out" }, 401);
+      const lotId = url.searchParams.get("lot_id");
+      const orderId = url.searchParams.get("order_id");
+      let lot, amount, order = null;
+      if (orderId) {
+        order = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(orderId).first();
+        if (!order) return json({ error: "Order not found" }, 404);
+        if (order.buyer_id !== userId) return json({ error: "Not your order" }, 403);
+        lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(order.lot_id).first();
+        amount = order.amount;
+      } else if (lotId) {
+        lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
+        if (!lot) return json({ error: "Lot not found" }, 404);
+        if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
+        if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
+        if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
+        amount = lot.current_bid;
+      } else {
+        return json({ error: "lot_id or order_id is required" }, 400);
+      }
+      const { results: addresses } = await env.DB.prepare("SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC").bind(userId).all();
+      const seller = lot ? await env.DB.prepare("SELECT id, name, is_demo FROM users WHERE id = ?").bind(lot.seller_id).first() : null;
+      return json({
+        lot: lot && { id: lot.id, title: lot.title, image_keys: lot.image_keys, brand: lot.brand, condition: lot.condition, seller_id: lot.seller_id, seller_name: seller && seller.name, seller_is_demo: seller && seller.is_demo, shipping: lot.shipping },
+        order_id: order ? order.id : null,
+        status: order ? order.status : null,
+        needs_checkout: !!(order && order.status === "awaiting_checkout"),
+        addresses,
+        ...checkoutQuote(lot || {}, amount),
+        ledger: { method: "ledger", payable: false, note: "No real payment is collected. Stripe can be added at this step later." },
+      });
     }
 
     // ---- Reviews, follows, favorites ----
@@ -1075,7 +1271,7 @@ export default {
       const { results } = await env.DB.prepare(`
         SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.is_demo, r.created_at, u.name AS reviewer_name
         FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
-        WHERE r.reviewee_id = ? ${roleSql}
+        WHERE r.reviewee_id = ? ${roleSql} ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"}
         ORDER BY r.created_at DESC LIMIT ?
       `).bind(...binds, limit).all();
       const summary = await ratingSummary(env, userId);
@@ -1118,11 +1314,12 @@ export default {
     if (path === "/api/favorites" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
+      const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
       const { results } = await env.DB.prepare(`
         SELECT ${LOT_SELECT}, 1 AS favorited
         FROM favorites f JOIN lots l ON l.id = f.lot_id
         LEFT JOIN users u ON u.id = l.seller_id
-        WHERE f.user_id = ?
+        WHERE f.user_id = ? ${demoSql}
         ORDER BY f.created_at DESC LIMIT 200
       `).bind(userId).all();
       return json({ lots: results, total: results.length });
@@ -1168,6 +1365,152 @@ export default {
         return json({ favorited: false, favorite_count: n?.n || 0 });
       }
     }
+
+
+    // ---- Addresses ----
+    if (path === "/api/addresses" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const { results } = await env.DB.prepare("SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC").bind(userId).all();
+      return json({ addresses: results });
+    }
+    if (path === "/api/addresses" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const body = await request.json();
+      const parsed = parseAddress(body.address || body);
+      if (parsed.error) return json({ error: parsed.error }, 400);
+      const id = await saveAddressForUser(env, userId, parsed.address, now, !!body.is_default);
+      const row = await env.DB.prepare("SELECT * FROM addresses WHERE id = ?").bind(id).first();
+      return json({ address: row }, 201);
+    }
+    {
+      const am = path.match(/^\/api\/addresses\/([^/]+)(?:\/(default))?$/);
+      if (am) {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const addr = await env.DB.prepare("SELECT * FROM addresses WHERE id = ? AND user_id = ?").bind(am[1], userId).first();
+        if (!addr) return json({ error: "Address not found" }, 404);
+        if (am[2] === "default" && request.method === "POST") {
+          await env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId).run();
+          await env.DB.prepare("UPDATE addresses SET is_default = 1, updated_at = ? WHERE id = ?").bind(now, addr.id).run();
+          return json({ status: "default" });
+        }
+        if (request.method === "PUT" || request.method === "PATCH") {
+          const body = await request.json();
+          const parsed = parseAddress({ ...addr, ...body, ...(body.address || {}) });
+          if (parsed.error) return json({ error: parsed.error }, 400);
+          const a = parsed.address;
+          await env.DB.prepare("UPDATE addresses SET name = ?, line1 = ?, line2 = ?, city = ?, state = ?, zip = ?, country = ?, updated_at = ? WHERE id = ?").bind(a.name, a.line1, a.line2 || "", a.city, a.state, a.zip, a.country, now, addr.id).run();
+          if (body.is_default) {
+            await env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId).run();
+            await env.DB.prepare("UPDATE addresses SET is_default = 1 WHERE id = ?").bind(addr.id).run();
+          }
+          const row = await env.DB.prepare("SELECT * FROM addresses WHERE id = ?").bind(addr.id).first();
+          return json({ address: row });
+        }
+        if (request.method === "DELETE") {
+          await env.DB.prepare("DELETE FROM addresses WHERE id = ? AND user_id = ?").bind(addr.id, userId).run();
+          return json({ status: "deleted" });
+        }
+      }
+    }
+
+    // ---- Blocks ----
+    if (path === "/api/blocks" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ users: [] });
+      const { results } = await env.DB.prepare(`
+        SELECT b.blocked_id AS id, b.created_at, u.name, u.username
+        FROM blocks b LEFT JOIN users u ON u.id = b.blocked_id
+        WHERE b.blocker_id = ? ORDER BY b.created_at DESC LIMIT 200
+      `).bind(userId).all();
+      return json({ users: results });
+    }
+    if (path === "/api/blocks" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in to block someone" }, 401);
+      const body = await request.json();
+      const blockedId = body.user_id || body.blocked_id;
+      if (!blockedId) return json({ error: "user_id is required" }, 400);
+      if (blockedId === userId) return json({ error: "You can't block yourself" }, 400);
+      const u = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(blockedId).first();
+      if (!u) return json({ error: "User not found" }, 404);
+      await env.DB.prepare("INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)").bind(userId, blockedId, now).run();
+      return json({ blocked: true });
+    }
+    {
+      const bm = path.match(/^\/api\/blocks\/([^/]+)$/);
+      if (bm && request.method === "DELETE") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        await env.DB.prepare("DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(userId, decodeURIComponent(bm[1])).run();
+        return json({ blocked: false });
+      }
+    }
+
+    // ---- Reports ----
+    const REPORT_REASONS = ["spam", "prohibited", "counterfeit", "harassment", "inappropriate", "scam", "other"];
+    if (path === "/api/reports" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in to file a report" }, 401);
+      const body = await request.json();
+      const subjectType = body.subject_type || body.type || (body.lot_id ? "listing" : (body.user_id ? "user" : ""));
+      const subjectId = body.subject_id || body.lot_id || body.user_id;
+      if (subjectType !== "listing" && subjectType !== "user") return json({ error: "Report a listing or a user" }, 400);
+      if (!subjectId) return json({ error: "What are you reporting?" }, 400);
+      const reason = (body.reason || "").toLowerCase();
+      if (!REPORT_REASONS.includes(reason)) return json({ error: "Choose a reason: " + REPORT_REASONS.join(", ") }, 400);
+      const note = typeof body.note === "string" ? body.note.trim().slice(0, 2000) : "";
+      if (subjectType === "listing") {
+        const lot = await env.DB.prepare("SELECT id FROM lots WHERE id = ?").bind(subjectId).first();
+        if (!lot) return json({ error: "Listing not found" }, 404);
+      } else {
+        const u = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(subjectId).first();
+        if (!u) return json({ error: "User not found" }, 404);
+        if (subjectId === userId) return json({ error: "You can't report yourself" }, 400);
+      }
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO reports (id, reporter_id, subject_type, subject_id, reason, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)"
+      ).bind(id, userId, subjectType, subjectId, reason, note, now).run();
+      return json({ report: { id, subject_type: subjectType, subject_id: subjectId, reason, note, status: "open" } }, 201);
+    }
+    if (path === "/api/admin/reports" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const status = (url.searchParams.get("status") || "open").toLowerCase();
+      const sqlStatus = status === "all" ? "" : "WHERE r.status = ?";
+      const binds = status === "all" ? [] : [status];
+      const { results } = await env.DB.prepare(`
+        SELECT r.*, u.name AS reporter_name,
+          CASE r.subject_type WHEN 'listing' THEN (SELECT title FROM lots WHERE id = r.subject_id) ELSE (SELECT name FROM users WHERE id = r.subject_id) END AS subject_label
+        FROM reports r LEFT JOIN users u ON u.id = r.reporter_id
+        ${sqlStatus}
+        ORDER BY r.created_at DESC LIMIT 200
+      `).bind(...binds).all();
+      return json({ reports: results });
+    }
+    {
+      const rm = path.match(/^\/api\/admin\/reports\/([^/]+)$/);
+      if (rm && request.method === "POST") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+        const body = await request.json().catch(() => ({}));
+        const st = (body.status || "reviewed").toLowerCase();
+        if (!["open", "reviewed", "dismissed"].includes(st)) return json({ error: "status must be open, reviewed, or dismissed" }, 400);
+        const note = typeof body.admin_note === "string" ? body.admin_note.trim().slice(0, 2000) : null;
+        const updated = await env.DB.prepare(
+          "UPDATE reports SET status = ?, admin_note = COALESCE(?, admin_note), reviewed_by = ?, reviewed_at = ? WHERE id = ?"
+        ).bind(st, note, userId, now, rm[1]).run();
+        if (!updated.meta.changes) return json({ error: "Report not found" }, 404);
+        const row = await env.DB.prepare("SELECT * FROM reports WHERE id = ?").bind(rm[1]).first();
+        return json({ report: row });
+      }
+    }
+
 
     return new Response("Lot-ly API", { headers: cors });
   }

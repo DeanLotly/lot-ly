@@ -45,3 +45,27 @@ The buyer-paid fee ("Buyer Protection fee", 5% + $0.70) is shown on listings. Th
 **Admin**: a user with `users.is_admin = 1`, or whose id is listed in the `ADMIN_USER_IDS` env var (comma separated). Grant with e.g. `wrangler d1 execute lot-ly-db --remote --command "UPDATE users SET is_admin = 1 WHERE email = '...'"`. `GET /api/admin/claims?status=escalated` is the review queue; `/api/me` returns `is_admin`, and admins get an "admin" tab in Account. No admin exists by default.
 
 **Stats**: refunded orders are excluded from `sales`, `revenue`, pending/completed payouts and the chart; `refunded`, `claims_to_respond` (open claims against the seller) and `claims_active` were added.
+
+
+## Checkout (migration 0010)
+
+Checkout is a required step before a buy-now purchase is created, and before the seller can ship an auction-won or accepted-offer order.
+
+**Quote** (`GET /api/checkout?lot_id=` or `?order_id=`): item price, Buyer Protection fee (5% + $0.70), shipping, and total. Shipping comes from the listing: `shipping_type` is `flat`, `free`, or `pickup`, plus `shipping_cents` for a seller-set flat rate. Older listings without a type are inferred from the shipping notes (`free` / `included` / `prepaid` → free, `pickup` → pickup, otherwise flat at `$0` until the seller sets a rate). The buyer also gets any saved addresses.
+
+**Complete** (`POST /api/checkout` or `POST /api/purchase` with an address): requires a shipping address (`address_id` or `name`, `line1`, `line2`, `city`, `state`, `zip`, `country`). The address is snapshotted onto the order (`ship_*` columns) and `checkout_completed_at` is set. `save_address` stores it in `addresses` (default if it is the first, or if `default_address` is set). Buy-now marks the lot sold and creates a `pending` order. Auction and accepted-offer orders are created as `awaiting_checkout`; the seller cannot ship until the buyer finishes checkout (then status becomes `pending`).
+
+**Totals:** `orders.total = amount + fee + shipping`. Refunds return `total` to the buyer. When the buyer confirms receipt, the seller is credited `amount + shipping` (the platform keeps the fee). Pickup and free shipping use `shipping = 0`.
+
+**Ledger only — Stripe later:** checkout does not charge a card. The `ledger` object on the quote (`method: "ledger"`) is the hook: a future change can create a PaymentIntent (or Checkout Session) for `total` cents, confirm payment, then call the same `runCheckout` path to snapshot the address and move the order to `pending`. No other money math has to change. Withdrawals / real payouts are still not implemented.
+
+**Saved addresses:** `GET/POST /api/addresses`, `PUT /api/addresses/:id`, `DELETE /api/addresses/:id`, `POST /api/addresses/:id/default`.
+
+## Demo content (`SHOW_DEMO`)
+
+The Worker var `SHOW_DEMO` (default `true` in `api/wrangler.toml`) is the single switch for the sample catalog. Set it to `false` and redeploy `lot-ly-api` to hide demo sellers, their listings, and `is_demo` reviews site-wide (list, detail, seller pages, favorites, Open Graph). While it is on, demo sellers and listings are labeled, demo reviews say “Sample review”, and real users cannot purchase, offer, or bid on demo lots (`409`: "This is a demo listing and isn’t for sale."). Messaging a demo seller is still allowed.
+
+## Safety (reports & blocks)
+
+- **Reports:** `POST /api/reports` `{ subject_type: "listing"|"user", lot_id or user_id, reason, note }`. Reasons: spam, prohibited, counterfeit, harassment, inappropriate, scam, other. Admins see `GET /api/admin/reports?status=open|reviewed|dismissed|all` and `POST /api/admin/reports/:id` `{ status, admin_note }`.
+- **Blocks:** `POST /api/blocks` `{ user_id }`, `DELETE /api/blocks/:userId`, `GET /api/blocks`. If either person has blocked the other they cannot message, offer, bid, or buy from each other. The blocker’s feed hides the blocked seller’s listings (and the reverse).
