@@ -286,7 +286,7 @@ function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   const field = { width: '100%', padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, boxSizing: 'border-box' }
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', overflowX: 'auto', paddingBottom: 4, maxWidth: '100%', WebkitOverflowScrolling: 'touch' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', overflowX: 'auto', paddingBottom: 4, paddingRight: 4, maxWidth: '100%', WebkitOverflowScrolling: 'touch' }}>
         {pill(open || chips.some(c => c.key !== 'sort' && c.key !== 'type'), () => setOpen(true), 'Filters')}
         {pill(filters.type === 'fixed', () => set('type', filters.type === 'fixed' ? '' : 'fixed'), 'Buy now')}
         {pill(filters.type === 'auction', () => set('type', filters.type === 'auction' ? '' : 'auction'), 'Auction')}
@@ -571,7 +571,7 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
           </div>
           {lot.description && <div style={{ fontSize: 14, color: '#555', marginBottom: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{lot.description}</div>}
           {!!lot.seller_away && <AwayNotice until={lot.seller_away_until} own={!!(user && user.id === lot.seller_id)} />}
-          {lot.seller_is_demo && (
+          {!!lot.seller_is_demo && (
             <div style={{ fontSize: 13, color: '#6a5416', marginBottom: 10, padding: '10px 12px', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 10 }}>
               <b>Demo listing — not for sale.</b> This sample item is here so you can browse the catalog. You can message the demo seller, but you can't buy, bid, or make an offer.
             </div>
@@ -629,18 +629,18 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
           )}
         </div>
         <div style={{ flexShrink: 0, padding: '10px 16px calc(12px + env(safe-area-inset-bottom, 0px))', borderTop: '1px solid #eee', background: '#fff' }}>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {active && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
-            <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
-            {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
           {active && !lot.seller_is_demo && !lot.seller_away && (lot.listing_type === 'fixed' ? (
-              <>
-                <button onClick={() => onPurchase && onPurchase(lot)} style={{ padding: '14px 22px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Buy</button>
-                <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ padding: '14px 18px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
-              </>
-            ) : (
-              <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ padding: '14px 28px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
-            ))}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <button onClick={() => onPurchase && onPurchase(lot)} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Buy</button>
+              <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
+            </div>
+          ) : active && !lot.seller_is_demo && !lot.seller_away ? (
+            <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ width: '100%', marginBottom: 8, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
+          ) : null)}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {active && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
+            <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
+            {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
           </div>
         </div>
       </div>
@@ -659,7 +659,7 @@ function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, pick }) 
         {lotImageList(lot.image_keys).length > 1 && <div style={{ position: 'absolute', bottom: 8, right: 8, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>📷 {lotImageList(lot.image_keys).length}</div>}
         {!!lot.seller_away && <div style={{ position: 'absolute', bottom: 8, left: 8, background: '#f3effb', color: '#5b4a8a', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Seller away</div>}
         {pick && pick.selectable && <div style={{ position: 'absolute', top: 36, left: 8, width: 22, height: 22, borderRadius: 6, background: pick.selected ? '#111' : 'rgba(255,255,255,0.92)', color: '#fff', border: '2px solid #111', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700 }}>{pick.selected ? '✓' : ''}</div>}
-        {lot.seller_is_demo && <div style={{ position: 'absolute', top: 8, left: lot.listing_type === 'fixed' ? 58 : 8, background: '#efe6d0', color: '#6a5416', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Demo</div>}
+        {!!lot.seller_is_demo && <div style={{ position: 'absolute', top: 8, left: lot.listing_type === 'fixed' ? 58 : 8, background: '#efe6d0', color: '#6a5416', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Demo</div>}
         <button onClick={e => { e.stopPropagation(); onWatch(lot.id) }} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: 18, minWidth: 36, minHeight: 36, padding: '0 8px', fontSize: 15, cursor: 'pointer' }}>
           {watched ? '♥' : '♡'}{Number(lot.favorite_count) > 0 ? <span style={{ fontSize: 10, marginLeft: 3, color: '#666' }}>{lot.favorite_count}</span> : null}
         </button>

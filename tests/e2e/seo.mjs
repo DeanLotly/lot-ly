@@ -23,7 +23,7 @@ const page = await browser.newPage({ userAgent: UA })
 try {
   const robots = await get(SITE + '/robots.txt')
   ok('robots.txt 200', robots.status === 200, String(robots.status))
-  ok('robots.txt allows /', /Allow:\s*\/\b/.test(robots.body))
+  ok('robots.txt allows /', /Allow:\s*\/\s*$/m.test(robots.body))
   ok('robots.txt disallows /account', /Disallow:\s*\/account/.test(robots.body))
   ok('robots.txt points at sitemap', robots.body.includes('Sitemap:') && robots.body.includes('/sitemap.xml'))
 
@@ -47,7 +47,7 @@ try {
   }
 
   const metaOf = async (path) => {
-    const res = await page.goto(SITE + path, { waitUntil: 'domcontentloaded' })
+    const res = await page.goto(SITE + path, { waitUntil: 'networkidle' })
     const info = await page.evaluate(() => {
       const q = (s) => { const el = document.querySelector(s); return el && (el.content || el.href || el.textContent) || '' }
       return {
@@ -76,7 +76,8 @@ try {
   ok('search canonical includes /search', /\/search/.test(search.canonical))
 
   const help = await metaOf('/help')
-  ok('help page renders How Lot-ly works', await page.locator('text=How Lot-ly works').count() > 0)
+  await page.getByRole('heading', { name: 'How Lot-ly works' }).waitFor({ timeout: 10000 })
+  ok('help page renders How Lot-ly works', await page.getByRole('heading', { name: 'How Lot-ly works' }).count() > 0)
   ok('help canonical', help.canonical.endsWith('/help'))
   ok('help description present', /buying|selling|bundles/i.test(help.description))
 
@@ -105,7 +106,7 @@ try {
   }
 
   // footer links on home
-  await page.goto(SITE + '/', { waitUntil: 'domcontentloaded' })
+  await page.goto(SITE + '/', { waitUntil: 'networkidle' })
   ok('home footer links to help and legal pages',
     await page.locator('footer a[href="/help"]').count() > 0 &&
     await page.locator('footer a[href="/buyer-protection"]').count() > 0 &&

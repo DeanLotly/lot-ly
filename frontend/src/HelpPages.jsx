@@ -86,7 +86,7 @@ function BuyerProtection({ go }) {
   return (
     <article style={wrap}>
       <h1 style={h1}>Buyer Protection</h1>
-      <p style={{ ...p, color: '#555' }}>This is a plain-language description of how Buyer Protection works on Lot-ly today. It is not a legal contract or legal advice.</p>
+      <p style={{ ...p, color: '#555' }}>This is a plain-language description of how Buyer Protection works on Lot-ly today. It is not a legal contract and is not legal advice.</p>
 
       <h2 style={h2}>The fee</h2>
       <p style={p}>Every order includes a Buyer Protection fee of <b>5% of the item amount, plus $0.70</b>. You see this at checkout before you confirm. On a bundle the fee is calculated once, on the discounted subtotal (after any bundle discount), not on each item separately. The seller does not receive the fee; Lot-ly keeps it.</p>
