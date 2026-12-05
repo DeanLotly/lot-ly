@@ -941,7 +941,7 @@
   left: 12px;
   right: 12px;
   bottom: calc(72px + env(safe-area-inset-bottom, 0px));
-  z-index: 180;
+  z-index: 320;
   max-width: 520px;
   margin: 0 auto;
   background: var(--card-bg, #FBF6EE);
