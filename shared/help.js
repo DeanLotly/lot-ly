@@ -261,6 +261,20 @@ export const HELP_ARTICLES = [
   },
   {
     category: "account-safety",
+    slug: "prohibited-items",
+    title: "Prohibited items",
+    description: "What you can and can't list on Lot-ly.",
+    body: [
+      p("Lot-ly is a marketplace for secondhand and preloved goods. Some items aren't allowed, and listings that appear to include them are blocked or held for review."),
+      p("You may not list weapons or explosives (including firearms and ammunition), illegal drugs, counterfeit or replica goods, live animals, recalled products, government IDs or personal documents, or stolen property."),
+      p("Tobacco and vape products, cannabis or CBD items, and weapon-like objects such as swords or airsoft guns may be removed after review. “Inspired by,” lookalike, or dupe listings can also be held if they appear to copy a brand."),
+      p("If you try to publish a prohibited item, you'll see a clear message and the listing won't go live. When we're unsure, the listing can still be published and our team will review it."),
+      p("Keep payments and contact on Lot-ly. Paying off-platform (Venmo, Zelle, Cash App, PayPal Friends and Family, crypto, or gift cards) or moving the conversation to WhatsApp or Telegram isn't protected. If a message looks like it's heading off-platform, the other person sees a reminder to stay protected and pay only through Lot-ly."),
+      p("New accounts are limited to 10 active listings, 8 new conversations a day, and 10 offers a day until the account is 7 days old and has a completed sale. The caps lift on their own once both are true."),
+    ],
+  },
+  {
+    category: "account-safety",
     slug: "reviews-follows-and-safety",
     title: "Reviews, follows, and safety",
     description: "Leaving a review, following a shop, blocking, and reporting.",
@@ -268,6 +282,7 @@ export const HELP_ARTICLES = [
       p("After an order is confirmed, the buyer and seller can leave a review for 14 days. Reviews can include a photo. A seller may reply to a review on their shop. Lot-ly can hide a review if it breaks the rules."),
       p("You can follow a shop to see it under Account → Following and to hear about new listings when those notices are on."),
       p("You can block a member from their profile or conversation, and you can report a listing, message, or user. Reports go to Lot-ly staff. Blocking stops new contact between you."),
+      p("Pay only through Lot-ly. If someone asks you to use a payment app, share a phone number, or move to another chat app, stay on the thread and report the conversation. See Prohibited items for what can't be listed."),
     ],
   },
 ];
