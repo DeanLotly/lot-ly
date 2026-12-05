@@ -156,7 +156,7 @@ test('offer automation fields and Buy It Now field in the listing form', { proje
   const sh = shots()
   if (sh) await sp.locator('fieldset.offer-rules').screenshot({ path: sh + '/offer-automation-form.png' })
   // Auctions get a Buy It Now field with the 30% rule.
-  await sp.getByRole('button', { name: 'Auction', exact: true }).click()
+  await sp.getByRole('dialog', { name: 'Create listing' }).getByRole('button', { name: 'Auction', exact: true }).click()
   await sp.getByLabel('Starting bid', { exact: true }).fill('10')
   const bin = sp.getByLabel('Buy It Now price (optional)')
   await bin.scrollIntoViewIfNeeded()
