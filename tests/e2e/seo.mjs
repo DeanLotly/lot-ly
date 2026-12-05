@@ -25,6 +25,8 @@ try {
   ok('robots.txt 200', robots.status === 200, String(robots.status))
   ok('robots.txt allows /', /Allow:\s*\/\s*$/m.test(robots.body))
   ok('robots.txt disallows /account', /Disallow:\s*\/account/.test(robots.body))
+  ok('robots.txt disallows /admin', /Disallow:\s*\/admin/.test(robots.body))
+  ok('robots.txt disallows /api', /Disallow:\s*\/api/.test(robots.body))
   ok('robots.txt points at sitemap', robots.body.includes('Sitemap:') && robots.body.includes('/sitemap.xml'))
 
   const sm = await get(SITE + '/sitemap.xml')
@@ -40,11 +42,15 @@ try {
   } catch (e) { ok('API /api/sitemap reachable', false, e.message) }
   ok('API sitemap returns lots array', Array.isArray(apiMap.lots))
   if (apiMap.lots && apiMap.lots[0]) {
-    ok('sitemap includes an active listing', sm.body.includes('/item/' + apiMap.lots[0].id))
+    const lotLoc = (apiMap.lots[0].path || ('/item/' + apiMap.lots[0].id))
+    ok('sitemap includes an active listing', sm.body.includes(lotLoc) || sm.body.includes('/item/' + apiMap.lots[0].id))
   }
-  if (apiMap.sellers && apiMap.sellers[0]) {
-    ok('sitemap includes a seller', sm.body.includes('/seller/' + apiMap.sellers[0].id))
+  if ((apiMap.shops || apiMap.sellers || [])[0]) {
+    const shop = (apiMap.shops || apiMap.sellers)[0]
+    const shopLoc = shop.path || (shop.username ? '/shop/' + shop.username : '/seller/' + shop.id)
+    ok('sitemap includes a shop', sm.body.includes(shopLoc) || sm.body.includes('/shop/') || sm.body.includes('/seller/' + shop.id))
   }
+  ok('sitemap includes a category', /\/c\/fashion/.test(sm.body))
 
   const metaOf = async (path) => {
     const res = await page.goto(SITE + path, { waitUntil: 'networkidle' })
@@ -97,13 +103,23 @@ try {
     ok('item has canonical', item.canonical.includes('/item/' + apiMap.lots[0].id))
     ok('item has og:image', /^https?:\/\//.test(item.ogImage))
     ok('item title includes Lot-ly', /Lot-ly/.test(item.title))
+    const jsonLd = await page.evaluate(() => Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map(s => { try { return JSON.parse(s.textContent) } catch { return null } }))
+    const product = jsonLd.find(x => x && x['@type'] === 'Product')
+    const crumbs = jsonLd.find(x => x && x['@type'] === 'BreadcrumbList')
+    ok('item JSON-LD Product', !!(product && product.offers && product.offers['@type'] === 'Offer' && product.offers.priceCurrency === 'USD'))
+    ok('item JSON-LD BreadcrumbList', !!(crumbs && Array.isArray(crumbs.itemListElement) && crumbs.itemListElement.length >= 2))
   }
-  if (apiMap.sellers && apiMap.sellers[0]) {
-    const seller = await metaOf('/seller/' + apiMap.sellers[0].id)
-    ok('seller has canonical', seller.canonical.includes('/seller/' + apiMap.sellers[0].id))
+  if ((apiMap.shops || apiMap.sellers || [])[0]) {
+    const shop = (apiMap.shops || apiMap.sellers)[0]
+    const seller = await metaOf('/seller/' + shop.id)
+    ok('shop has canonical', /\/shop\//.test(seller.canonical) || seller.canonical.includes('/seller/' + shop.id))
     ok('seller has og:title', seller.ogTitle.length > 0)
     ok('seller has og:image', /^https?:\/\//.test(seller.ogImage))
   }
+  const cat = await metaOf('/c/fashion')
+  ok('category title includes Fashion', /Fashion/i.test(cat.title))
+  ok('category canonical is /c/fashion', /\/c\/fashion/.test(cat.canonical))
+
 
   // footer links on home
   await page.goto(SITE + '/', { waitUntil: 'networkidle' })

@@ -11,6 +11,7 @@ import {
   LotGrid, LotCard, LotRail, SearchBox,
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
   parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, browsePath,
+  itemPath, shopPath, matchesItemParam,
   FilterBar, SellerPage, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
   BundleTray,
   groupOfferChains, useLockBody, pageShellStyle, packMasonry, useLayoutMedia,
@@ -97,7 +98,7 @@ export default function App() {
   const sentinelRef = useRef(null)
   const lotSeq = useRef(0)
   const route = parsePath(loc.split('?')[0] || '/', loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
-  const tab = route.name === 'search' ? 'home' : route.name
+  const tab = (route.name === 'search' || route.name === 'category') ? 'home' : (route.name === 'shop' ? 'seller' : route.name)
   const accountSection = route.name === 'account' ? route.section : 'overview'
   const cat = (CATS.find(c => (c.slugs || [])[0] === filters.category) || {}).id || (filters.category ? filters.category : 'All')
   const showTiles = tab === 'home' && !filtersActive(filters)
@@ -186,12 +187,13 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (route.name === 'home' || route.name === 'search') {
+    if (route.name === 'home' || route.name === 'search' || route.name === 'category') {
       const f = filtersFromSearch(loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
+      if (route.name === 'category') f.category = route.category || ''
       setFilters(f)
       setSearchInput(f.q || '')
     }
-  }, [loc, route.name])
+  }, [loc, route.name, route.category])
 
   useEffect(() => {
     if (route.name === 'account' && !getToken()) setShowAuth(true)
@@ -204,7 +206,7 @@ export default function App() {
   useEffect(() => {
     const t = setTimeout(() => {
       if ((searchInput || '') === (filters.q || '')) return
-      if (route.name === 'account' || route.name === 'watchlist' || route.name === 'seller') {
+      if (route.name === 'account' || route.name === 'watchlist' || route.name === 'seller' || route.name === 'shop') {
         applyFilters({ ...DEFAULT_FILTERS, q: searchInput }, true)
         return
       }
@@ -217,7 +219,7 @@ export default function App() {
     const id = typeof lotOrId === 'string' ? lotOrId : lotOrId && lotOrId.id
     if (!id) return
     if (typeof lotOrId === 'object') setSelected(lotOrId)
-    go('/item/' + encodeURIComponent(id))
+    go(typeof lotOrId === 'object' ? itemPath(lotOrId) : '/item/' + encodeURIComponent(id))
   }
 
   const closeLot = () => {
@@ -309,7 +311,7 @@ export default function App() {
     setBundleSeed({ sellerId: lot.seller_id, lotId: lot.id })
     setSelected(null)
     setItemError('')
-    go('/seller/' + encodeURIComponent(lot.seller_id))
+    go(shopPath({ id: lot.seller_id, username: lot.seller_username }))
   }
 
   useEffect(() => {
@@ -343,7 +345,13 @@ export default function App() {
   }, [shopBundleCart && shopBundleCart.sellerId, shopBundleCart && (shopBundleCart.items || []).map((i) => i.id).join(',')])
 
   const openSeller = (lotOrId) => {
-    const id = typeof lotOrId === 'string' ? lotOrId : lotOrId && lotOrId.seller_id
+    if (lotOrId && typeof lotOrId === 'object') {
+      const id = lotOrId.seller_id || lotOrId.id
+      if (!id && !lotOrId.username && !lotOrId.seller_username) return
+      go(shopPath({ id, username: lotOrId.seller_username || lotOrId.username }))
+      return
+    }
+    const id = lotOrId
     if (!id) return
     go('/seller/' + encodeURIComponent(id))
   }
@@ -656,7 +664,7 @@ export default function App() {
       return
     }
     setItemError('')
-    const cached = lots.find(l => l.id === route.id) || myLots.find(l => l.id === route.id) || watchLots.find(l => l.id === route.id)
+    const cached = lots.find(l => matchesItemParam(l, route.id)) || myLots.find(l => matchesItemParam(l, route.id)) || watchLots.find(l => matchesItemParam(l, route.id))
     if (cached) setSelected(cached)
     apiFetch('/api/lots/' + encodeURIComponent(route.id), { headers: authHeaders() })
       .then(r => r.json())
@@ -707,14 +715,24 @@ export default function App() {
     let title = 'Lot-ly — Buy and sell secondhand'
     let desc = PAGE_META.home.description
     let path = '/'
-    if (route.name === 'item' && selected && selected.id === route.id) {
-      title = selected.title + ' — $' + (selected.current_bid / 100).toFixed(2) + ' | Lot-ly'
-      desc = String(selected.description || title).slice(0, 240)
-      path = '/item/' + encodeURIComponent(selected.id)
-    } else if (route.name === 'seller') {
-      title = 'Seller | Lot-ly'
+    if (route.name === 'item' && selected && matchesItemParam(selected, route.id)) {
+      const gone = selected.status && selected.status !== 'active'
+      title = gone
+        ? ((selected.status === 'sold' || selected.status === 'deleted' || selected.status === 'hidden' || selected.status === 'removed') ? 'This item has sold' : 'This item has ended') + ' — ' + (selected.title || 'Listing') + ' | Lot-ly'
+        : selected.title + ' — $' + (selected.current_bid / 100).toFixed(2) + ' | Lot-ly'
+      desc = gone
+        ? 'This item has sold. See similar items on Lot-ly.'
+        : String(selected.description || title).slice(0, 240)
+      path = itemPath(selected)
+    } else if (route.name === 'seller' || route.name === 'shop') {
+      title = 'Shop | Lot-ly'
       desc = 'Shop this seller’s listings on Lot-ly.'
-      path = '/seller/' + encodeURIComponent(route.id)
+      path = route.name === 'shop' ? '/shop/' + encodeURIComponent(route.id) : '/seller/' + encodeURIComponent(route.id)
+    } else if (route.name === 'category') {
+      const label = (CATS.find(c => (c.slugs || []).includes(route.category)) || {}).id || route.category
+      title = label + ' — Lot-ly'
+      desc = 'Shop secondhand ' + label + ' on Lot-ly, a secondhand marketplace.'
+      path = '/c/' + encodeURIComponent(route.category) + (loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
     } else if (route.name === 'search') {
       title = (filters.q ? ('“' + filters.q + '” · ') : '') + 'Search | Lot-ly'
       desc = filters.q ? ('Search results for “' + filters.q + '” on Lot-ly, a secondhand marketplace.') : PAGE_META.search.description
@@ -737,7 +755,21 @@ export default function App() {
     let md = document.querySelector('meta[name="description"]')
     if (!md) { md = document.createElement('meta'); md.setAttribute('name', 'description'); document.head.appendChild(md) }
     md.setAttribute('content', desc)
-  }, [route.name, route.id, route.section, selected, filters.q, loc])
+    let robots = document.querySelector('meta[name="robots"]')
+    const gone = route.name === 'item' && selected && matchesItemParam(selected, route.id) && selected.status && selected.status !== 'active'
+    if (gone || route.name === 'account') {
+      if (!robots) { robots = document.createElement('meta'); robots.setAttribute('name', 'robots'); document.head.appendChild(robots) }
+      robots.setAttribute('content', route.name === 'account' ? 'noindex, nofollow' : 'noindex, follow')
+    } else if (robots && !/^\/(account|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {
+      robots.setAttribute('content', 'index, follow')
+    }
+  }, [route.name, route.id, route.section, route.category, selected, filters.q, loc])
+
+  useEffect(() => {
+    if (route.name !== 'item' || !selected || !matchesItemParam(selected, route.id)) return
+    const want = itemPath(selected)
+    if (window.location.pathname !== want) go(want + window.location.search, true)
+  }, [route.name, route.id, selected && selected.id, selected && selected.title])
 
   useEffect(() => {
     if (route.name !== 'watchlist' && route.name !== 'account') return
@@ -1323,7 +1355,7 @@ export default function App() {
           />
         )}
         {tab === 'seller' && route.id && (
-          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} />
+          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} onResolved={(seller) => { const want = shopPath(seller); if (window.location.pathname !== want) go(want, true) }} />
         )}
         {(tab === 'home') && (
           <div style={{ minHeight: 88 }}>
@@ -1434,7 +1466,7 @@ export default function App() {
             if (ok) clearBundleCart()
             return ok
           }}
-          onShopSeller={() => go('/seller/' + encodeURIComponent(shopBundleCart.sellerId))}
+          onShopSeller={() => go(shopPath({ id: shopBundleCart.sellerId, username: shopBundleCart.sellerUsername }))}
         />
       ) : null}
       {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); setToast(d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}

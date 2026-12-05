@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, usesMaterial, CATALOG_BRANDS, splitFilter, joinFilter, normalizeCondition } from './catalog.js'
+import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unavailableCopy, isUnavailableLot, matchesItemParam } from '../../shared/seo.js'
 
 export const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 export function authHeaders(json) {
@@ -43,7 +44,7 @@ export async function apiJson(path, opts) {
   try { return await res.json() } catch { return { error: 'Bad response' } }
 }
 export function navItemActive(item, routeName) {
-  if (item === 'Home') return routeName === 'home' || routeName === 'search'
+  if (item === 'Home') return routeName === 'home' || routeName === 'search' || routeName === 'category'
   if (item === 'Following') return routeName === 'following'
   if (item === 'Watchlist') return routeName === 'watchlist'
   if (item === 'Account') return routeName === 'account'
@@ -447,11 +448,15 @@ export const CONDITION_OPTIONS = [
   ...CONDITIONS.map((c) => [c.id, c.label]),
 ]
 
+export { itemPath, shopPath, categoryPath, categoryFromSlug, matchesItemParam, isUnavailableLot, unavailableCopy }
+
 export function parsePath(pathname, search) {
   const path = (pathname || '/').replace(/\/+$/, '') || '/'
+  const seo = parseSeoPath(path)
+  if (seo && seo.name === 'item') return { name: 'item', id: seo.param, param: seo.param }
+  if (seo && (seo.name === 'shop' || seo.name === 'seller')) return { name: seo.name, id: seo.id }
+  if (seo && seo.name === 'category') return { name: 'category', category: seo.category, id: seo.category }
   let m
-  if ((m = path.match(/^\/item\/([^/]+)$/))) return { name: 'item', id: decodeURIComponent(m[1]) }
-  if ((m = path.match(/^\/seller\/([^/]+)$/))) return { name: 'seller', id: decodeURIComponent(m[1]) }
   if (path === '/watchlist') return { name: 'watchlist' }
   if (path === '/following') return { name: 'following' }
   if (path === '/account' || path.startsWith('/account/')) {
@@ -503,9 +508,53 @@ export function filtersActive(f) {
 }
 
 export function browsePath(f) {
+  const slug = (f && f.category) || ''
+  const cat = categoryFromSlug(slug)
+  if (cat) {
+    const rest = searchFromFilters({ ...f, category: '' })
+    return categoryPath(cat.slug) + rest
+  }
   const q = searchFromFilters(f)
   return q ? '/search' + q : '/'
 }
+
+export function ShareButton({ title, text, url, label = 'Share', style }) {
+  const [copied, setCopied] = useState(false)
+  const onShare = async (e) => {
+    if (e && e.stopPropagation) e.stopPropagation()
+    const shareUrl = url || (typeof location !== 'undefined' ? location.href : '')
+    const payload = { title: title || 'Lot-ly', text: text || title || '', url: shareUrl }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share(payload)
+        return
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl)
+      } else if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea')
+        ta.value = shareUrl
+        ta.setAttribute('readonly', '')
+        ta.style.position = 'fixed'
+        ta.style.left = '-9999px'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {}
+  }
+  return (
+    <button type="button" onClick={onShare} style={{ padding: '10px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', ...style }}>{copied ? 'Link copied' : label}</button>
+  )
+}
+
 
 
 export function toggleFilterValue(current, id) {
@@ -810,7 +859,7 @@ export function BundleTray({ bundle, quote, quoteError, onRemove, onClear, onChe
   )
 }
 
-export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRelist, onNeedAuth, onReport, onBlock, bundleSeed, onBundleSeedUsed, onBundleCheckout, bundle, onToggleBundleItem, onStartBundle, onRequestBundle }) {
+export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRelist, onNeedAuth, onReport, onBlock, bundleSeed, onBundleSeedUsed, onBundleCheckout, bundle, onToggleBundleItem, onStartBundle, onRequestBundle, onResolved }) {
   const [seller, setSeller] = useState(null)
   const [lots, setLots] = useState([])
   const [reviews, setReviews] = useState([])
@@ -844,6 +893,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       const d = await r.json()
       if (d.error) { setError(d.error); setLoading(false); return }
       setSeller(d.seller)
+      if (d.seller && onResolved) onResolved(d.seller)
       setSold(d.sold_count || 0)
       setReviews(d.reviews || [])
       setLots(prev => append ? [...prev, ...(d.lots || [])] : (d.lots || []))
@@ -912,13 +962,16 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
               {parseTiers(seller.bundle_tiers).length > 0 && !seller.is_demo && <div style={{ marginTop: 8, fontSize: 12, color: '#7a6a3a', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 8, padding: '6px 10px', display: 'inline-block' }}>🧺 Bundle & save: {tierText(parseTiers(seller.bundle_tiers))}</div>}
               {canBundle && !inBundleMode && <div style={{ marginTop: 10 }}><button type="button" onClick={startBundle} style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>🧺 Shop bundle</button></div>}
             </div>
-            {user && user.id === sellerId ? null : (
-              <div style={{ display: 'flex', flexDirection: narrow ? 'row' : 'column', flexWrap: 'wrap', gap: 8, alignItems: 'stretch', flexShrink: 0 }}>
-                <button type="button" disabled={followBusy} onClick={toggleFollow} style={{ padding: '10px 16px', borderRadius: 10, border: seller.following ? '1px solid #ddd' : 'none', background: seller.following ? '#fff' : '#111', color: seller.following ? '#111' : '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{seller.following ? 'Following' : 'Follow'}</button>
-                {onBlock && <button type="button" onClick={async () => { await onBlock(seller); setSeller(prev => prev ? { ...prev, blocked: !prev.blocked } : prev) }} style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #ddd', background: '#fff', color: '#333', fontSize: 12, cursor: 'pointer' }}>{seller.blocked ? 'Unblock' : 'Block'}</button>}
-                {onReport && <button type="button" onClick={() => onReport({ type: 'user', user: seller })} style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #ddd', background: '#fff', color: '#666', fontSize: 12, cursor: 'pointer' }}>Report</button>}
-              </div>
-            )}
+            <div style={{ display: 'flex', flexDirection: narrow ? 'row' : 'column', flexWrap: 'wrap', gap: 8, alignItems: 'stretch', flexShrink: 0 }}>
+              <ShareButton title={(seller.name || 'Shop') + ' on Lot-ly'} text={'Shop ' + (seller.name || 'this seller') + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} />
+              {user && (user.id === sellerId || user.id === seller.id) ? null : (
+                <>
+                  <button type="button" disabled={followBusy} onClick={toggleFollow} style={{ padding: '10px 16px', borderRadius: 10, border: seller.following ? '1px solid #ddd' : 'none', background: seller.following ? '#fff' : '#111', color: seller.following ? '#111' : '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{seller.following ? 'Following' : 'Follow'}</button>
+                  {onBlock && <button type="button" onClick={async () => { await onBlock(seller); setSeller(prev => prev ? { ...prev, blocked: !prev.blocked } : prev) }} style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #ddd', background: '#fff', color: '#333', fontSize: 12, cursor: 'pointer' }}>{seller.blocked ? 'Unblock' : 'Block'}</button>}
+                  {onReport && <button type="button" onClick={() => onReport({ type: 'user', user: seller })} style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #ddd', background: '#fff', color: '#666', fontSize: 12, cursor: 'pointer' }}>Report</button>}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1096,8 +1149,10 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
     <div>
       <div style={{ fontSize: desktop ? 26 : 22, fontWeight: 700, lineHeight: 1.25, marginBottom: 6 }}>{lot.title}{lot.seller_is_demo ? <span style={{ marginLeft: 8 }}><DemoBadge /></span> : null}</div>
       {lot.status && lot.status !== 'active' && (
-        <div style={{ fontSize: 13, color: '#888', marginBottom: 8, textTransform: 'capitalize' }}>
-          {lot.closed_reason === 'no_bids' ? 'Ended — no bids' : lot.closed_reason === 'reserve_not_met' ? 'Ended — reserve not met' : lot.status === 'sold' && lot.order_status === 'refunded' ? 'Sold, then refunded' : lot.status === 'sold' ? 'Sold' : 'Ended'}
+        <div role="status" style={{ fontSize: 15, fontWeight: 700, color: '#7A3B16', background: '#F8EFE4', border: '1px solid #E6D4BE', borderRadius: 10, padding: '10px 12px', marginBottom: 10 }}>
+          {unavailableCopy(lot)}
+          {lot.status === 'sold' && lot.order_status === 'refunded' ? ' · then refunded' : ''}
+          {lot.closed_reason === 'no_bids' ? ' — no bids' : lot.closed_reason === 'reserve_not_met' ? ' — reserve not met' : ''}
           {lot.relisted_to ? ' · Relisted' : ''}
         </div>
       )}
@@ -1273,6 +1328,7 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
       ) : null)}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {active && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your max bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
+        <ShareButton title={lot.title ? lot.title + ' on Lot-ly' : 'Lot-ly'} text={lot.title || ''} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + itemPath(lot)} />
         <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
         {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
       </div>
