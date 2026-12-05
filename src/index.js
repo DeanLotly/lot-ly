@@ -336,9 +336,9 @@ const handle = async (request, env, ctx) => {
       return withSecurity(new Response(html, { headers: htmlHeaders() }));
     }
 
-    if (path === "/reset-password" || path === "/verify-email" || path === "/unsubscribe") {
+    if (path === "/reset-password" || path === "/verify-email" || path === "/unsubscribe" || path === "/payouts/return" || path === "/payouts/refresh") {
       let html = await htmlIndex(env, url);
-      const titles = { "/reset-password": "Reset password — Lot-ly", "/verify-email": "Verify email — Lot-ly", "/unsubscribe": "Unsubscribe — Lot-ly" };
+      const titles = { "/reset-password": "Reset password — Lot-ly", "/verify-email": "Verify email — Lot-ly", "/unsubscribe": "Unsubscribe — Lot-ly", "/payouts/return": "Payout setup — Lot-ly", "/payouts/refresh": "Payout setup — Lot-ly" };
       html = injectMeta(html, { title: titles[path], description: DEFAULT_DESC, url: self + path, image: DEFAULT_IMAGE, robots: "noindex, nofollow" });
       html = html.replace("</head>", '<meta name="referrer" content="no-referrer" />\n</head>');
       return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } }));

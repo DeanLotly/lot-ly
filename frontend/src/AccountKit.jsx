@@ -8,7 +8,7 @@ import {
   LIMIT, useMedia, useLockBody, LotGrid, LotCard,
   DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
   Countdown, PriceView, money, timeAgo, lotThumb, StatTile,
-  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName
+  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig
 } from './lib.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
@@ -325,6 +325,11 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
   const [msg, setMsg] = useState('')
   const [qReview, setQReview] = useState('')
   const [reviews, setReviews] = useState([])
+  const cfg = usePublicConfig()
+  const cardOn = !!(cfg && cfg.stripe_enabled)
+  const [pay, setPay] = useState(null)
+  const loadPayments = () => apiFetch('/api/admin/payments', { headers: authHeaders() }).then(r => r.json()).then(d => setPay(d.error ? { error: d.error } : d)).catch(() => setPay({ error: 'Could not load payments' }))
+  useEffect(() => { if (cardOn) loadPayments() }, [cardOn])
   const loadStats = () => apiFetch('/api/admin/stats', { headers: authHeaders() }).then(r => r.json()).then(d => { if (!d.error) setStats(d) })
   const loadReturns = () => apiFetch('/api/admin/returns?status=escalated', { headers: authHeaders() }).then(r => r.json()).then(d => setRets(d.returns || []))
   useEffect(() => { loadStats(); loadReturns() }, [])
@@ -355,8 +360,32 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('users', 'Users')}
         {tab('listings', 'Listings')}
         {tab('reviews', 'Reviews')}
+        {cardOn && tab('payments', 'Payments', pay && pay.flagged ? pay.flagged.length : (stats && stats.payments_flagged) || 0)}
         {tab('tickets', 'Support')}
       </div>
+      {view === 'payments' && cardOn && (
+        <div>
+          {!pay && <div style={{ color: '#888', fontSize: 14 }}>Loading…</div>}
+          {pay && pay.error && <div style={{ color: '#b42318', fontSize: 14 }}>{pay.error}</div>}
+          {pay && !pay.error && (
+            <>
+              <div style={{ fontSize: 13, color: '#555', marginBottom: 10 }}>{pay.unpaid_orders} unpaid card order(s) · {pay.awaiting_payout.count} payout(s) waiting on seller setup ({moneyish(pay.awaiting_payout.cents)})</div>
+              {pay.flagged.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No flagged orders. Disputes and refunds made in Stripe show up here.</div>}
+              {pay.flagged.map(f => (
+                <div key={f.id} style={{ background: '#fff', border: '1px solid #f0c4be', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#b42318' }}>{({ dispute: 'Chargeback / dispute', refunded_in_stripe: 'Refunded in Stripe', partial_refund_in_stripe: 'Partial refund in Stripe', amount_mismatch: 'Amount mismatch' })[f.admin_flag] || f.admin_flag}</div>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>{moneyish(f.total)}</div>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#555', margin: '4px 0' }}>{f.admin_flag_note}</div>
+                  <div style={{ fontSize: 12, color: '#888' }}>Order {f.id.slice(0, 8)} · {f.status} · payout {f.payout_status} · {f.buyer_name || 'Buyer'} → {f.seller_name || 'Seller'}</div>
+                  <button type="button" onClick={async () => { await act('/api/admin/orders/' + f.id + '/clear-flag'); loadPayments() }} style={{ marginTop: 8, padding: '6px 12px', background: '#fff', border: '1px solid #ccc', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Clear flag (releases the payout hold)</button>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
       {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginBottom: 8 }}>{msg}</div>}
       {view === 'stats' && stats && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
@@ -556,6 +585,17 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
   const [reviewBusy, setReviewBusy] = useState(false)
   const [reviewError, setReviewError] = useState('')
   const [localReview, setLocalReview] = useState(null)
+  const [payBusy, setPayBusy] = useState(false)
+  const [payError, setPayError] = useState('')
+  const payNow = async () => {
+    setPayBusy(true); setPayError('')
+    try {
+      const d = await apiJson('/api/orders/' + order.id + '/pay', { method: 'POST', json: true, body: '{}' })
+      if (d.url) { window.location.assign(d.url); return }
+      setPayError(d.error || 'Could not start the payment.')
+    } catch { setPayError('Could not start the payment.') }
+    setPayBusy(false)
+  }
   const isSeller = order.role === 'seller'
   const refunded = order.status === 'refunded'
   const pickup = order.shipping_type === 'pickup'
@@ -656,6 +696,20 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           <button type="button" onClick={() => onCheckout && onCheckout({ orderId: order.id })} style={btn}>Check out</button>
         </div>
       )}
+      {order.status === 'awaiting_payment' && !isSeller && (
+        <div style={{ marginBottom: 10, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Payment needed · {money(order.total)}</div>
+          <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Pay by card on Stripe's secure page. The item is held for you for a short time; if it isn't paid it goes back on sale.</div>
+          {(payError || order.payment_error) ? <div style={{ fontSize: 12, color: '#b42318', marginBottom: 8 }}>{payError || order.payment_error}</div> : null}
+          <button type="button" disabled={payBusy} onClick={payNow} style={btn}>{payBusy ? 'Opening…' : 'Pay now'}</button>
+        </div>
+      )}
+      {order.status === 'awaiting_payment' && isSeller && (
+        <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>Waiting for the buyer to pay by card. You can ship once the payment goes through.</div>
+      )}
+      {isSeller && order.payment_method === 'stripe' && order.status === 'confirmed' && order.payout_status === 'transfer_due' && (
+        <div style={{ fontSize: 12, color: '#7a3b16', background: '#f8efe4', border: '1px solid #e6d4be', borderRadius: 8, padding: '8px 10px', marginBottom: 8 }}>Your payout of {money((order.amount || 0) + (order.shipping || 0))} is waiting for you to finish payout setup. <a href="/account/wallet" style={{ color: '#111', fontWeight: 600 }}>Open Wallet</a></div>
+      )}
       {order.status === 'awaiting_checkout' && isSeller && (
         <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>Waiting for the buyer to complete checkout and add a shipping address.</div>
       )}
@@ -746,7 +800,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           🛡 Claim: <b>{CLAIM_STATUS_LABEL[order.claim_status] || order.claim_status}</b>{order.claim_active ? ' · payout on hold' : ''} · View →
         </div>
       )}
-      {refunded && <div style={{ fontSize: 12, color: '#c00', fontWeight: 600, marginTop: 6 }}>{isSeller ? 'Order refunded to the buyer' : `Refunded ${money(order.total)} to your balance`}</div>}
+      {refunded && <div style={{ fontSize: 12, color: '#c00', fontWeight: 600, marginTop: 6 }}>{isSeller ? 'Order refunded to the buyer' : `Refunded ${money(order.total)} ${order.payment_method === 'stripe' ? 'to your card' : 'to your balance'}`}</div>}
       <ReturnPanel order={order} isSeller={isSeller} onReload={onReload} />
       {!isSeller && order.can_claim && onClaim && (
         <div style={{ marginTop: 8 }}>
@@ -820,6 +874,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
     } else body.pickup = true
     const res = await apiFetch(bundle ? '/api/bundles/checkout' : '/api/checkout', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
     const d = await res.json()
+    if (d.status === 'payment_required' && d.checkout_url) { window.location.assign(d.checkout_url); return }
     setBusy(false)
     if (d.error) { setError(d.error); return }
     onDone(d)
@@ -873,7 +928,9 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{quote.items ? 'Combined shipping' : 'Shipping'}{quote.shipping_type === 'pickup' ? ' (pickup)' : ''}</span><span>{quote.shipping ? money(quote.shipping) : 'Free'}</span></div>
               {quote.shipping_label ? <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{quote.shipping_label}</div> : null}
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>Total</span><span>{money(quote.total)}</span></div>
-              <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>This checkout records the order on your Lot-ly ledger. Card payments (Stripe) can be added later; you are not charged for real money here.</div>
+              {quote.payment_method === 'card'
+                ? <div style={{ fontSize: 11, color: '#666', marginTop: 8 }}>You'll pay by card on Stripe's secure page. Lot-ly never sees your card number. The item is held for you for about 30 minutes while you pay.</div>
+                : <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>Card payments are coming soon. For now this checkout records the order on your Lot-ly ledger; you are not charged real money here.</div>}
             </div>
             {quote.shipping_type === 'pickup' ? (
               <div style={{ marginBottom: 8, padding: 12, background: '#f6f4f1', borderRadius: 10, fontSize: 13 }}>
@@ -897,7 +954,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
             </label>
               </>
             )}
-            <button type="button" disabled={busy} onClick={submit} style={{ width: '100%', marginTop: 16, padding: '14px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : ('Confirm · ' + money(quote.total))}</button>
+            <button type="button" disabled={busy} onClick={submit} style={{ width: '100%', marginTop: 16, padding: '14px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : ((quote.payment_method === 'card' ? 'Continue to payment · ' : 'Confirm · ') + money(quote.total))}</button>
           </>
         )}
       </div>
@@ -1328,7 +1385,52 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
 }
 
 
-export const WALLET_TYPE_LABEL = { sale_credit: 'Sale credit', refund: 'Refund', reversal: 'Payout reversal', payout: 'Payout', fee: 'Fee' }
+export const WALLET_TYPE_LABEL = { sale_credit: 'Sale credit', refund: 'Refund', reversal: 'Payout reversal', payout: 'Payout', fee: 'Fee', stripe_payout: 'Paid out via Stripe', stripe_reversal: 'Payout reversed', card_refund: 'Refunded to your card' }
+const PAYOUT_COPY = {
+  not_started: { title: 'Payouts not set up', body: "Buyers pay by card, and your earnings are sent to your bank through Stripe. Set up payouts once to get paid.", cta: 'Set up payouts' },
+  incomplete: { title: 'Payout setup unfinished', body: 'Stripe still needs a few details before it can send you money. Your earnings are held safely until then.', cta: 'Finish payout setup' },
+  restricted: { title: 'Payouts need attention', body: 'Stripe has paused payouts on your account until some information is fixed.', cta: 'Fix payout account' },
+  ready: { title: 'Payouts active', body: 'Confirmed sales are sent to your bank through Stripe, on its normal payout schedule.', cta: null },
+}
+
+export function PayoutsCard({ payouts, awaiting }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  if (!payouts) return null
+  if (!payouts.enabled) {
+    return (
+      <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px', marginBottom: 16, fontSize: 13, color: '#666' }}>
+        <div style={{ fontWeight: 600, color: '#333', marginBottom: 2 }}>Bank payouts</div>
+        Coming soon. For now your earnings are recorded in your Lot-ly wallet.
+      </div>
+    )
+  }
+  const copy = PAYOUT_COPY[payouts.status] || PAYOUT_COPY.not_started
+  const start = async () => {
+    setBusy(true); setErr('')
+    try {
+      const d = await apiJson('/api/stripe/connect/onboard', { method: 'POST', json: true, body: '{}' })
+      if (d.url) { window.location.assign(d.url); return }
+      setErr(d.error || 'Could not open payout setup.')
+    } catch { setErr('Could not open payout setup.') }
+    setBusy(false)
+  }
+  const ok = payouts.status === 'ready'
+  return (
+    <div style={{ background: ok ? '#f3faf6' : '#faf8f3', border: '1px solid ' + (ok ? '#cfe9db' : '#efe6d0'), borderRadius: 12, padding: '12px 14px', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>{ok ? '✓ ' : ''}{copy.title}</div>
+          <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>{copy.body}</div>
+          {awaiting > 0 && <div style={{ fontSize: 12, color: '#7a3b16', marginTop: 4, fontWeight: 600 }}>{money(awaiting)} is waiting for you to finish setup.</div>}
+          {err && <div style={{ fontSize: 12, color: '#b42318', marginTop: 4 }}>{err}</div>}
+        </div>
+        {copy.cta && <button type="button" disabled={busy} onClick={start} style={{ padding: '10px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Opening…' : copy.cta}</button>}
+      </div>
+    </div>
+  )
+}
+
 export function WalletPage({ wallet, onReload, onOpenOrder }) {
   const downloadCsv = async () => {
     const res = await apiFetch('/api/wallet.csv', { headers: authHeaders() })
@@ -1347,6 +1449,7 @@ export function WalletPage({ wallet, onReload, onOpenOrder }) {
         <div style={{ fontSize: 16, fontWeight: 700 }}>Wallet</div>
         <button type="button" onClick={downloadCsv} style={{ background: '#fff', border: '1px solid #ddd', borderRadius: 10, padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Export CSV</button>
       </div>
+      {wallet && <PayoutsCard payouts={wallet.payouts} awaiting={wallet.awaiting_payout || 0} />}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
         <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 16 }}>
           <div style={{ fontSize: 12, color: '#888' }}>Available</div>
@@ -1778,7 +1881,7 @@ export function ClaimModal({ order, onClose, onDone }) {
           <div style={{ fontSize: 18, fontWeight: 700 }}>🛡 Open a Buyer Protection claim</div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
         </div>
-        <div style={{ fontSize: 13, color: '#666', marginBottom: 14 }}>{order.title} · {money(order.total)}. The seller's payout is held while the claim is open. If it's resolved in your favor you get a full refund ({money(order.total)}) to your balance.</div>
+        <div style={{ fontSize: 13, color: '#666', marginBottom: 14 }}>{order.title} · {money(order.total)}. The seller's payout is held while the claim is open. If it's resolved in your favor you get a full refund ({money(order.total)}) {order.payment_method === 'stripe' ? 'to your card' : 'to your balance'}.</div>
         <div style={{ display: 'grid', gap: 10 }}>
           <select value={reason} onChange={e => setReason(e.target.value)} style={field}>
             {CLAIM_REASONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}

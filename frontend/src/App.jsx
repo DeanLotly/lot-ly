@@ -22,6 +22,7 @@ const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m
 const SupportInbox = lazy(() => import('./SupportInbox.jsx').then((m) => ({ default: m.SupportInbox })))
 const CreateModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CreateModal })))
 const CheckoutModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CheckoutModal })))
+const PayoutsPage = lazy(() => import('./PayoutsPages.jsx').then((m) => ({ default: m.PayoutsPage })))
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
 const SellerDashboard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerDashboard })))
 const MyListings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.MyListings })))
@@ -219,6 +220,15 @@ export default function App() {
   }, [route.name])
 
   useEffect(() => {
+    if (route.name === 'account' && /[?&]payment=(success|cancelled)/.test(loc)) {
+      const q = new URLSearchParams(loc.slice(loc.indexOf('?')))
+      if (q.get('payment') === 'success') {
+        setToast('Thanks! Your payment is being confirmed. This order will update in a moment.')
+        ;[0, 3000, 7000, 12000].forEach(ms => setTimeout(() => loadOrders(), ms))
+      } else setToast('Payment cancelled. You can finish it any time from Orders with Pay now.')
+      setTimeout(() => setToast(''), 5000)
+      go('/account/orders', true)
+    }
     if (route.name === 'home' && loc.includes('forgot=1')) { setAuthMode('forgot'); setShowAuth(true); go('/', true) }
   }, [loc])
 
@@ -773,7 +783,8 @@ export default function App() {
     } else if (route.name === 'account') {
       title = (ACCOUNT_LABELS[route.section] || 'Account') + ' — Account | Lot-ly'
       path = '/account' + (route.section && route.section !== 'overview' ? '/' + route.section : '')
-    } else if (route.name === 'watchlist') { title = 'Watchlist | Lot-ly'; path = '/watchlist' }
+    } else if (route.name === 'payouts') { title = 'Payout setup | Lot-ly'; path = '/payouts/' + route.kind }
+    else if (route.name === 'watchlist') { title = 'Watchlist | Lot-ly'; path = '/watchlist' }
     else if (route.name === 'following') { title = 'Following | Lot-ly'; path = '/following' }
     document.title = title
     const origin = /lot-ly\.com$/.test(location.hostname) ? location.origin : 'https://lot-ly.com'
@@ -786,10 +797,10 @@ export default function App() {
     md.setAttribute('content', desc)
     let robots = document.querySelector('meta[name="robots"]')
     const gone = route.name === 'item' && selected && matchesItemParam(selected, route.id) && selected.status && selected.status !== 'active'
-    if (gone || route.name === 'account') {
+    if (gone || route.name === 'account' || route.name === 'payouts') {
       if (!robots) { robots = document.createElement('meta'); robots.setAttribute('name', 'robots'); document.head.appendChild(robots) }
-      robots.setAttribute('content', route.name === 'account' ? 'noindex, nofollow' : 'noindex, follow')
-    } else if (robots && !/^\/(account|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {
+      robots.setAttribute('content', (route.name === 'account' || route.name === 'payouts') ? 'noindex, nofollow' : 'noindex, follow')
+    } else if (robots && !/^\/(account|payouts|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {
       robots.setAttribute('content', 'index, follow')
     }
   }, [route.name, route.id, route.section, route.category, selected, filters.q, loc])
@@ -1148,6 +1159,7 @@ export default function App() {
           </div>
         )}
         {user && !user.email_verified && route.name !== 'verify-email' && route.name !== 'reset-password' && <VerifyBanner user={user} api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
+        {route.name === 'payouts' && <Suspense fallback={<div style={{ minHeight: 320 }} />}><PayoutsPage kind={route.kind} onGo={go} /></Suspense>}
         {route.name === 'reset-password' && <ResetPasswordPage token={route.token} api={apiFetch} onGo={go} onDone={(d) => { localStorage.setItem('lotly-token', d.token); setUser(d.user); migrateAndLoadFavorites(d.token); setToast('Password updated — you are signed in'); setTimeout(() => setToast(''), 3000); go('/account') }} />}
         {route.name === 'verify-email' && <VerifyEmailPage token={route.token} api={apiFetch} onGo={go} onVerified={() => setUser(u => u ? { ...u, email_verified: true } : u)} />}
         {route.name === 'unsubscribe' && <UnsubscribePage params={route} api={apiFetch} onGo={go} />}
@@ -1213,7 +1225,7 @@ export default function App() {
                 <div key={o.id} onClick={() => { setOrderView(o.role === 'seller' ? 'selling' : 'buying'); go('/account/orders') }} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}>
                   <div>
                     <div style={{ fontSize: 14 }}>{o.title}</div>
-                    <div style={{ fontSize: 12, color: '#888' }}>{o.role === 'seller' ? 'Sold' : 'Bought'} · {o.status === 'awaiting_checkout' ? 'Awaiting checkout' : o.status}</div>
+                    <div style={{ fontSize: 12, color: '#888' }}>{o.role === 'seller' ? 'Sold' : 'Bought'} · {o.status === 'awaiting_checkout' ? 'Awaiting checkout' : (o.status === 'awaiting_payment' ? 'Awaiting payment' : o.status)}</div>
                   </div>
                   <div style={{ fontSize: 14, fontWeight: 600, color: o.role === 'seller' ? '#2a7' : '#111' }}>${((o.role === 'seller' ? o.amount : o.total) / 100).toFixed(2)}</div>
                 </div>
@@ -1502,7 +1514,7 @@ export default function App() {
           onShopSeller={() => go(shopPath({ id: shopBundleCart.sellerId, username: shopBundleCart.sellerUsername }))}
         />
       ) : null}
-      {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); setToast(d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
+      {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); setToast(d.status === 'payment_required' ? 'Order saved. Open Orders and choose Pay now to finish paying by card.' : (d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total)))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
       {reportTarget && <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onDone={() => { setReportTarget(null); setToast('Report submitted. Thanks, our team will review it.'); setTimeout(() => setToast(''), 2500); if (user && user.is_admin) loadAdminClaims() }} />}
       {route.name === 'item' && itemError && !selected && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={closeLot}>
