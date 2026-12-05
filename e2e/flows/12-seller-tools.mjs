@@ -11,6 +11,7 @@ test('vacation mode hides listings and blocks buying, then lifts', { quick: true
   await goto(sp, t.base, '/account/settings')
   await sp.getByLabel("I'm on vacation").check()
   await sp.getByPlaceholder("Hi! I'm away right now and will reply when I'm back.").fill('Back soon, e2e away message.')
+  await sp.getByLabel(/Also hide my listings/).check() // hiding from search is optional now
   await click(sp, 'Save vacation settings')
   await until(() => call('/api/seller-settings', { token: seller.token }).then((r) => r.data.settings || r.data), (s) => s.vacation_mode, { what: 'vacation saved' })
 

@@ -31,7 +31,7 @@ test('bundle tray checkout with a tier discount', {}, async (t) => {
   ok(o.status === 'pending', 'bundle order awaiting shipment: ' + o.status)
   // Both listings are sold in one order with the 10% discount recorded.
   for (const id of [a, b]) {
-    const lot = (await call('/api/lots/' + id)).data.lot || {}
+    const lot = (await call('/api/lots/' + id + '?fresh=1')).data.lot || {}
     ok(lot.status !== 'active', 'bundled lot no longer active')
   }
   ok(!o.discount || o.discount === 500, 'discount 10% of $50 = $5: ' + o.discount)

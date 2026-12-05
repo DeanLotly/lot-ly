@@ -35,7 +35,8 @@ test('buy now, ship with tracking, deliver, confirm and review', { quick: true, 
   const buyerOrders = await orders(buyer)
   const ord = buyerOrders.find((o) => o.lot_id === lotId || (o.title || '').includes(title.slice(0, 18)))
   ok(ord, 'order exists for buyer'); eq(ord.status, 'pending')
-  const lot = (await call('/api/lots/' + lotId)).data.lot || {}
+  // fresh=1: anonymous reads of a listing are cached for up to 15s, so a plain read right after a sale can still say "active".
+  const lot = (await call('/api/lots/' + lotId + '?fresh=1')).data.lot || {}
   ok(['sold', 'pending'].includes(lot.status) || lot.status !== 'active', 'lot is no longer active: ' + lot.status)
 
   // Seller ships with a tracking number in the UI.
