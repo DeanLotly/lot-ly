@@ -10,7 +10,7 @@ import {
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
   parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, browsePath,
   FilterBar, SellerPage, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
-  groupOfferChains,
+  groupOfferChains, useLockBody,
 } from './lib.jsx'
 
 const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m.HelpPages })))
