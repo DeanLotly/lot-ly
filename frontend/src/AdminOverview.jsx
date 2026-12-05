@@ -140,7 +140,55 @@ const chip = (active) => ({
   background: active ? ink : paper, color: active ? '#fff' : ink, border: `1px solid ${active ? ink : line}`,
 })
 
-export default function AdminOverview() {
+// Feature 46: the Overview opens on what needs an admin, then four headline numbers; everything else sits behind "More stats".
+const ATTENTION = [
+  { key: 'claims', label: 'Escalated claims', view: 'claims', one: 'claim' },
+  { key: 'returns', label: 'Escalated returns', view: 'claims', one: 'return' },
+  { key: 'reports', label: 'Open reports', view: 'reports', one: 'report' },
+  { key: 'moderation', label: 'Moderation queue', view: 'reports', one: 'flag' },
+  { key: 'tickets', label: 'Open support tickets', view: 'tickets', one: 'ticket' },
+  { key: 'flagged_users', label: 'Flagged users', view: 'users', one: 'user' },
+  { key: 'stuck_orders', label: 'Stuck orders', view: 'stuck', one: 'order' },
+  { key: 'payments_flagged', label: 'Payment flags', view: 'payments', one: 'order' },
+]
+
+export function NeedsAttention({ attention, onGo }) {
+  const items = attention ? ATTENTION.filter((a) => (attention[a.key] || 0) > 0) : []
+  return (
+    <section className="admin-attention" aria-labelledby="admin-attention-h" style={{ background: paper, border: `1px solid ${line}`, borderRadius: 14, padding: 14, marginBottom: 14, minHeight: 92 }}>
+      <h3 id="admin-attention-h" style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 700, color: ink }}>Needs attention</h3>
+      {!attention ? <div style={{ fontSize: 13, color: muted }}>Checking the queues…</div>
+        : items.length === 0 ? (
+          <div className="admin-all-clear" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, background: cream, borderRadius: 10, padding: '12px 14px' }}>
+            <span aria-hidden="true" style={{ width: 26, height: 26, borderRadius: 13, background: pine, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>✓</span>
+            <div><div style={{ fontSize: 14, fontWeight: 700, color: ink }}>All clear</div><div style={{ fontSize: 12, color: muted }}>No claims, reports, flags, tickets or stuck orders are waiting on you.</div></div>
+          </div>
+        ) : (
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 6 }}>
+            {items.map((a) => (
+              <li key={a.key}>
+                <button type="button" className="admin-attention-item" data-queue={a.key} onClick={() => onGo && onGo(a.view)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', cursor: 'pointer', background: cream, border: `1px solid ${line}`, borderRadius: 10, padding: '10px 12px', color: ink, minHeight: 44 }}>
+                  <span style={{ minWidth: 30, textAlign: 'center', background: rust, color: '#fff', borderRadius: 999, padding: '2px 8px', fontSize: 13, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtInt(attention[a.key])}</span>
+                  <span style={{ flex: 1, fontSize: 14, fontWeight: 650 }}>{a.label}</span>
+                  <span aria-hidden="true" style={{ color: muted, fontSize: 16 }}>›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
+  )
+}
+
+const HEADLINE = [
+  { key: 'gmv_confirmed', label: 'GMV', money: true },
+  { key: 'orders', label: 'Orders' },
+  { key: 'new_users', label: 'New members' },
+  { key: 'active_listings', label: 'Active listings', hint: 'Live right now' },
+]
+
+export default function AdminOverview({ attention, onGo, extra }) {
+  const [more, setMore] = useState(false)
   const [range, setRange] = useState('30')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -200,60 +248,81 @@ export default function AdminOverview() {
   const listingTotal = daily.reduce((n, d) => n + (d.listings || 0), 0)
   const tables = (data && data.tables) || {}
 
+  const headDays = days ? `Last ${days} days` : 'Custom range'
   return (
     <div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 14 }}>
-        {['7', '30', '90'].map((d) => (
-          <button key={d} type="button" onClick={() => setRange(d)} style={chip(range === d)}>{d} days</button>
-        ))}
-        <button type="button" onClick={() => setRange('custom')} style={chip(range === 'custom')}>Custom</button>
-        {range === 'custom' && (
-          <>
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ padding: '6px 8px', borderRadius: 8, border: `1px solid ${line}`, fontSize: 13 }} />
-            <span style={{ color: muted, fontSize: 13 }}>to</span>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={{ padding: '6px 8px', borderRadius: 8, border: `1px solid ${line}`, fontSize: 13 }} />
-          </>
-        )}
-        <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: ink, cursor: 'pointer' }}>
-          <input type="checkbox" checked={includeDemo} onChange={(e) => setIncludeDemo(e.target.checked)} />
-          Include demo and seed listings
-        </label>
-      </div>
-      <div style={{ fontSize: 12, color: muted, margin: '-6px 0 14px' }}>
-        {days ? `Compared with the previous ${days} days. Days run midnight to midnight UTC. Demo sellers, seed listings and qa-* accounts are excluded unless you turn the toggle on (qa-* stay excluded).` : 'Pick a start and end date.'}
-      </div>
+      <NeedsAttention attention={attention} onGo={onGo} />
       {err && <div style={{ color: rust, fontSize: 14, marginBottom: 12 }}>{err}</div>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10, marginBottom: 16, minHeight: 200 }}>
-        {loading && !data ? Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} style={{ background: cream, borderRadius: 14, minHeight: 92, border: `1px solid ${line}` }} aria-hidden="true" />
-        ) ) : kpiMeta.map((m) => <KpiCard key={m.key} meta={m} kpi={data && data.kpis && data.kpis[m.key]} />)}
+      <div className="admin-headline" role="group" aria-label="Headline numbers" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 6, minHeight: 92 }}>
+        {HEADLINE.map((h) => {
+          const meta = kpiMeta.find((m) => m.key === h.key)
+          const kpi = data && data.kpis && data.kpis[h.key]
+          if (!kpi) return <div key={h.key} style={{ background: cream, borderRadius: 14, minHeight: 92, border: `1px solid ${line}` }} aria-hidden="true" />
+          return <KpiCard key={h.key} meta={meta} kpi={kpi} />
+        })}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, marginBottom: 16 }}>
-        <ChartCard title="Daily confirmed GMV" sub={money(gmvTotal)} series={daily} valueKey="gmv" color={pine} empty="No confirmed sales in this period" />
-        <ChartCard title="Daily orders" sub={fmtInt(orderTotal) + ' placed'} series={daily} valueKey="orders" color="#6B4F2A" empty="No orders in this period" />
-        <ChartCard title="New members" sub={fmtInt(signupTotal)} series={daily} valueKey="signups" color="#C4A574" empty="No new members in this period" />
-        <ChartCard title="New listings" sub={fmtInt(listingTotal)} series={daily} valueKey="listings" color="#8A7460" empty="No new listings in this period" />
-      </div>
-      <div style={{ marginBottom: 16 }}><Funnel steps={data && data.funnel} /></div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
-        <DataTable title="Categories by GMV" empty="No confirmed sales in this period" onExport={() => exportTable('categories')} rows={tables.categories} columns={[
-          { key: 'category', label: 'Category' },
-          { key: 'gmv', label: 'GMV', align: 'right', render: (r) => money(r.gmv) },
-          { key: 'orders', label: 'Orders', align: 'right' },
-        ]} />
-        <DataTable title="Sellers by GMV" empty="No confirmed sales in this period" onExport={() => exportTable('sellers')} rows={tables.sellers} columns={[
-          { key: 'name', label: 'Seller', render: (r) => r.username ? `${r.name} (@${r.username})` : r.name },
-          { key: 'gmv', label: 'GMV', align: 'right', render: (r) => money(r.gmv) },
-          { key: 'orders', label: 'Orders', align: 'right' },
-        ]} />
-        <DataTable title="Most viewed listings" empty="No listing views recorded in this period yet" onExport={() => exportTable('listings')} rows={tables.listings} columns={[
-          { key: 'title', label: 'Listing' },
-          { key: 'views', label: 'Views', align: 'right', render: (r) => fmtInt(r.views) },
-        ]} />
-        <DataTable title="Searches with no results" empty="No zero-result searches in this period" onExport={() => exportTable('zero_searches')} rows={tables.zero_searches} columns={[
-          { key: 'query', label: 'Query' },
-          { key: 'count', label: 'Times', align: 'right' },
-        ]} />
+      <div style={{ fontSize: 12, color: muted, margin: '0 0 14px' }}>{headDays}, compared with the period before. Demo sellers, seed listings and qa-* accounts are left out.</div>
+      <button type="button" className="admin-more-toggle" aria-expanded={more} aria-controls="admin-more-stats" onClick={() => setMore((v) => !v)} style={{ ...chip(false), display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+        <span aria-hidden="true" style={{ display: 'inline-block', transform: more ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>›</span>{more ? 'Hide more stats' : 'More stats'}
+      </button>
+      <div id="admin-more-stats" hidden={!more}>
+        {more && (
+          <div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 14 }}>
+            {['7', '30', '90'].map((d) => (
+              <button key={d} type="button" onClick={() => setRange(d)} style={chip(range === d)}>{d} days</button>
+            ))}
+            <button type="button" onClick={() => setRange('custom')} style={chip(range === 'custom')}>Custom</button>
+            {range === 'custom' && (
+              <>
+                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ padding: '6px 8px', borderRadius: 8, border: `1px solid ${line}`, fontSize: 13 }} />
+                <span style={{ color: muted, fontSize: 13 }}>to</span>
+                <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={{ padding: '6px 8px', borderRadius: 8, border: `1px solid ${line}`, fontSize: 13 }} />
+              </>
+            )}
+            <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: ink, cursor: 'pointer' }}>
+              <input type="checkbox" checked={includeDemo} onChange={(e) => setIncludeDemo(e.target.checked)} />
+              Include demo and seed listings
+            </label>
+          </div>
+          <div style={{ fontSize: 12, color: muted, margin: '-6px 0 14px' }}>
+            {days ? `Compared with the previous ${days} days. Days run midnight to midnight UTC. Demo sellers, seed listings and qa-* accounts are excluded unless you turn the toggle on (qa-* stay excluded).` : 'Pick a start and end date.'}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10, marginBottom: 16 }}>
+            {loading && !data ? Array.from({ length: 11 }).map((_, i) => (
+              <div key={i} style={{ background: cream, borderRadius: 14, minHeight: 92, border: `1px solid ${line}` }} aria-hidden="true" />
+            ) ) : kpiMeta.filter((m) => !HEADLINE.some((h) => h.key === m.key)).map((m) => <KpiCard key={m.key} meta={m} kpi={data && data.kpis && data.kpis[m.key]} />)}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, marginBottom: 16 }}>
+            <ChartCard title="Daily confirmed GMV" sub={money(gmvTotal)} series={daily} valueKey="gmv" color={pine} empty="No confirmed sales in this period" />
+            <ChartCard title="Daily orders" sub={fmtInt(orderTotal) + ' placed'} series={daily} valueKey="orders" color="#6B4F2A" empty="No orders in this period" />
+            <ChartCard title="New members" sub={fmtInt(signupTotal)} series={daily} valueKey="signups" color="#C4A574" empty="No new members in this period" />
+            <ChartCard title="New listings" sub={fmtInt(listingTotal)} series={daily} valueKey="listings" color="#8A7460" empty="No new listings in this period" />
+          </div>
+          <div style={{ marginBottom: 16 }}><Funnel steps={data && data.funnel} /></div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+            <DataTable title="Categories by GMV" empty="No confirmed sales in this period" onExport={() => exportTable('categories')} rows={tables.categories} columns={[
+              { key: 'category', label: 'Category' },
+              { key: 'gmv', label: 'GMV', align: 'right', render: (r) => money(r.gmv) },
+              { key: 'orders', label: 'Orders', align: 'right' },
+            ]} />
+            <DataTable title="Sellers by GMV" empty="No confirmed sales in this period" onExport={() => exportTable('sellers')} rows={tables.sellers} columns={[
+              { key: 'name', label: 'Seller', render: (r) => r.username ? `${r.name} (@${r.username})` : r.name },
+              { key: 'gmv', label: 'GMV', align: 'right', render: (r) => money(r.gmv) },
+              { key: 'orders', label: 'Orders', align: 'right' },
+            ]} />
+            <DataTable title="Most viewed listings" empty="No listing views recorded in this period yet" onExport={() => exportTable('listings')} rows={tables.listings} columns={[
+              { key: 'title', label: 'Listing' },
+              { key: 'views', label: 'Views', align: 'right', render: (r) => fmtInt(r.views) },
+            ]} />
+            <DataTable title="Searches with no results" empty="No zero-result searches in this period" onExport={() => exportTable('zero_searches')} rows={tables.zero_searches} columns={[
+              { key: 'query', label: 'Query' },
+              { key: 'count', label: 'Times', align: 'right' },
+            ]} />
+          </div>
+            {extra}
+          </div>
+        )}
       </div>
     </div>
   )

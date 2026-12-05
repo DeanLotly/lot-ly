@@ -2,6 +2,8 @@
 // preset forms use to pre-fill the ship-from ZIP. Colours follow the Hearth Market pages around them.
 import { useEffect, useState } from 'react'
 import { apiFetch, apiJson, authHeaders } from './lib.jsx'
+import { checkZipState } from '../../shared/zip-state.js'
+import { normalizeUsState } from '../../shared/address.js'
 
 const card = { background: '#fff', borderRadius: 12, padding: 16, border: '1px solid #eee', marginBottom: 12 }
 const field = { padding: '9px 10px', border: '1px solid #D7C0A6', borderRadius: 8, fontSize: 14, background: '#fff', color: '#2A1C12', minHeight: 40, fontFamily: 'inherit', boxSizing: 'border-box', width: '100%' }
@@ -24,8 +26,11 @@ export function ShipFromCard({ sf, onToast }) {
   const [err, setErr] = useState({ message: '', field: '' })
   const [busy, setBusy] = useState(false)
   useEffect(() => { if (sf.loaded) setForm({ ...blank, ...(sf.shipFrom || {}) }) }, [sf.loaded, sf.shipFrom])
-  const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v, ...((k === 'state' || k === 'zip') ? { confirm_zip_state: false } : {}) }))
+  // Feature 46: a ZIP from another state is probably a typo; the seller can confirm it's right.
+  const fit = form.state && form.zip ? checkZipState(form.zip, normalizeUsState(form.state)) : { ok: true }
   const save = async (clear) => {
+    if (!clear && !fit.ok && !form.confirm_zip_state) { setErr({ message: fit.message, field: 'zip' }); return }
     setBusy(true); setErr({ message: '', field: '' })
     try {
       const res = await apiFetch('/api/seller-settings', { method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ ship_from: clear ? null : form }) })
@@ -58,6 +63,12 @@ export function ShipFromCard({ sf, onToast }) {
           <input name="ship_from_state" aria-label="Ship-from state" placeholder="State" value={form.state} onChange={e => set('state', e.target.value)} maxLength={40} autoComplete="address-level1" style={inp('state')} {...aria('state')} />
         </div>
       </div>
+      {!fit.ok && (
+        <label className="ship-from-zip-state" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: '#5C3A0A', background: '#FFF4E5', border: '1px solid #E8C48F', borderRadius: 10, padding: '8px 10px', marginBottom: 8 }}>
+          <input type="checkbox" name="confirm_zip_state" checked={!!form.confirm_zip_state} onChange={e => setForm(f => ({ ...f, confirm_zip_state: e.target.checked }))} />
+          <span>{fit.message} This address is correct, use it anyway.</span>
+        </label>
+      )}
       {err.message ? <div id="ship-from-err" role="alert" className="ship-from-error" style={{ color: '#A33B24', fontSize: 13, marginBottom: 8 }}>{err.message}</div> : null}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button type="button" className="ship-from-save" disabled={busy} onClick={() => save(false)} style={{ ...btnDark, opacity: busy ? 0.6 : 1 }}>{busy ? 'Saving…' : 'Save ship-from'}</button>

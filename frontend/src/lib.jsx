@@ -11,6 +11,8 @@ import { VariantPicker, QuantitySelect } from './Variations.jsx'
 import { SubRatingBars, SubRatingLine, fmtWhen } from './Listing42.jsx'
 import { BidNotice, BuyerChip } from './Trust44.jsx'
 import { ReplyBox } from './Away45.jsx'
+import { CombinedShipNote } from './Away46.jsx'
+import { combineShipping, rulesOf as combinedRulesOf } from '../../shared/combined-shipping.js'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -887,7 +889,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
 }
 
 
-export function estimateBundleTotals(items, tiers, shippingCents) {
+export function estimateBundleTotals(items, tiers, shippingCents, combined) {
   const list = items || []
   const subtotal = list.reduce((n, l) => n + (Number(l.current_bid != null ? l.current_bid : l.price) || 0), 0)
   const pct = tierPct(tiers, list.length)
@@ -897,18 +899,9 @@ export function estimateBundleTotals(items, tiers, shippingCents) {
     type: l.shipping_type || (l.shipping && l.shipping.type) || ((l.shipping_cents || (l.shipping && l.shipping.cents)) ? 'flat' : 'free'),
     cents: l.shipping_cents != null ? l.shipping_cents : ((l.shipping && l.shipping.cents) || 0),
   }))
-  const allPickup = list.length > 0 && ships.every((s) => s.type === 'pickup')
-  let ship = 0, shipType = 'free', shipLabel = 'Free combined shipping'
-  if (allPickup) { ship = 0; shipType = 'pickup'; shipLabel = 'Local pickup' }
-  else if (shippingCents != null && shippingCents !== '') {
-    ship = Math.max(0, Number(shippingCents) || 0)
-    shipType = ship > 0 ? 'flat' : 'free'
-    shipLabel = ship > 0 ? 'Combined shipping ' + money(ship) : 'Free combined shipping'
-  } else {
-    ship = Math.max(0, ...ships.filter((s) => s.type !== 'pickup').map((s) => Number(s.cents) || 0))
-    shipType = ship > 0 ? 'flat' : 'free'
-    shipLabel = ship > 0 ? 'Combined shipping ' + money(ship) : 'Free combined shipping'
-  }
+  // Feature 46: the same rules the API applies (shared/combined-shipping.js), so the tray and the checkout agree.
+  const cs = combineShipping(ships, combinedRulesOf(combined), { flatCents: shippingCents != null && shippingCents !== '' ? Number(shippingCents) : null, itemPrice: amount })
+  const ship = cs.cents, shipType = cs.type, shipLabel = cs.label
   const fee = Math.round(amount * 0.05) + 70
   return { subtotal, discount, discount_percent: pct, item_price: amount, fee, shipping: ship, shipping_type: shipType, shipping_label: shipLabel, total: amount + fee + ship, item_count: list.length }
 }
@@ -919,7 +912,7 @@ export function BundleTray({ bundle, quote, quoteError, onRemove, onClear, onChe
   const [busy, setBusy] = useState(false)
   if (!bundle) return null
   const items = bundle.items || []
-  const live = quote && !quote.error ? quote : estimateBundleTotals(items, bundle.tiers, bundle.shippingCents)
+  const live = quote && !quote.error ? quote : estimateBundleTotals(items, bundle.tiers, bundle.shippingCents, bundle.combined)
   const ready = items.length >= 2
   const nextTier = (bundle.tiers || []).find((t) => t.min > items.length)
   const request = async () => {
@@ -1113,7 +1106,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const inBundleMode = bundleMode || (usingAppBundle && bundle && bundle.sellerId === seller.id)
   const startBundle = () => {
     if (usingAppBundle) {
-      onStartBundle && onStartBundle({ sellerId: seller.id, sellerName: seller.name, tiers: bTiers, shippingCents: seller.bundle_shipping_cents })
+      onStartBundle && onStartBundle({ sellerId: seller.id, sellerName: seller.name, tiers: bTiers, shippingCents: seller.bundle_shipping_cents, combined: seller.combined_ship || null })
       setBundleMode(true)
       return
     }
@@ -1121,7 +1114,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   }
   const togglePick = (lot) => {
     if (usingAppBundle) {
-      onToggleBundleItem(lot, { sellerName: seller.name, tiers: bTiers, shippingCents: seller.bundle_shipping_cents })
+      onToggleBundleItem(lot, { sellerName: seller.name, tiers: bTiers, shippingCents: seller.bundle_shipping_cents, combined: seller.combined_ship || null })
       return
     }
     setPicked((prev) => prev.includes(lot.id) ? prev.filter((x) => x !== lot.id) : (prev.length >= 20 ? prev : [...prev, lot.id]))
@@ -1176,6 +1169,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
               {seller.bundle_shipping_cents != null ? ' · combined shipping ' + money(seller.bundle_shipping_cents) : ''}
             </div>
           ) : null}
+          {!seller.is_demo ? <div style={{ marginTop: 8 }}><CombinedShipNote stored={seller.combined_ship} flatCents={seller.bundle_shipping_cents} style={{ display: 'inline-block', marginBottom: 0 }} /></div> : null}
           {canBundle && !inBundleMode && tab === 'listings' ? <div style={{ marginTop: 10 }}><button type="button" onClick={startBundle} style={{ padding: '10px 16px', minHeight: 44, borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Shop bundle</button></div> : null}
         </div>
         </div>
@@ -1661,6 +1655,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       {active && lot.listing_type === 'fixed' && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo && (
         <div style={{ fontSize: 12, color: '#7a6a3a', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 8, padding: '6px 10px', marginBottom: 8 }}>Bundle discount available · {tierText(parseTiers(lot.seller_bundle_tiers))}</div>
       )}
+      {active && lot.listing_type === 'fixed' && !lot.seller_is_demo && <CombinedShipNote stored={lot.seller_combined_ship} flatCents={lot.seller_bundle_ship_cents} />}
       {active && lot.listing_type === 'fixed' && !lot.seller_is_demo && !lot.seller_away && !(user && user.id === lot.seller_id) && (onAddToBundle || onShopBundle) && (
         <>
           {onAddToBundle && !reservedOut ? (

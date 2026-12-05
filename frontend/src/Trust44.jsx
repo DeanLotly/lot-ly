@@ -48,6 +48,7 @@ export function BuyerChip({ record, style }) {
     <span className="buyer-chip" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '2px 6px', alignItems: 'center', fontSize: 11, color: '#5C4A3A', background: '#F6EFE4', border: '1px solid #EAD9BF', borderRadius: 999, padding: '2px 8px', lineHeight: 1.4, ...style }}>
       <span>{parts.join(' · ')}</span>
       {record.no_unpaid === true ? <span className="buyer-chip-clean" style={{ color: '#1b6b45', fontWeight: 600 }}>· No unpaid orders</span> : null}
+      {record.email_unverified === true ? <span className="buyer-chip-unverified" title="Offers from buyers who haven't verified their email are never accepted automatically" style={{ color: '#8a5a10', fontWeight: 600 }}>· Email not verified</span> : null}
     </span>
   )
 }
