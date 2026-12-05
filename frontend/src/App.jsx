@@ -1206,7 +1206,7 @@ export default function App() {
             <div className="site-wordmark" onClick={() => go('/')} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer' }}>Lot-ly</div>
             <div className="site-tagline" style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>BID. WIN. OWN.</div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: phone ? 0 : 18, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: phone ? 0 : 18, flexWrap: 'wrap', justifyContent: 'flex-end', minHeight: 44 }}>
             {!phone && (
               <nav className="header-nav" aria-label="Primary" style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
                 {[['Home', '/'], ['Following', '/following'], ['Watchlist', '/watchlist'], ['Account', user ? '/account' : null]].map(([label, path]) => (
