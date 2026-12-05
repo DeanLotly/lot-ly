@@ -2,6 +2,7 @@ import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerif
 import { cancelState, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
 import { similarSold, priceSuggestion } from "./pricing.js";
 import { claimBuyItNow } from "./buy-it-now.js";
+import { priceNudgesFor, salesBreakdown, forgetInsights, watchersToNotify } from "./insights.js";
 import { parseBuyNow, parseOfferRules, offerDecision, bundleOfferRules, AUTO_DECLINE_MESSAGE, buyNowAvailable } from "../../shared/negotiate.js";
 import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel.js";
 import { parseStoredPrefs, applyPrefPatch, channelEnabled, isLockedType, NOTIFY_CATEGORIES, CHANNELS, normalizeImageAlts } from "../../shared/notify-prefs.js";
@@ -84,7 +85,7 @@ const NOTIFY_TYPES = [
   "offer_received", "offer_accepted", "offer_declined", "offer_countered", "offer_expired",
   "saved_search_match", "price_drop",
   "item_sold", "order_shipped", "order_delivered", "order_confirmed", "order_picked_up", "late_shipment", "shipping_exception",
-  "auction_won", "auction_outbid", "auction_ended", "auction_winning", "auction_ending_soon", "auction_lost",
+  "auction_won", "auction_outbid", "auction_ended", "auction_winning", "auction_ending_soon", "auction_lost", "watched_auction_ended",
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
@@ -238,6 +239,7 @@ const createOrder = async (env, now, { lot, buyerId, amount, source, id, status,
     ).bind(crypto.randomUUID(), orderId, lot.id, amount, lot.title || null, lot.image_keys || null, now),
     ...(card ? [cardOrderSql(env, orderId, now)] : []),
   ]);
+  forgetInsights(lot.seller_id);
   try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lot.id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   return { id: orderId, amount, fee, shipping: ship.cents, shipping_type: ship.type, total, status: st, checkout_completed_at: checked };
 };
@@ -1197,6 +1199,7 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
     if (/NOT NULL|UNIQUE|constraint/i.test(msg)) return { conflict: true };
     throw e;
   }
+  forgetInsights(seller.id);
   try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lots[0] && lots[0].id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   return { id: orderId };
 };
@@ -2051,6 +2054,18 @@ const handleRequest = async (request, env, ctx) => {
       }
     });
     }
+    if (path === "/api/me/price-nudges" && request.method === "GET") {
+      // Feature 40: my active fixed-price listings that are priced well above similar items.
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      return json(await priceNudgesFor(env, userId, { showDemo: showDemo(env), bypass: url.searchParams.has("fresh") }));
+    }
+    if (path === "/api/me/sales-breakdown" && request.method === "GET") {
+      // Feature 40: my sales by source (Buy now, Buy It Now, auction win, offers, bundles) over a chosen range.
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      return json(await salesBreakdown(env, userId, url.searchParams.get("days"), now, { bypass: url.searchParams.has("fresh") }));
+    }
     if (path === "/api/price-suggest" && request.method === "GET") {
       return publicGet(120, async () => {
         const sp = url.searchParams;
@@ -2061,7 +2076,7 @@ const handleRequest = async (request, env, ctx) => {
     if (path.match(/^\/api\/lots\/[^/]+\/sold-similar$/) && request.method === "GET") {
       return publicGet(120, async () => {
         const lotId = decodeURIComponent(path.split("/")[3] || "");
-        const out = await similarSold(env, lotId, { showDemo: showDemo(env) });
+        const out = await similarSold(env, lotId, { showDemo: showDemo(env), bypass: url.searchParams.has("fresh") });
         if (!out) return json({ error: "Listing not found" }, 404);
         return await cachePublicJson(out);
       });
@@ -2333,6 +2348,7 @@ const handleRequest = async (request, env, ctx) => {
           WHERE l.id = ?
         `).bind(userId, lot.id).first();
         if (priceDropped && fresh) await notifyPriceDropFavoriters(env, now, fresh, oldPrice, newPrice);
+        if (parsedPrice != null) forgetInsights(lot.seller_id);
         if (fresh) await queueListingIfSoft(env, now, fresh, editScan, userId);
         return json({ lot: fresh, price_dropped: priceDropped });
       } catch (e) {
@@ -3174,6 +3190,19 @@ const handleRequest = async (request, env, ctx) => {
               });
             }
           } catch (_e) { /* bidder notices are best-effort */ }
+          try {
+            // Feature 40: people watching the auction hear that it ended early. Bidders already got "Auction ended early" above, so
+            // anyone who bid is skipped (one notice each), and so are the buyer and the seller.
+            const watchers = await watchersToNotify(env, lot.id, buyerId, lot.seller_id);
+            for (const uid of watchers) {
+              await notify(env, now, {
+                userId: uid, type: "watched_auction_ended", title: "A watched auction ended early",
+                body: `${title} was bought with Buy It Now for ${priceText}, so it's no longer up for bidding.`,
+                link: "/item/" + encodeURIComponent(lot.id), entityType: "lot", entityId: lot.id, eventKey: `watched_auction_ended:${lot.id}:${uid}`,
+              });
+            }
+          } catch (_e) { /* watcher notices are best-effort */ }
+          forgetInsights(lot.seller_id);
           await postOrderThreadEvent(env, now, { ...order, lot_id: lot.id, buyer_id: buyerId, seller_id: lot.seller_id, status: "awaiting_checkout" }, "placed");
           return json({ status: "bought", order_id: order.id, amount: price, total: order.total, fee: order.fee, shipping: order.shipping });
         } catch (e) {

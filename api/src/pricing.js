@@ -3,6 +3,7 @@
  * pure helpers (shared/pricing.js) pick the close matches. Nothing here writes.
  */
 import { pickComparables, priceStats, suggestPrice, titleTerms } from "../../shared/pricing.js";
+import { priceNudge, trendPoints } from "../../shared/insights.js";
 
 export const POOL = 80;
 export const SOLD_STRIP_LIMIT = 8;
@@ -36,19 +37,57 @@ export const loadActivePool = async (env, { category = "", showDemo = true, limi
   return results || [];
 };
 
-/** The "Similar sold items" strip for one listing. Returns null when the listing does not exist. */
-export const similarSold = async (env, lotId, { showDemo = true } = {}) => {
-  const target = await env.DB.prepare("SELECT id, title, brand, category, condition FROM lots WHERE id = ?").bind(lotId).first();
+// Feature 40: the active-listing pool is shared by every seller's nudge, so it is reused briefly inside the isolate.
+const POOL_MEMO_MS = 60_000;
+const poolMemo = new Map();
+export const _resetPoolMemo = () => poolMemo.clear();
+const memoPool = async (key, bypass, load) => {
+  const hit = poolMemo.get(key);
+  if (!bypass && hit && Date.now() - hit.at < POOL_MEMO_MS) return hit.rows;
+  const rows = await load();
+  if (poolMemo.size >= 60) poolMemo.delete(poolMemo.keys().next().value);
+  poolMemo.set(key, { at: Date.now(), rows });
+  return rows;
+};
+export const cachedSoldPool = (env, o = {}) => memoPool(`s:${clean(o.category, 60)}:${o.showDemo !== false ? 1 : 0}`, !!o.bypass, () => loadSoldPool(env, o));
+export const cachedActivePool = (env, o = {}) => memoPool(`a:${clean(o.category, 60)}:${o.showDemo !== false ? 1 : 0}`, !!o.bypass, () => loadActivePool(env, o));
+
+/** Sold comps first; similar active listings only when fewer than three have sold. Returns the suggestion and the sold picks. */
+export const marketFromPools = ({ target, soldPool, activePool, excludeId = null }) => {
+  const sold = pickComparables(target, soldPool || [], { limit: 30, excludeId });
+  let active = [];
+  if (sold.length < 3 && activePool) active = pickComparables(target, activePool, { limit: 30, when: "created_at", excludeId });
+  return { sold, suggestion: suggestPrice({ sold, active }) };
+};
+
+/**
+ * The "Similar sold items" strip for one listing, plus (Feature 40) the data behind the owner's chart and price nudge.
+ * Returns null when the listing does not exist. Everything in it is already public (sold prices, the listing's own price).
+ */
+export const similarSold = async (env, lotId, { showDemo = true, bypass = false } = {}) => {
+  const target = await env.DB.prepare("SELECT id, title, brand, category, condition, listing_type, status, current_bid FROM lots WHERE id = ?").bind(lotId).first();
   if (!target) return null;
   const pool = await loadSoldPool(env, { category: target.category, showDemo });
-  const picks = pickComparables(target, pool, { limit: SOLD_STRIP_LIMIT, excludeId: target.id });
-  const stats = priceStats(picks.map((p) => p.price));
+  const picks = pickComparables(target, pool, { limit: 30, excludeId: target.id });
+  const strip = picks.slice(0, SOLD_STRIP_LIMIT);
+  const stats = priceStats(strip.map((p) => p.price));
+  const nudgeable = target.status === "active" && target.listing_type === "fixed";
+  let market = null, nudge = null;
+  if (nudgeable || picks.length) {
+    const activePool = picks.length < 3 && nudgeable ? await cachedActivePool(env, { category: target.category, showDemo, bypass }) : null;
+    market = marketFromPools({ target, soldPool: pool, activePool, excludeId: target.id }).suggestion;
+    if (!market.source) market = null;
+    else if (nudgeable) nudge = priceNudge(target.current_bid, market);
+  }
   return {
-    items: picks.map((p) => ({
+    items: strip.map((p) => ({
       id: p.id, title: p.title, brand: p.brand, condition: p.condition, listing_type: p.listing_type,
       image_keys: p.image_keys, image_width: p.image_width, image_height: p.image_height, price: p.price, sold_at: p.sold_at,
     })),
     summary: stats ? { n: stats.n, median: stats.median, low: stats.q1, high: stats.q3, min: stats.min, max: stats.max } : null,
+    trend: trendPoints(picks),
+    market: market ? { source: market.source, n: market.n, low: market.low, mid: market.mid, high: market.high } : null,
+    nudge,
   };
 };
 
@@ -65,5 +104,7 @@ export const priceSuggestion = async (env, input, { showDemo = true } = {}) => {
     const activePool = await loadActivePool(env, { category: target.category, showDemo });
     active = pickComparables(target, activePool, { limit: 30, when: "created_at" });
   }
-  return { ...suggestPrice({ sold, active }), sold_n: sold.length, active_n: active.length };
+  const out = { ...suggestPrice({ sold, active }), sold_n: sold.length, active_n: active.length };
+  out.points = out.source === "sold" ? trendPoints(sold) : [];
+  return out;
 };
