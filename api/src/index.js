@@ -1,6 +1,8 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
 import { cancelState, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
 import { similarSold, priceSuggestion } from "./pricing.js";
+import { claimBuyItNow } from "./buy-it-now.js";
+import { parseBuyNow, parseOfferRules, offerDecision, bundleOfferRules, AUTO_DECLINE_MESSAGE, buyNowAvailable } from "../../shared/negotiate.js";
 import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel.js";
 import { parseStoredPrefs, applyPrefPatch, channelEnabled, isLockedType, NOTIFY_CATEGORIES, CHANNELS, normalizeImageAlts } from "../../shared/notify-prefs.js";
 import { normalizeCondition, normalizeColor, normalizeMaterial, extractStructuredSize, parseMultiParam, conditionAliases, lotMatchesFilters } from "./catalog.js";
@@ -577,6 +579,38 @@ const parseMinOffer = (body) => {
   return null;
 };
 
+/** Reads an amount from `body[centsKey]` (cents) or `body[dollarKey]` (dollars). undefined = not sent, null = cleared. */
+const bodyCents = (body, centsKey, dollarKey) => {
+  if (!body || typeof body !== "object") return undefined;
+  const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+  if (has(centsKey)) return body[centsKey] == null || body[centsKey] === "" ? null : Math.round(Number(body[centsKey]));
+  if (dollarKey && has(dollarKey)) return body[dollarKey] == null || body[dollarKey] === "" ? null : Math.round(parseFloat(body[dollarKey]) * 100);
+  return undefined;
+};
+
+/** Feature 39: validates the Buy It Now price (auctions) or the private offer thresholds (fixed price) for a lot. */
+const resolveLotRules = (body, { listingType, price, reserve, current }) => {
+  const cur = current || {};
+  if (listingType === "fixed") {
+    const a = bodyCents(body, "auto_accept_cents", "auto_accept");
+    const d = bodyCents(body, "auto_decline_cents", "auto_decline");
+    const touched = a !== undefined || d !== undefined;
+    const accept = a !== undefined ? a : (cur.auto_accept_cents || null);
+    const decline = d !== undefined ? d : (cur.auto_decline_cents || null);
+    if (!touched && !(accept || decline)) return { touched: false };
+    const r = parseOfferRules(accept, decline, price);
+    if (r.error) return { error: r.error };
+    return { touched, kind: "fixed", accept: r.accept, decline: r.decline };
+  }
+  const b = bodyCents(body, "buy_now_cents", "buy_now");
+  const touched = b !== undefined;
+  const raw = b !== undefined ? b : (cur.buy_now_cents || null);
+  if (!touched && !raw) return { touched: false };
+  const r = parseBuyNow(raw, { startingBid: price, reserve });
+  if (r.error) return { error: r.error };
+  return { touched, kind: "auction", buyNow: r.value };
+};
+
 const escapeLikeSafe = (s) => String(s || "").replace(/[\\%_]/g, (ch) => "\\" + ch);
 
 const lotMatchesSavedFilters = (lot, filters) => lotMatchesFilters(lot, filters);
@@ -660,6 +694,119 @@ const declineOtherPendingOffers = async (env, now, lotId, exceptId, lotTitle) =>
       link: "/account/offers", entityType: "offer", entityId: o.id, eventKey: `offer_declined:${o.id}:sold`,
     });
   }
+};
+
+/**
+ * Accepts a pending offer: sells the lot (or the whole bundle) and creates the awaiting-checkout order.
+ * `auto` marks an acceptance made by the seller's auto-accept threshold. Returns { order_id } or { fail: { body, status } }.
+ */
+const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, actorId, role, auto }) => {
+          if (isBundle && bundleNow) {
+            const subtotal = bundleNow.quote.subtotal;
+            const agreed = offer.amount;
+            const discount = Math.max(0, subtotal - agreed);
+            const pct = subtotal ? Math.round((discount * 1000) / subtotal) / 10 : 0;
+            const fee = orderFee(agreed);
+            const quote = {
+              ...bundleNow.quote,
+              item_price: agreed,
+              discount,
+              discount_percent: pct,
+              fee,
+              total: agreed + fee + bundleNow.quote.shipping,
+            };
+            const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
+            if (!accepted.meta.changes) return { fail: { body: { error: "This offer was already updated" }, status: 409 } };
+            const made = await createBundleOrder(env, now, {
+              lots: bundleNow.lots, seller: bundleNow.seller, buyerId: offer.buyer_id, quote,
+              address: null, status: "awaiting_checkout", source: "offer",
+            });
+            if (made.conflict) {
+              await env.DB.prepare("UPDATE offers SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'accepted'").bind(now, offer.id).run();
+              return { fail: { body: { error: "One or more items just sold or changed. Review the bundle and try again.", conflict: true }, status: 409 } };
+            }
+            for (const l of bundleNow.lots) await declineOtherPendingOffers(env, now, l.id, offer.id, l.title);
+            const title = (bundleNow.lots[0].title || offer.title || "the listing") + " + " + (bundleNow.lots.length - 1) + " more";
+            const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
+            await notify(env, now, {
+              userId: otherId, actorId: actorId, type: "offer_accepted",
+              title: auto ? "Bundle offer accepted automatically" : "Bundle offer accepted",
+              body: `The ${moneyText(offer.amount)} offer on ${title} was accepted${auto ? " automatically" : ""}. Complete checkout so the seller can ship.`,
+              link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `offer_accepted:${offer.id}`,
+            });
+            await notify(env, now, {
+              userId: offer.buyer_id, actorId: offer.seller_id, type: "checkout_needed",
+              title: "Complete checkout", body: `Add a shipping address for ${title}.`,
+              link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `checkout_needed:${made.id}`,
+            });
+            await notify(env, now, {
+              userId: offer.seller_id, actorId: offer.buyer_id, type: "item_sold",
+              title: "Your bundle sold", body: `${title} sold by ${auto ? "an auto-accepted" : "an accepted"} offer for ${moneyText(offer.amount)}. You can ship after the buyer checks out.`,
+              link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `item_sold:${made.id}`,
+            });
+            await postOfferThreadMessage(env, now, {
+              action: auto ? "auto_accepted" : "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: offer.title, amount: offer.amount,
+              fromUser: actorId, toUser: otherId, itemCount: bundleNow.lots.length,
+            });
+            await postOrderThreadEvent(env, now, { id: made.id, lot_id: offer.lot_id, buyer_id: offer.buyer_id, seller_id: offer.seller_id, status: "awaiting_checkout", item_count: bundleNow.lots.length }, "placed");
+            return { order_id: made.id };
+          }
+          if (offer.lot_status !== "active") return { fail: { body: { error: "Lot is no longer available" }, status: 409 } };
+          const sold = await env.DB.prepare("UPDATE lots SET status = 'sold', current_bid = ? WHERE id = ? AND status = 'active'").bind(offer.amount, offer.lot_id).run();
+          if (!sold.meta.changes) return { fail: { body: { error: "Lot is no longer available" }, status: 409 } };
+          const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
+          if (!accepted.meta.changes) {
+            await env.DB.prepare("UPDATE lots SET status = 'active', current_bid = ? WHERE id = ? AND status = 'sold'").bind(offer.list_price, offer.lot_id).run();
+            return { fail: { body: { error: "This offer was already updated" }, status: 409 } };
+          }
+          const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(offer.lot_id).first();
+          const order = await createOrder(env, now, { lot, buyerId: offer.buyer_id, amount: offer.amount, source: "offer" });
+          await declineOtherPendingOffers(env, now, offer.lot_id, offer.id, offer.title);
+          const title = (lot && lot.title) || offer.title || "the listing";
+          const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
+          await notify(env, now, {
+            userId: otherId, actorId: actorId, type: "offer_accepted",
+            title: auto ? "Offer accepted automatically" : "Offer accepted",
+            body: `The ${moneyText(offer.amount)} offer on ${title} was accepted${auto ? " automatically" : ""}. Complete checkout so the seller can ship.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `offer_accepted:${offer.id}`,
+          });
+          await notify(env, now, {
+            userId: offer.buyer_id, actorId: offer.seller_id, type: "checkout_needed",
+            title: "Complete checkout", body: `Add a shipping address for ${title}.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `checkout_needed:${order.id}`,
+          });
+          await notify(env, now, {
+            userId: offer.seller_id, actorId: offer.buyer_id, type: "item_sold",
+            title: "Your item sold", body: `${title} sold by ${auto ? "an auto-accepted" : "an accepted"} offer for ${moneyText(offer.amount)}. You can ship after the buyer checks out.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
+          });
+          await postOfferThreadMessage(env, now, {
+            action: auto ? "auto_accepted" : "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: title, amount: offer.amount,
+            fromUser: actorId, toUser: otherId,
+          });
+          await postOrderThreadEvent(env, now, { ...order, lot_id: offer.lot_id, buyer_id: offer.buyer_id, seller_id: offer.seller_id, status: "awaiting_checkout" }, "placed");
+          return { order_id: order.id };
+};
+
+/** Feature 39: the seller's auto-accept threshold was met. On any problem the offer simply stays pending for the seller. */
+const autoAcceptOffer = async (env, now, offerId) => {
+  try {
+    const offer = await env.DB.prepare(
+      "SELECT o.*, l.seller_id, l.title, l.current_bid AS list_price, l.min_offer_cents, l.status AS lot_status, l.listing_type FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
+    ).bind(offerId).first();
+    if (!offer || offer.status !== "pending") return null;
+    const [offered] = await attachOfferItems(env, [offer]);
+    const isBundle = !!(offered && offered.is_bundle);
+    let bundleNow = null;
+    if (isBundle) {
+      const q = await bundleQuote(env, now, offer.buyer_id, { lot_ids: offered.items.map((i) => i.lot_id) });
+      if (q.error) return null;
+      bundleNow = q;
+      offer.list_price = q.quote.item_price;
+    }
+    const done = await acceptOffer(env, now, { offer, offered, isBundle, bundleNow, actorId: offer.seller_id, role: "seller", auto: true });
+    return done && done.order_id ? done : null;
+  } catch (_e) { return null; }
 };
 
 const payDeps = { notify, postOrderThreadEvent, declineOtherPendingOffers };
@@ -1119,7 +1266,7 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
           COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
 
-const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
@@ -2131,6 +2278,17 @@ const handleRequest = async (request, env, ctx) => {
             }
           }
         }
+        {
+          // Feature 39: Buy It Now (auctions) and private offer thresholds (fixed price) must still fit the price.
+          const isFixed = lot.listing_type === "fixed";
+          const priceNow = parsedPrice != null ? parsedPrice : (isFixed ? Number(lot.current_bid) : Number(lot.starting_bid)) || 0;
+          const rules = resolveLotRules(body, { listingType: isFixed ? "fixed" : "auction", price: priceNow, reserve: lot.reserve_price, current: lot });
+          if (rules.error) return json({ error: rules.error + (parsedPrice != null && !rules.touched ? " Adjust it along with the new price." : "") }, 400);
+          if (rules.touched) {
+            if (rules.kind === "fixed") { sets.push("auto_accept_cents = ?", "auto_decline_cents = ?"); binds.push(rules.accept, rules.decline); }
+            else { sets.push("buy_now_cents = ?"); binds.push(rules.buyNow); }
+          }
+        }
         if (publishing) {
           const title = body.title != null ? String(body.title).trim() : String(lot.title || "").trim();
           if (!title) return json({ error: "Add a title before publishing" }, 400);
@@ -2224,6 +2382,7 @@ const handleRequest = async (request, env, ctx) => {
             last_active: (shopMeta && shopMeta.last_active) || "",
             last_active_at: (shopMeta && shopMeta.last_active_at) || null,
             response_time: (shopMeta && shopMeta.response_time) || "",
+            cancellation: (shopMeta && shopMeta.cancellation) || null,
             badge_fast_shipper: !!seller.badge_fast_shipper, badge_top_rated: !!seller.badge_top_rated,
             away: isAwayRow(seller, now), away_until: isAwayRow(seller, now) ? seller.vacation_until : null,
             bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null,
@@ -2272,6 +2431,8 @@ const handleRequest = async (request, env, ctx) => {
         if (!size && measurements) size = extractStructuredSize(category, measurements) || "";
         const autoRelistMax = listingType === "auction" ? parseAutoRelistMax(body.auto_relist_max) : 0;
         const imageAlts = normalizeImageAlts(imgs.keys, body.image_alts);
+        const lotRules = resolveLotRules(body, { listingType: listingType === "fixed" ? "fixed" : "auction", price: Math.round(Number(body.starting_bid)) || 100, reserve });
+        if (lotRules.error) return json({ error: lotRules.error }, 400);
         const listingScan = scanListing({ title, description: body.description, brand: body.brand, category, material });
         if (listingScan.hard) return json({ error: prohibitedBlockMessage(listingScan.hard), help: PROHIBITED_HELP }, 400);
         if (!asDraft) {
@@ -2281,6 +2442,10 @@ const handleRequest = async (request, env, ctx) => {
         await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, image_alts, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements, auto_relist_max, auto_relist_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, imageAlts, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null, autoRelistMax, 0).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
+        if (lotRules.touched) {
+          await env.DB.prepare("UPDATE lots SET buy_now_cents = ?, auto_accept_cents = ?, auto_decline_cents = ? WHERE id = ?")
+            .bind(lotRules.kind === "auction" ? lotRules.buyNow : null, lotRules.kind === "fixed" ? lotRules.accept : null, lotRules.kind === "fixed" ? lotRules.decline : null, id).run();
+        }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
         if (createdLot) await queueListingIfSoft(env, now, createdLot, listingScan, sellerId);
         if (createdLot && !asDraft) {
@@ -2560,6 +2725,12 @@ const handleRequest = async (request, env, ctx) => {
               }
               const { oldPrice, newPrice } = nextBulkPrice(lot, parsed.price);
               if (newPrice === oldPrice) { updated.push({ id, status: lot.status, price: newPrice }); continue; }
+              {
+                const fits = lot.listing_type === "fixed"
+                  ? parseOfferRules(lot.auto_accept_cents, lot.auto_decline_cents, newPrice)
+                  : (lot.buy_now_cents ? parseBuyNow(lot.buy_now_cents, { startingBid: newPrice, reserve: lot.reserve_price }) : {});
+                if (fits.error) { errors.push({ id, error: "The new price doesn't fit this listing's " + (lot.listing_type === "fixed" ? "auto-accept / auto-decline limits" : "Buy It Now price") + ". Edit the listing to adjust them." }); continue; }
+              }
               const sets = ["starting_bid = ?", "current_bid = ?"];
               const binds = [newPrice, newPrice];
               const dropped = lot.status === "active" && lot.listing_type === "fixed" && newPrice < oldPrice;
@@ -2820,6 +2991,19 @@ const handleRequest = async (request, env, ctx) => {
             });
             return json({ error: `This seller's minimum offer for this bundle is ${moneyText(minSum)}.`, status: "auto_declined", min_offer_cents: minSum, id }, 409);
           }
+          const bundleRules = bundleOfferRules(q.lots);
+          const bundleDecision = offerDecision(amount, bundleRules);
+          if (bundleDecision === "decline") {
+            await env.DB.prepare(
+              `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at, auto_action)
+               VALUES (?, ?, ?, ?, 'declined', ?, ?, 1, NULL, 'buyer', ?, ?, 'declined')`
+            ).bind(id, q.lots[0].id, userId, amount, now, id, now, now).run();
+            await postOfferThreadMessage(env, now, {
+              action: "auto_declined_rule", offerId: id, lotId: q.lots[0].id, lotTitle: q.lots[0].title, amount,
+              fromUser: userId, toUser: q.seller.id, itemCount: q.lots.length,
+            });
+            return json({ error: AUTO_DECLINE_MESSAGE, status: "auto_declined", id }, 409);
+          }
           const pending = await env.DB.prepare(
             `SELECT o.id FROM offers o
              WHERE o.buyer_id = ? AND o.status = 'pending'
@@ -2835,14 +3019,18 @@ const handleRequest = async (request, env, ctx) => {
             "INSERT INTO offer_items (offer_id, lot_id, price, position, title, image_keys) VALUES (?, ?, ?, ?, ?, ?)"
           ).bind(id, l.id, l.current_bid, i, l.title || null, l.image_keys || null));
           if (itemStmts.length) await env.DB.batch(itemStmts);
+          await postOfferThreadMessage(env, now, {
+            action: "sent", offerId: id, lotId: q.lots[0].id, lotTitle: q.lots[0].title, amount,
+            fromUser: userId, toUser: q.seller.id, itemCount: q.lots.length,
+          });
+          if (bundleDecision === "accept") {
+            const done = await autoAcceptOffer(env, now, id);
+            if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id });
+          }
           await notify(env, now, {
             userId: q.seller.id, actorId: userId, type: "offer_received",
             title: "New bundle offer", body: `Someone offered ${moneyText(amount)} on a bundle of ${q.lots.length} items (listed at ${moneyText(q.quote.item_price)}).`,
             link: "/account/offers", entityType: "offer", entityId: id, eventKey: `offer_received:${id}`,
-          });
-          await postOfferThreadMessage(env, now, {
-            action: "sent", offerId: id, lotId: q.lots[0].id, lotTitle: q.lots[0].title, amount,
-            fromUser: userId, toUser: q.seller.id, itemCount: q.lots.length,
           });
           const fresh = await env.DB.prepare(
             "SELECT o.*, l.title, l.image_keys, l.current_bid AS list_price, l.min_offer_cents, l.seller_id, l.status AS lot_status FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
@@ -2877,18 +3065,35 @@ const handleRequest = async (request, env, ctx) => {
           });
           return json({ error: `This seller's minimum offer is ${moneyText(minOffer)}.`, status: "auto_declined", min_offer_cents: minOffer, id }, 409);
         }
+        // Feature 39: the seller's private thresholds. The decline message never reveals the number.
+        const decision = offerDecision(amount, { accept: lot.auto_accept_cents, decline: lot.auto_decline_cents });
+        if (decision === "decline") {
+          await env.DB.prepare(
+            `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at, auto_action)
+             VALUES (?, ?, ?, ?, 'declined', ?, ?, 1, NULL, 'buyer', ?, ?, 'declined')`
+          ).bind(id, lot.id, userId, amount, now, id, now, now).run();
+          await postOfferThreadMessage(env, now, {
+            action: "auto_declined_rule", offerId: id, lotId: lot.id, lotTitle: lot.title, amount,
+            fromUser: userId, toUser: lot.seller_id,
+          });
+          return json({ error: AUTO_DECLINE_MESSAGE, status: "auto_declined", id }, 409);
+        }
         await env.DB.prepare(
           `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at)
            VALUES (?, ?, ?, ?, 'pending', ?, ?, 1, NULL, 'buyer', ?, ?)`
         ).bind(id, lot.id, userId, amount, now, id, expires, now).run();
+        await postOfferThreadMessage(env, now, {
+          action: "sent", offerId: id, lotId: lot.id, lotTitle: lot.title, amount,
+          fromUser: userId, toUser: lot.seller_id,
+        });
+        if (decision === "accept") {
+          const done = await autoAcceptOffer(env, now, id);
+          if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id, chain_id: id, round: 1 });
+        }
         await notify(env, now, {
           userId: lot.seller_id, actorId: userId, type: "offer_received",
           title: "New offer", body: `Someone offered ${moneyText(amount)} on ${lot.title || "your listing"}.`,
           link: "/account/offers", entityType: "offer", entityId: id, eventKey: `offer_received:${id}`,
-        });
-        await postOfferThreadMessage(env, now, {
-          action: "sent", offerId: id, lotId: lot.id, lotTitle: lot.title, amount,
-          fromUser: userId, toUser: lot.seller_id,
         });
         return json({ status: "offer sent", id, expires_at: expires, chain_id: id, round: 1 });
       } catch (e) {
@@ -2916,6 +3121,66 @@ const handleRequest = async (request, env, ctx) => {
       `).bind(...binds).all();
       const attached = await attachOfferItems(env, results || []);
       return json({ offers: attached.map((o) => shapeOffer(o, userId, now)), max_rounds: OFFER_MAX_ROUNDS, ttl_seconds: OFFER_TTL });
+    }
+    {
+      // Feature 39: Buy It Now on an auction. Rule (eBay's): on offer until the first bid, or until the reserve is met
+      // when the auction has a reserve. One batch ends the auction and creates the order; see buy-it-now.js.
+      const bin = path.match(/^\/api\/lots\/([^/]+)\/buy-it-now$/);
+      if (bin && request.method === "POST") {
+        try {
+          const buyerId = await userIdFromRequest();
+          if (!buyerId) return json({ error: "Sign in to buy" }, 401);
+          if (!(await rateAllow(env, `bin:user:${buyerId}`, 10, 900, now))) return tooMany();
+          const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(decodeURIComponent(bin[1])).first();
+          if (!lot) return json({ error: "Lot not found" }, 404);
+          if (lot.seller_id === buyerId) return json({ error: "You can't buy your own listing" }, 400);
+          if (await blockedPair(env, buyerId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+          if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, buyerId))) return json({ error: DEMO_SALE_MSG }, 409);
+          if (lot.listing_type === "fixed") return json({ error: "Buy It Now is only for auctions. Use Buy on this listing." }, 400);
+          { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
+          const price = Number(lot.buy_now_cents) || 0;
+          if (!price) return json({ error: "This auction doesn't have a Buy It Now price", code: "no_bin" }, 409);
+          if (lot.status !== "active" || (lot.ends_at && Number(lot.ends_at) <= now)) return json({ error: "This auction has ended.", code: "ended" }, 409);
+          const hasBids = !!lot.leading_bidder_id || (await lotHasBids(env, lot.id)) > 0;
+          if (!buyNowAvailable({ ...lot, bid_count: hasBids ? 1 : 0 }, now)) {
+            return json({ error: "Buy It Now is no longer available because the bidding has started. You can still bid.", code: "bid_first" }, 409);
+          }
+          const ship = lotShipping(lot);
+          const claimed = await claimBuyItNow(env, now, {
+            lot, buyerId, price, fee: orderFee(price), shipping: ship.cents, shippingType: ship.type, orderId: `ord_bin_${lot.id}`,
+          });
+          if (claimed.error) return json({ error: claimed.error, code: claimed.code }, claimed.status);
+          const order = claimed.order;
+          try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lot.id, at: now }); } catch (_e) { /* analytics is best-effort */ }
+          const title = lot.title || "the listing";
+          const priceText = moneyText(price);
+          await notify(env, now, {
+            userId: buyerId, type: "checkout_needed", title: "Complete checkout",
+            body: `You bought ${title} with Buy It Now for ${priceText}. Add a shipping address so the seller can ship.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `checkout_needed:${order.id}`,
+          });
+          await notify(env, now, {
+            userId: lot.seller_id, actorId: buyerId, type: "item_sold", title: "Your item sold",
+            body: `${title} sold with Buy It Now for ${priceText}. You can ship after the buyer checks out.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
+          });
+          try {
+            const { results: bidders } = await env.DB.prepare("SELECT DISTINCT bidder_id FROM auction_maxes WHERE lot_id = ? AND bidder_id != ?").bind(lot.id, buyerId).all();
+            for (const r of bidders || []) {
+              await notify(env, now, {
+                userId: r.bidder_id, type: "auction_lost", title: "Auction ended early",
+                body: `${title} was bought with Buy It Now for ${priceText}, so the auction ended before it closed.`,
+                link: "/item/" + encodeURIComponent(lot.id), entityType: "lot", entityId: lot.id, eventKey: `auction_lost:${lot.id}:${r.bidder_id}`,
+              });
+            }
+          } catch (_e) { /* bidder notices are best-effort */ }
+          await postOrderThreadEvent(env, now, { ...order, lot_id: lot.id, buyer_id: buyerId, seller_id: lot.seller_id, status: "awaiting_checkout" }, "placed");
+          return json({ status: "bought", order_id: order.id, amount: price, total: order.total, fee: order.fee, shipping: order.shipping });
+        } catch (e) {
+          if (isD1Failure(e)) throw e;
+          return json({ error: e.message }, 400);
+        }
+      }
     }
     if (path === "/api/bids" && request.method === "POST") {
       try {
@@ -3558,7 +3823,7 @@ const handleRequest = async (request, env, ctx) => {
         await expireOffers(env, now);
         const body = await request.json();
         const offer = await env.DB.prepare(
-          "SELECT o.*, l.seller_id, l.title, l.current_bid AS list_price, l.min_offer_cents, l.status AS lot_status, l.listing_type FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
+          "SELECT o.*, l.seller_id, l.title, l.current_bid AS list_price, l.min_offer_cents, l.auto_accept_cents, l.auto_decline_cents, l.status AS lot_status, l.listing_type FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
         ).bind(body.offer_id).first();
         if (!offer) return json({ error: "Offer not found" }, 404);
         const role = offerRoleOf(offer, userId);
@@ -3598,6 +3863,16 @@ const handleRequest = async (request, env, ctx) => {
           if (role === "buyer" && minOffer && amount < minOffer) {
             return json({ error: `This seller's minimum offer is ${moneyText(minOffer)}.`, min_offer_cents: minOffer }, 409);
           }
+          // Feature 39: a buyer's counter is checked against the seller's private thresholds. At or above auto-accept it
+          // is accepted straight away; below auto-decline it is turned away politely and the seller's counter stays open.
+          let counterDecision = "review";
+          if (role === "buyer") {
+            const rules = isBundle
+              ? bundleOfferRules(bundleNow ? bundleNow.lots : [])
+              : { accept: offer.auto_accept_cents, decline: offer.auto_decline_cents };
+            counterDecision = offerDecision(amount, rules);
+            if (counterDecision === "decline") return json({ error: AUTO_DECLINE_MESSAGE, status: "auto_declined" }, 409);
+          }
           const moved = await env.DB.prepare("UPDATE offers SET status = 'countered', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
           if (!moved.meta.changes) return json({ error: "This offer was already updated" }, 409);
           const newId = crypto.randomUUID();
@@ -3611,6 +3886,14 @@ const handleRequest = async (request, env, ctx) => {
             await env.DB.batch(offered.items.map((it, i) => env.DB.prepare(
               "INSERT INTO offer_items (offer_id, lot_id, price, position, title, image_keys) VALUES (?, ?, ?, ?, ?, ?)"
             ).bind(newId, it.lot_id, it.price, it.position != null ? it.position : i, it.title || null, it.image_keys || null)));
+          }
+          if (counterDecision === "accept") {
+            await postOfferThreadMessage(env, now, {
+              action: "countered", offerId: newId, lotId: offer.lot_id, lotTitle: offer.title, amount,
+              previousAmount: offer.amount, fromUser: userId, toUser: offer.seller_id, itemCount: isBundle ? offered.item_count : 1,
+            });
+            const done = await autoAcceptOffer(env, now, newId);
+            if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id: newId });
           }
           const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
           const itemLabel = isBundle ? (offer.title + " + " + (offered.item_count - 1) + " more") : (offer.title || "a listing");
@@ -3633,91 +3916,9 @@ const handleRequest = async (request, env, ctx) => {
         }
 
         if (action === "accepted") {
-          if (isBundle && bundleNow) {
-            const subtotal = bundleNow.quote.subtotal;
-            const agreed = offer.amount;
-            const discount = Math.max(0, subtotal - agreed);
-            const pct = subtotal ? Math.round((discount * 1000) / subtotal) / 10 : 0;
-            const fee = orderFee(agreed);
-            const quote = {
-              ...bundleNow.quote,
-              item_price: agreed,
-              discount,
-              discount_percent: pct,
-              fee,
-              total: agreed + fee + bundleNow.quote.shipping,
-            };
-            const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
-            if (!accepted.meta.changes) return json({ error: "This offer was already updated" }, 409);
-            const made = await createBundleOrder(env, now, {
-              lots: bundleNow.lots, seller: bundleNow.seller, buyerId: offer.buyer_id, quote,
-              address: null, status: "awaiting_checkout", source: "offer",
-            });
-            if (made.conflict) {
-              await env.DB.prepare("UPDATE offers SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'accepted'").bind(now, offer.id).run();
-              return json({ error: "One or more items just sold or changed. Review the bundle and try again.", conflict: true }, 409);
-            }
-            for (const l of bundleNow.lots) await declineOtherPendingOffers(env, now, l.id, offer.id, l.title);
-            const title = (bundleNow.lots[0].title || offer.title || "the listing") + " + " + (bundleNow.lots.length - 1) + " more";
-            const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
-            await notify(env, now, {
-              userId: otherId, actorId: userId, type: "offer_accepted",
-              title: "Bundle offer accepted",
-              body: `The ${moneyText(offer.amount)} offer on ${title} was accepted. Complete checkout so the seller can ship.`,
-              link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `offer_accepted:${offer.id}`,
-            });
-            await notify(env, now, {
-              userId: offer.buyer_id, actorId: offer.seller_id, type: "checkout_needed",
-              title: "Complete checkout", body: `Add a shipping address for ${title}.`,
-              link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `checkout_needed:${made.id}`,
-            });
-            await notify(env, now, {
-              userId: offer.seller_id, actorId: offer.buyer_id, type: "item_sold",
-              title: "Your bundle sold", body: `${title} sold by accepted offer for ${moneyText(offer.amount)}. You can ship after the buyer checks out.`,
-              link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `item_sold:${made.id}`,
-            });
-            await postOfferThreadMessage(env, now, {
-              action: "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: offer.title, amount: offer.amount,
-              fromUser: userId, toUser: otherId, itemCount: bundleNow.lots.length,
-            });
-            await postOrderThreadEvent(env, now, { id: made.id, lot_id: offer.lot_id, buyer_id: offer.buyer_id, seller_id: offer.seller_id, status: "awaiting_checkout", item_count: bundleNow.lots.length }, "placed");
-            return json({ status: "accepted", order_id: made.id });
-          }
-          if (offer.lot_status !== "active") return json({ error: "Lot is no longer available" }, 409);
-          const sold = await env.DB.prepare("UPDATE lots SET status = 'sold', current_bid = ? WHERE id = ? AND status = 'active'").bind(offer.amount, offer.lot_id).run();
-          if (!sold.meta.changes) return json({ error: "Lot is no longer available" }, 409);
-          const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
-          if (!accepted.meta.changes) {
-            await env.DB.prepare("UPDATE lots SET status = 'active', current_bid = ? WHERE id = ? AND status = 'sold'").bind(offer.list_price, offer.lot_id).run();
-            return json({ error: "This offer was already updated" }, 409);
-          }
-          const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(offer.lot_id).first();
-          const order = await createOrder(env, now, { lot, buyerId: offer.buyer_id, amount: offer.amount, source: "offer" });
-          await declineOtherPendingOffers(env, now, offer.lot_id, offer.id, offer.title);
-          const title = (lot && lot.title) || offer.title || "the listing";
-          const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
-          await notify(env, now, {
-            userId: otherId, actorId: userId, type: "offer_accepted",
-            title: "Offer accepted",
-            body: `The ${moneyText(offer.amount)} offer on ${title} was accepted. Complete checkout so the seller can ship.`,
-            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `offer_accepted:${offer.id}`,
-          });
-          await notify(env, now, {
-            userId: offer.buyer_id, actorId: offer.seller_id, type: "checkout_needed",
-            title: "Complete checkout", body: `Add a shipping address for ${title}.`,
-            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `checkout_needed:${order.id}`,
-          });
-          await notify(env, now, {
-            userId: offer.seller_id, actorId: offer.buyer_id, type: "item_sold",
-            title: "Your item sold", body: `${title} sold by accepted offer for ${moneyText(offer.amount)}. You can ship after the buyer checks out.`,
-            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
-          });
-          await postOfferThreadMessage(env, now, {
-            action: "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: title, amount: offer.amount,
-            fromUser: userId, toUser: otherId,
-          });
-          await postOrderThreadEvent(env, now, { ...order, lot_id: offer.lot_id, buyer_id: offer.buyer_id, seller_id: offer.seller_id, status: "awaiting_checkout" }, "placed");
-          return json({ status: "accepted", order_id: order.id });
+          const done = await acceptOffer(env, now, { offer, offered, isBundle, bundleNow, actorId: userId, role, auto: false });
+          if (done.fail) return json(done.fail.body, done.fail.status);
+          return json({ status: "accepted", order_id: done.order_id });
         }
 
         const declined = await env.DB.prepare("UPDATE offers SET status = 'declined', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
