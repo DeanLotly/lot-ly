@@ -40,7 +40,6 @@ const ClaimList = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: 
 const ClaimDetail = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimDetail })))
 const Fallback = () => <div style={{ padding: 24, color: '#888', fontSize: 14 }}>Loading…</div>
 
-export default 
 function readLotBoot() {
   if (typeof document === 'undefined') return null
   const el = document.getElementById('lot-boot')
@@ -58,7 +57,7 @@ function readLotBoot() {
   }
 }
 
-function App() {
+export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
   const [myLots, setMyLots] = useState([])
