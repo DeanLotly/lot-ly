@@ -66,6 +66,12 @@ export const undeliverableEmail = (email) => {
     ["example.com", "example.org", "example.net", "lot-ly.test"].includes(domain);
 };
 
+/** Reserved `.test` addresses (QA/CI accounts) never reach a mail provider, so we do not log them either. */
+export const isReservedTestEmail = (email) => {
+  const domain = String(email || "").toLowerCase().split("@")[1] || "";
+  return /(^|\.)test$/.test(domain);
+};
+
 // ---- background task tracking (so sends run via ctx.waitUntil without delaying API responses) ----
 const pending = [];
 export const track = (promise) => {
@@ -200,6 +206,7 @@ const unsubLinks = async (env, userId, scope) => {
 const sendAccountEmail = async (env, now, user, type, build) => {
   const id = crypto.randomUUID();
   const domain = String(user.email).split("@")[1] || "";
+  if (isReservedTestEmail(user.email)) return { skipped: true, reserved: true };   // QA .test domains: no email_log row at all
   if (user.is_demo || undeliverableEmail(user.email)) {
     await logRow(env, now, { id, userId: user.id, type, domain, status: "skipped", error: "undeliverable" });
     return { skipped: true };
@@ -308,7 +315,7 @@ export const sendSavedSearchDigests = async (env, now) => {
     const wantSearch = searchItems.length && prefs.types.saved_search_match !== false;
     const wantFollow = followItems.length && prefs.types.followed_seller_listing !== false;
     if (!wantSearch && !wantFollow) continue;
-    if (undeliverableEmail(user.email)) continue;
+    if (undeliverableEmail(user.email) || isReservedTestEmail(user.email)) continue;
     const links = await unsubLinks(env, user.id, wantSearch ? "saved_search_match" : "followed_seller_listing");
     if (!links) continue;
     const included = [...(wantSearch ? searchItems : []), ...(wantFollow ? followItems : [])].slice(0, 10);
@@ -343,6 +350,7 @@ export const sendSavedSearchDigests = async (env, now) => {
 const deliverNotification = async (env, now, rec) => {
   const user = await env.DB.prepare("SELECT id, email, name, is_demo, email_verified_at FROM users WHERE id = ?").bind(rec.userId).first();
   if (!user || user.is_demo || !user.email_verified_at) return;           // demo + unverified: silently no email
+  if (isReservedTestEmail(user.email)) return;                            // QA .test domains: no email_log row at all
   const prefs = await emailPrefsFor(env, user.id);
   if (prefs.unsub_all || prefs.types[rec.type] === false) return;
   const id = crypto.randomUUID();
