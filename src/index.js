@@ -36,7 +36,7 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",
-  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lot-ly-api.dean-holdings-fcc.workers.dev https://images.unsplash.com https://images.pexels.com; connect-src 'self' https://lot-ly-api.dean-holdings-fcc.workers.dev; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lot-ly-api.dean-holdings-fcc.workers.dev https://images.unsplash.com https://images.pexels.com; connect-src 'self' https://lot-ly-api.dean-holdings-fcc.workers.dev; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "Cross-Origin-Opener-Policy": "same-origin",
 };
@@ -226,11 +226,17 @@ export default {
     const assetRes = await env.ASSETS.fetch(request);
     const type = (assetRes.headers.get("content-type") || "").toLowerCase();
     const hashedAsset = /^\/assets\//.test(url.pathname);
-    const cacheControl = hashedAsset
+    const isSw = url.pathname === "/sw.js";
+    const isManifest = url.pathname === "/manifest.json";
+    const cacheControl = isSw || isManifest
+      ? "no-cache, no-store, must-revalidate"
+      : hashedAsset
       ? "public, max-age=31536000, immutable"
       : type.includes("text/html")
         ? "public, max-age=60, must-revalidate"
         : (assetRes.headers.get("cache-control") || "public, max-age=300");
-    return withSecurity(assetRes, { "Cache-Control": cacheControl, "X-Lotly-Cache": hashedAsset ? "asset-immutable" : (type.includes("text/html") ? "html-short" : "asset") });
+    const extra = { "Cache-Control": cacheControl, "X-Lotly-Cache": isSw || isManifest ? "sw-revalidate" : (hashedAsset ? "asset-immutable" : (type.includes("text/html") ? "html-short" : "asset")) };
+    if (isSw) extra["Service-Worker-Allowed"] = "/";
+    return withSecurity(assetRes, extra);
   },
 };
