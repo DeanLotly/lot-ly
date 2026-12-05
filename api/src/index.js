@@ -1,5 +1,7 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
-import { cancelState, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
+import { offerTrust } from "./offer-trust.js";
+import { combineShipping, rulesOf, parseCombinedShip, describeCombinedShip } from "../../shared/combined-shipping.js";
+import { cancelState, shipByOf, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
 import { similarSold, priceSuggestion } from "./pricing.js";
 import { claimBuyItNow } from "./buy-it-now.js";
 import { priceNudgesFor, salesBreakdown, forgetInsights, watchersToNotify } from "./insights.js";
@@ -49,13 +51,13 @@ import { attachBuyerRecords } from "./buyer-record.js";
 import { shipToFor, sellerMaySeeShipTo } from "./ship-to.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes } from "./e2e-admin.js";
-import { servePublic, isD1Failure, clearPublicMemory } from "./snapshot.js";
+import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
-import { awayHideSql, vacationTransition, sweepVacations } from "./away.js";
+import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
 import { SHIP_FROM_SELECT, shipFromOf, parseShipFrom, sellerShipFromZip, presetWithDefaultZip } from "./ship-from.js";
 import { checkReplyText, replyPublic, canEditReply, shapeReviewReplies } from "./review-replies.js";
 import { isLegacyHost, legacyHostAllows, bodyTooLarge, validImageKey, turnstileEnabled, verifyTurnstile, isQaRequest, TURNSTILE_ERROR } from "./abuse.js";
-import { handleAnalyticsRoutes, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
+import { handleAnalyticsRoutes, excludedUserSql, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
   releaseStripeOrder, refundStripeOrder, expireUnpaidOrders, retryDueTransfers, pruneStripeEvents, startOrderPayment, connectOnboard,
@@ -64,6 +66,8 @@ import {
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
+const STUCK_UNSHIPPED_DAYS = 10; // paid, unshipped this long (the seller is not away): the cron cancels at about this point, so a lingering order needs eyes
+const STUCK_UNDELIVERED_DAYS = 30; // shipped this long ago and still not delivered
 
 const orderFee = (itemPrice) => Math.round(itemPrice * 0.05) + 70;
 const moneyText = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
@@ -596,7 +600,8 @@ const remindLateShipments = async (env, now) => {
       WHERE o.status = 'pending' AND COALESCE(o.shipping_type, '') != 'pickup'
         AND o.checkout_completed_at IS NOT NULL AND o.late_ship_reminded_at IS NULL
         AND o.usps_accepted_at IS NULL
-        AND o.checkout_completed_at <= ? - (COALESCE(l.handling_days, 3) * 86400)
+        AND o.checkout_completed_at + COALESCE(o.handling_paused_seconds, 0) <= ?1 - (COALESCE(l.handling_days, 3) * 86400)
+        AND NOT EXISTS (SELECT 1 FROM users su WHERE su.id = o.seller_id AND su.vacation_mode = 1 AND (su.vacation_until IS NULL OR su.vacation_until > ?1))
       LIMIT 25
     `).bind(now).all();
     for (const o of results || []) {
@@ -628,16 +633,16 @@ const computeSellerBadges = async (env, now) => {
       WHEN COALESCE(seller_rating_count, 0) >= 10 AND COALESCE(seller_rating_avg, 0) >= 4.8 THEN 1 ELSE 0 END
   `).run();
   const { results } = await env.DB.prepare(`
-    SELECT seller_id, COALESCE(shipped_at, picked_up_at) - checkout_completed_at AS secs
+    SELECT seller_id, COALESCE(shipped_at, picked_up_at) - checkout_completed_at - COALESCE(handling_paused_seconds, 0) AS secs
     FROM orders
     WHERE checkout_completed_at IS NOT NULL
       AND (shipped_at IS NOT NULL OR picked_up_at IS NOT NULL)
       AND COALESCE(shipped_at, picked_up_at) >= checkout_completed_at
-  `).all();
+  `).all();  // Feature 46: time the seller spent away is not counted against them
   const by = {};
   for (const r of results || []) {
     if (!r.seller_id) continue;
-    (by[r.seller_id] ||= []).push(Number(r.secs) || 0);
+    (by[r.seller_id] ||= []).push(Math.max(0, Number(r.secs) || 0));
   }
   const qualifies = [];
   for (const [id, times] of Object.entries(by)) {
@@ -1054,24 +1059,8 @@ const awayError = async (env, sellerId, now) => {
   return isAwayRow(u, now) ? awayBlockMessage(u.vacation_until) : null;
 };
 
-const maybeAutoReply = async (env, now, { senderId, recipientId, lotId }) => {
-  try {
-    if (!recipientId || recipientId === senderId) return;
-    const u = await env.DB.prepare("SELECT vacation_mode, vacation_until, vacation_message FROM users WHERE id = ?").bind(recipientId).first();
-    if (!isAwayRow(u, now)) return;
-    const recent = await env.DB.prepare(
-      "SELECT 1 AS ok FROM messages WHERE kind = 'auto' AND from_user = ? AND to_user = ? AND COALESCE(lot_id, '') = ? AND created_at > ? LIMIT 1"
-    ).bind(recipientId, senderId, lotId || "", now - 86400).first();
-    if (recent) return;
-    const back = u.vacation_until ? ` I'm back on ${fmtAwayDate(u.vacation_until)}.` : "";
-    const custom = String(u.vacation_message || "").trim();
-    const body = custom
-      ? (custom + back).slice(0, 2000)
-      : `Thanks for your message! I'm away right now and purchases and offers are paused.${back} I'll reply when I'm back.`;
-    await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, 'auto')")
-      .bind(crypto.randomUUID(), lotId || null, recipientId, senderId, body, now).run();
-  } catch (_e) { /* auto-reply is best effort */ }
-};
+// Feature 46: the seller's own template, once per conversation per stint (away.js). Best effort; never blocks the message.
+const maybeAutoReply = async (env, now, args) => { await autoReplyOnce(env, now, args); };
 
 /** Normalise a comma-separated photo list: trim, drop blanks and duplicates, cap at MAX_PHOTOS. */
 
@@ -1270,17 +1259,11 @@ const bundleDiscountPct = (tiers, n) => {
   return pct;
 };
 
-const bundleShippingFor = (lots, seller) => {
-  const ships = lots.map(lotShipping);
-  if (ships.every((x) => x.type === "pickup")) return { type: "pickup", cents: 0, label: "Local pickup", source: "pickup" };
+// Feature 46: the seller's combined-shipping rules (shared/combined-shipping.js) on top of the older single bundle rate.
+const bundleShippingFor = (lots, seller, itemPrice = 0) => {
   const custom = seller && seller.bundle_shipping_cents != null ? Math.max(0, parseInt(seller.bundle_shipping_cents, 10) || 0) : null;
-  const maxItem = Math.max(0, ...ships.filter((x) => x.type !== "pickup").map((x) => x.cents));
-  const cents = custom != null ? custom : maxItem;
-  return {
-    type: cents > 0 ? "flat" : "free", cents,
-    label: cents > 0 ? `Combined shipping ${moneyText(cents)}` : "Free combined shipping",
-    source: custom != null ? "seller_bundle_rate" : "max_item",
-  };
+  const r = combineShipping(lots.map(lotShipping), rulesOf(seller && seller.combined_ship), { flatCents: custom, itemPrice });
+  return { type: r.type, cents: r.cents, label: r.label, source: r.source, saved: r.saved };
 };
 
 /** Validate a bundle selection and price it. Returns { error, status } or { quote, lots, seller }. */
@@ -1300,7 +1283,7 @@ const bundleQuote = async (env, now, buyerId, body) => {
   if (lots.some((l) => l.seller_id !== sellerId)) return { error: "A bundle can only include items from one seller", status: 400 };
   if (body && body.seller_id && body.seller_id !== sellerId) return { error: "A bundle can only include items from one seller", status: 400 };
   if (sellerId === buyerId) return { error: "You can't buy your own listings", status: 400 };
-  const seller = await env.DB.prepare("SELECT id, name, is_demo, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
+  const seller = await env.DB.prepare("SELECT id, name, is_demo, bundle_tiers, bundle_shipping_cents, combined_ship, vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
   if (!seller) return { error: "Seller not found", status: 404 };
   if (seller.is_demo) return { error: DEMO_SALE_MSG, status: 409 };
   { const g = await buyerGate(env, now, { actorId: buyerId, otherId: sellerId, action: "buy" }); if (g) return { error: g.error, code: g.code, status: g.status }; }
@@ -1332,11 +1315,11 @@ const bundleQuote = async (env, now, buyerId, body) => {
   const pct = bundleDiscountPct(tiers, lots.length);
   const discount = Math.round(subtotal * pct / 100);
   const amount = subtotal - discount;
-  const ship = bundleShippingFor(lots, seller);
+  const ship = bundleShippingFor(lots, seller, amount);
   const fee = orderFee(amount);
   const quote = {
     item_count: lots.length, subtotal, discount_percent: pct, discount, item_price: amount,
-    fee, shipping: ship.cents, shipping_type: ship.type, shipping_label: ship.label, shipping_source: ship.source,
+    fee, shipping: ship.cents, shipping_type: ship.type, shipping_label: ship.label, shipping_source: ship.source, shipping_saved: ship.saved || 0,
     total: amount + fee + ship.cents,
     tiers,
     items: lots.map((l) => ({ id: l.id, title: l.title, image_keys: (l._variant && l._variant.image_key) || l.image_keys, price: l._unit, brand: l.brand, shipping: lotShipping(l), variant_id: l._variant ? l._variant.id : null, variant_label: l._label || null })),
@@ -1476,7 +1459,7 @@ const awaySql = (a) => `(${a}.vacation_mode = 1 AND (${a}.vacation_until IS NULL
 const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
           (CASE WHEN ${awaySql("u")} THEN 1 ELSE 0 END) AS seller_away,
           (CASE WHEN ${awaySql("u")} THEN u.vacation_until END) AS seller_away_until,
-          u.bundle_tiers AS seller_bundle_tiers,
+          u.bundle_tiers AS seller_bundle_tiers, u.bundle_shipping_cents AS seller_bundle_ship_cents, u.combined_ship AS seller_combined_ship,
           u.seller_rating_avg AS seller_rating_avg,
           u.seller_rating_count AS seller_rating_count,
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
@@ -1723,20 +1706,25 @@ export default {
     const minute = at.getUTCMinutes();
     try {
       // Feature 42: both are one small indexed query when nothing is due.
-      try { await activateScheduledListings(env, now); } catch (_e) { /* retried next minute */ }
-      try { await expireDueReservations(env, now); } catch (_e) { /* retried next minute */ }
+      // Feature 46: anything below that changes what visitors see bumps the shared cache version once at the end.
+      let changed = false;
+      try { if (await activateScheduledListings(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
+      try { if (await expireDueReservations(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       // Feature 43: unpaid checkouts and lapsed second-chance offers, one small indexed query each when nothing is due.
-      try { await sweepUnpaidOrders(env, now, { notify, postOrderThreadEvent }); } catch (_e) { /* retried next minute */ }
-      try { await sweepSecondChances(env, now, { notify }); } catch (_e) { /* retried next minute */ }
+      try { const r = await sweepUnpaidOrders(env, now, { notify, postOrderThreadEvent }); if (r && (Array.isArray(r) ? r.length : (typeof r === "object" ? Object.values(r).some((x) => Number(x) > 0) : Number(r) > 0))) changed = true; } catch (_e) { /* retried next minute */ }
+      try { const r = await sweepSecondChances(env, now, { notify }); if (r && (Array.isArray(r) ? r.length : (typeof r === "object" ? Object.values(r).some((x) => Number(x) > 0) : Number(r) > 0))) changed = true; } catch (_e) { /* retried next minute */ }
       // Feature 45: vacations end on their return date and followers hear about it; two small indexed statements when idle.
-      try { await sweepVacations(env, now, { notify }); } catch (_e) { /* retried next minute */ }
+      try { const r = await sweepVacations(env, now, { notify }); if (r && r.ended) changed = true; } catch (_e) { /* retried next minute */ }
       if (minute % 10 !== 0) {
-        await closeExpiredAuctions(env, now);
+        const closed = await closeExpiredAuctions(env, now);
+        if (closed && closed.length) changed = true;
       } else {
+        changed = true;
         await runMaintenance(env, now, { hourly: minute === 0 });
         try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
       }
+      if (changed) await bumpCacheVersion(env);
     } finally { drain(ctx); }
   },
   async fetch(request, env, ctx) {
@@ -1744,7 +1732,11 @@ export default {
       const res = await handleRequest(request, env, ctx);
       // A successful write drops this isolate's short public-read cache, so the next anonymous read of a listing or shop
       // sees the change (a sale, a bid, a vacation) instead of a copy up to 15 seconds old.
-      if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS" && res && res.status < 400) clearPublicMemory();
+      if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS" && res && res.status < 400) {
+        // Feature 46: a write that can change what anonymous visitors see also bumps the shared cache version, so the other
+        // isolates drop their copies within a few seconds too. Private-only writes (messages, notifications) just clear this isolate.
+        if (isPublicWrite(request.method, new URL(request.url).pathname)) await bumpCacheVersion(env); else clearPublicMemory();
+      }
       return res;
     } finally {
       drain(ctx); // background email sends run via ctx.waitUntil, never blocking the response
@@ -1819,6 +1811,7 @@ const handleRequest = async (request, env, ctx) => {
       SELECT o.*, CASE WHEN o.item_count > 1 THEN l.title || ' + ' || (o.item_count - 1) || ' more' ELSE l.title END AS title, l.image_keys, l.brand, l.condition,
         bu.name AS buyer_name, bu.username AS buyer_username,
         su.name AS seller_name, su.username AS seller_username,
+        su.vacation_mode AS seller_vac_mode, su.vacation_until AS seller_vac_until, su.vacation_started_at AS seller_vac_since,
         (SELECT c.id FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_id,
         (SELECT c.status FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_status,
         (SELECT COUNT(*) FROM claims c WHERE c.order_id = o.id) AS claim_count,
@@ -1836,7 +1829,13 @@ const handleRequest = async (request, env, ctx) => {
       LEFT JOIN users bu ON bu.id = o.buyer_id
       LEFT JOIN users su ON su.id = o.seller_id`;
     const CLAIM_REASONS = ["not_received", "not_as_described", "damaged", "counterfeit", "other"];
-    const withRole = (o, userId) => {
+    // Feature 46: an order whose seller is away right now has its handling clock stopped (shared/cancel.js reads these two fields).
+    const clockOf = (o) => {
+      const away = isAwayRow({ vacation_mode: o.seller_vac_mode, vacation_until: o.seller_vac_until }, now) && o.status === "pending";
+      return { ...o, seller_away: away, seller_away_since: away ? o.seller_vac_since : null };
+    };
+    const withRole = (o0, userId) => {
+      const o = clockOf(o0);
       const role = o.seller_id === userId ? "seller" : "buyer";
       const deliveredAt = o.delivered_at || o.picked_up_at;
       const deadline = deliveredAt ? deliveredAt + CLAIM_WINDOW : null;
@@ -1849,7 +1848,7 @@ const handleRequest = async (request, env, ctx) => {
       const canReturn = role === "buyer" && policy !== "none" && (o.status === "delivered" || o.status === "picked_up" || o.status === "confirmed")
         && deliveredAt && now <= returnDeadline && !o.return_id && o.status !== "refunded";
       const handling = o.handling_days ? Number(o.handling_days) : null;
-      const shipBy = o.checkout_completed_at && handling ? o.checkout_completed_at + handling * 86400 : (o.checkout_completed_at ? o.checkout_completed_at + 3 * 86400 : null);
+      const shipBy = shipByOf(o, now);
       return { ...o, role, stripe_session_id: undefined, stripe_payment_intent: undefined, stripe_charge_id: undefined, stripe_transfer_id: undefined, stripe_refund_id: undefined, stripe_dispute_id: undefined, admin_flag: undefined, admin_flag_note: undefined, admin_flagged_at: undefined, payment_error: o.payment_status === 'failed' || o.status === 'awaiting_payment' ? o.payment_error : undefined,
         needs_payment: o.status === "awaiting_payment" && role === "buyer", claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, claim_active: claimActive,
         can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
@@ -1866,6 +1865,8 @@ const handleRequest = async (request, env, ctx) => {
         return_window_days: policyDays,
         return_active: !!retActive,
         ship_by: o.shipping_type === "pickup" ? null : shipBy,
+        handling_paused: !!o.seller_away && o.shipping_type !== "pickup",
+        seller_vac_mode: undefined, seller_vac_until: undefined, seller_vac_since: undefined, seller_away: undefined, seller_away_since: undefined,
         handling_days: handling };
     };
     const isAdmin = async (userId) => {
@@ -2698,8 +2699,8 @@ const handleRequest = async (request, env, ctx) => {
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       return publicGet(30, async () => {
       const sellerId = decodeURIComponent(path.split("/")[3]);
-      let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(sellerId).first();
-      if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
+      let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, combined_ship, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(sellerId).first();
+      if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, combined_ship, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
       await ensureUsername(env, seller);
       const resolvedSellerId = seller.id;
@@ -2741,7 +2742,7 @@ const handleRequest = async (request, env, ctx) => {
             cancellation: (shopMeta && shopMeta.cancellation) || null,
             badge_fast_shipper: !!seller.badge_fast_shipper, badge_top_rated: !!seller.badge_top_rated,
             away: isAwayRow(seller, now), away_until: isAwayRow(seller, now) ? seller.vacation_until : null,
-            bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null,
+            bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null, combined_ship: rulesOf(seller.combined_ship),
             ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok), blocked: !!(blockedRow && blockedRow.ok),
           },
           reviews: shapeReviewReplies(reviewPage.results),
@@ -3493,6 +3494,9 @@ const handleRequest = async (request, env, ctx) => {
           const cap = await assertAccountCap(env, userId, now, "offer");
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
         }
+        // Feature 46: buyers without a verified email get a smaller allowance, and their offers are never auto-accepted.
+        const ot = await offerTrust(env, userId, amount);
+        if (ot.blocked) return json(ot.blocked.body, ot.blocked.status);
         const bundleIds = [];
         for (const x of Array.isArray(body.lot_ids) ? body.lot_ids : []) {
           if (typeof x === "string" && x && !bundleIds.includes(x)) bundleIds.push(x);
@@ -3547,7 +3551,7 @@ const handleRequest = async (request, env, ctx) => {
             action: "sent", offerId: id, lotId: q.lots[0].id, lotTitle: q.lots[0].title, amount,
             fromUser: userId, toUser: q.seller.id, itemCount: q.lots.length,
           });
-          if (bundleDecision === "accept") {
+          if (bundleDecision === "accept" && ot.verified) {
             const done = await autoAcceptOffer(env, now, id);
             if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id });
           }
@@ -3626,7 +3630,7 @@ const handleRequest = async (request, env, ctx) => {
           action: "sent", offerId: id, lotId: lot.id, lotTitle: itemWithLine(lot.title, offerLabel, 1), amount,
           fromUser: userId, toUser: lot.seller_id,
         });
-        if (decision === "accept") {
+        if (decision === "accept" && ot.verified) {
           const done = await autoAcceptOffer(env, now, id);
           if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id, chain_id: id, round: 1 });
         }
@@ -4219,6 +4223,8 @@ const handleRequest = async (request, env, ctx) => {
             const body = await request.json().catch(() => ({}));
             const resolved = resolveTracking(body.tracking_number, body.carrier);
             result = await env.DB.prepare("UPDATE orders SET status = 'shipped', carrier = ?, tracking_number = ?, shipped_at = ?, updated_at = ?, usps_next_poll_at = CASE WHEN LOWER(COALESCE(?, '')) = 'usps' THEN ? ELSE usps_next_poll_at END WHERE id = ? AND status = 'pending'").bind(resolved.carrier, resolved.tracking_number, now, now, resolved.carrier, now, order.id).run();
+            // Feature 46: shipping while the seller is away banks the away time, so shipping-speed stats ignore the trip.
+            if (result && result.meta && result.meta.changes) { try { await accrueShipPause(env, order.id, now); } catch (_e) { /* best-effort */ } }
           } else if (action === "pickup") {
             if (!isSeller) return json({ error: "Only the seller can mark an order as picked up" }, 403);
             if (order.shipping_type !== "pickup") return json({ error: "This order is not a local pickup" }, 409);
@@ -4228,7 +4234,7 @@ const handleRequest = async (request, env, ctx) => {
             const role = isSeller ? "seller" : "buyer";
             if (order.status === "refunded" && order.cancelled_at) return json({ error: "This order was already cancelled" }, 409);
             if (order.status !== "pending") return json({ error: order.status === "awaiting_checkout" || order.status === "awaiting_payment" ? "This order isn't paid yet. Ask the other person or let it expire." : `This order has already ${order.status === "refunded" ? "been refunded" : "moved on"} and can't be cancelled here. Use a return or claim instead.` }, 409);
-            const cs = cancelState(order, role, now, { claimActive: ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(order.claim_status) });
+            const cs = cancelState(clockOf(order), role, now, { claimActive: ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(order.claim_status) });
             const body = await request.json().catch(() => ({}));
             if (action === "cancel-decline") {
               if (!isSeller) return json({ error: "Only the seller can decline a cancellation request" }, 403);
@@ -4455,6 +4461,10 @@ const handleRequest = async (request, env, ctx) => {
               : { accept: offer.auto_accept_cents, decline: offer.auto_decline_cents };
             counterDecision = offerDecision(amount, rules);
             if (counterDecision === "decline") return json({ error: AUTO_DECLINE_MESSAGE, status: "auto_declined" }, 409);
+            // Feature 46: same allowance for counters; an unverified buyer's counter waits for the seller even above auto-accept.
+            const ot = await offerTrust(env, userId, amount, { checkOpen: false });
+            if (ot.blocked) return json(ot.blocked.body, ot.blocked.status);
+            if (!ot.verified && counterDecision === "accept") counterDecision = "review";
           }
           const moved = await env.DB.prepare("UPDATE offers SET status = 'countered', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
           if (!moved.meta.changes) return json({ error: "This offer was already updated" }, 409);
@@ -4535,7 +4545,7 @@ const handleRequest = async (request, env, ctx) => {
       let address = null;
       if (!isPickup) {
         const loaded = await loadAddress(env, userId, body);
-        if (loaded.error) return json({ error: loaded.error }, 400);
+        if (loaded.error) return json({ error: loaded.error, field: loaded.field, code: loaded.code, expected: loaded.expected, can_override: loaded.can_override }, 400);
         address = loaded.address;
       } else if (body.address_id || body.address || body.line1) {
         const loaded = await loadAddress(env, userId, body);
@@ -4968,7 +4978,7 @@ const handleRequest = async (request, env, ctx) => {
       if (!userId) return json({ error: "Sign in" }, 401);
       const body = await request.json().catch(() => ({}));
       const parsed = parseAddress({ ...(body.address || body) });
-      if (parsed.error) return json({ error: parsed.error, field: parsed.field }, 400);
+      if (parsed.error) return json({ error: parsed.error, field: parsed.field, code: parsed.code, expected: parsed.expected, can_override: parsed.can_override }, 400);
       const id = await saveAddressForUser(env, userId, parsed.address, now, !!body.is_default);
       if (!id) return json({ error: `You can save up to ${MAX_SAVED_ADDRESSES} addresses. Delete one to add another.`, code: "address_limit" }, 409);
       const row = await env.DB.prepare("SELECT * FROM addresses WHERE id = ?").bind(id).first();
@@ -4991,7 +5001,7 @@ const handleRequest = async (request, env, ctx) => {
         if (request.method === "PUT" || request.method === "PATCH") {
           const body = await request.json().catch(() => ({}));
           const parsed = parseAddress({ ...addr, ...body, ...(body.address || {}) });
-          if (parsed.error) return json({ error: parsed.error, field: parsed.field }, 400);
+          if (parsed.error) return json({ error: parsed.error, field: parsed.field, code: parsed.code, expected: parsed.expected, can_override: parsed.can_override }, 400);
           const a = parsed.address;
           const stmts = [env.DB.prepare("UPDATE addresses SET name = ?, line1 = ?, line2 = ?, city = ?, state = ?, zip = ?, country = ?, label = ?, updated_at = ? WHERE id = ?").bind(a.name, a.line1, a.line2 || "", a.city, a.state, a.zip, a.country, a.label || null, now, addr.id)];
           if (body.is_default) {
@@ -5520,6 +5530,61 @@ const handleRequest = async (request, env, ctx) => {
     }
 
     // ---- Feature 18: admin console ----
+    // Feature 46: what needs an admin right now. Counts only (a handful of indexed COUNTs); ?detail=1 adds the stuck-order and flagged-user rows for their queues.
+    if (path === "/api/admin/attention" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const detail = url.searchParams.get("detail") === "1";
+      const stuckWhere = `(
+          (o.status = 'pending' AND o.cancelled_at IS NULL AND COALESCE(o.shipping_type, '') != 'pickup' AND o.checkout_completed_at IS NOT NULL AND o.checkout_completed_at <= ?1
+            AND NOT EXISTS (SELECT 1 FROM users sv WHERE sv.id = o.seller_id AND sv.vacation_mode = 1))
+          OR (o.status = 'shipped' AND o.shipped_at IS NOT NULL AND o.shipped_at <= ?2)
+          OR o.admin_flag IS NOT NULL
+        ) AND NOT ${excludedUserSql("bu", false)} AND NOT ${excludedUserSql("su", false)}`;
+      const stuckBinds = [now - STUCK_UNSHIPPED_DAYS * 86400, now - STUCK_UNDELIVERED_DAYS * 86400];
+      const flaggedUsersSql = `SELECT u.id, u.name, u.email, u.username, u.created_at,
+          (SELECT COUNT(*) FROM moderation_flags f WHERE f.user_id = u.id AND f.status = 'open') AS open_flags,
+          (SELECT COUNT(*) FROM reports r WHERE r.subject_type = 'user' AND r.subject_id = u.id AND r.status = 'open') AS open_reports
+        FROM users u
+        WHERE u.suspended_at IS NULL AND NOT ${excludedUserSql("u", false)}
+          AND (EXISTS (SELECT 1 FROM moderation_flags f WHERE f.user_id = u.id AND f.status = 'open')
+            OR EXISTS (SELECT 1 FROM reports r WHERE r.subject_type = 'user' AND r.subject_id = u.id AND r.status = 'open'))`;
+      const [claimsRow, reportsRow, flagsRow, returnsRow, ticketsRow, stuckRow, flaggedRow, payRow] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS n FROM claims WHERE status = 'escalated'").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM moderation_flags WHERE status = 'open'").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM returns WHERE status = 'escalated'").first(),
+        env.DB.prepare(`SELECT COUNT(*) AS n FROM support_tickets t JOIN users tu ON tu.id = t.user_id WHERE t.status IN ('open', 'awaiting_user', 'awaiting_staff') AND NOT ${excludedUserSql("tu", false)}`).first(),
+        env.DB.prepare(`SELECT COUNT(*) AS n FROM orders o JOIN users bu ON bu.id = o.buyer_id JOIN users su ON su.id = o.seller_id WHERE ${stuckWhere}`).bind(...stuckBinds).first(),
+        env.DB.prepare(`SELECT COUNT(*) AS n FROM (${flaggedUsersSql})`).first(),
+        stripeConfigured(env) ? env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE admin_flag IS NOT NULL").first() : Promise.resolve(null),
+      ]);
+      const out = {
+        claims: (claimsRow && claimsRow.n) || 0, reports: (reportsRow && reportsRow.n) || 0, moderation: (flagsRow && flagsRow.n) || 0,
+        returns: (returnsRow && returnsRow.n) || 0, tickets: (ticketsRow && ticketsRow.n) || 0,
+        stuck_orders: (stuckRow && stuckRow.n) || 0, flagged_users: (flaggedRow && flaggedRow.n) || 0,
+        payments_flagged: (payRow && payRow.n) || 0,
+        thresholds: { unshipped_days: STUCK_UNSHIPPED_DAYS, undelivered_days: STUCK_UNDELIVERED_DAYS },
+      };
+      if (detail) {
+        const [stuck, flaggedList] = await Promise.all([
+          env.DB.prepare(`SELECT o.id, o.status, o.amount, o.total, o.admin_flag, o.checkout_completed_at, o.shipped_at, l.title,
+              bu.name AS buyer_name, su.name AS seller_name
+            FROM orders o JOIN users bu ON bu.id = o.buyer_id JOIN users su ON su.id = o.seller_id LEFT JOIN lots l ON l.id = o.lot_id
+            WHERE ${stuckWhere} ORDER BY COALESCE(o.shipped_at, o.checkout_completed_at, o.created_at) ASC LIMIT 25`).bind(...stuckBinds).all(),
+          env.DB.prepare(`${flaggedUsersSql} ORDER BY (open_flags + open_reports) DESC, u.created_at DESC LIMIT 25`).all(),
+        ]);
+        out.stuck_list = (stuck.results || []).map((o) => {
+          const since = o.status === "shipped" ? o.shipped_at : o.checkout_completed_at;
+          const why = o.admin_flag ? "Payment flag: " + String(o.admin_flag).replace(/_/g, " ")
+            : o.status === "shipped" ? "Shipped " + Math.floor((now - (o.shipped_at || now)) / 86400) + " days ago, never delivered"
+            : "Paid " + Math.floor((now - (o.checkout_completed_at || now)) / 86400) + " days ago, still unshipped";
+          return { id: o.id, title: o.title || "Order", status: o.status, total: o.total || o.amount || 0, buyer_name: o.buyer_name, seller_name: o.seller_name, since, why };
+        });
+        out.flagged_list = (flaggedList.results || []).map((u) => ({ id: u.id, name: u.name, email: u.email, username: u.username, open_flags: u.open_flags || 0, open_reports: u.open_reports || 0 }));
+      }
+      return json(out);
+    }
     if (path === "/api/admin/stats" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
@@ -5695,6 +5760,9 @@ const handleRequest = async (request, env, ctx) => {
         vacation_until: u.vacation_until || null,
         vacation_message: u.vacation_message || "",
         vacation_hide: Number(u.vacation_hide) === 1,
+        vacation_reply: u.vacation_reply || "",
+        vacation_reply_on: Number(u.vacation_reply_off) !== 1,
+        combined_ship: rulesOf(u.combined_ship),
         ship_from: shipFromOf(u),
         max_bundle_items: BUNDLE_MAX_ITEMS,
         avatar_key: u.avatar_key || null,
@@ -5706,7 +5774,7 @@ const handleRequest = async (request, env, ctx) => {
         requirements: requirementsOf(u),
       });
       if (request.method === "GET") {
-        const u = await env.DB.prepare(`SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, vacation_hide, ${SHIP_FROM_SELECT}, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?`).bind(userId).first();
+        const u = await env.DB.prepare(`SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, vacation_hide, vacation_reply, vacation_reply_off, combined_ship, ${SHIP_FROM_SELECT}, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?`).bind(userId).first();
         if (!u) return json({ error: "User not found" }, 404);
         const live = await liveAuctionsOf(env, userId, now);
         return json({ settings: shape(u), live_auctions: live });
@@ -5761,13 +5829,24 @@ const handleRequest = async (request, env, ctx) => {
             sets.push("vacation_until = ?"); binds.push(n);
           }
         }
+        if (Object.prototype.hasOwnProperty.call(body, "vacation_reply")) {
+          const r = cleanReplyTemplate(body.vacation_reply);
+          if (r.error) return json({ error: r.error, code: r.code, field: "vacation_reply" }, 400);
+          sets.push("vacation_reply = ?"); binds.push(r.value);
+        }
+        if (Object.prototype.hasOwnProperty.call(body, "vacation_reply_on")) { sets.push("vacation_reply_off = ?"); binds.push(body.vacation_reply_on ? 0 : 1); }
+        if (Object.prototype.hasOwnProperty.call(body, "combined_ship")) {
+          const r = parseCombinedShip(body.combined_ship);
+          if (r.error) return json({ error: r.error, field: r.field }, 400);
+          sets.push("combined_ship = ?"); binds.push(r.rules ? JSON.stringify(r.rules) : null);
+        }
         if (Object.prototype.hasOwnProperty.call(body, "vacation_message")) {
           sets.push("vacation_message = ?"); binds.push(String(body.vacation_message || "").trim().slice(0, 500) || null);
         }
         for (const [col, val] of vacationTransition(cur, body, now)) { sets.push(col + " = ?"); binds.push(val); }
         if (Object.prototype.hasOwnProperty.call(body, "ship_from")) {
           const sf = parseShipFrom(body.ship_from, cur, cur.name);
-          if (sf.error) return json({ error: sf.error, field: sf.field }, 400);
+          if (sf.error) return json({ error: sf.error, field: sf.field, code: sf.code, expected: sf.expected, can_override: sf.can_override }, 400);
           for (const [col, val] of sf.sets) { sets.push(col + " = ?"); binds.push(val); }
         }
         { const rq = parseRequirements(body); if (rq.error) return json({ error: rq.error }, 400); for (const [col, val] of rq.sets) { sets.push(col + " = ?"); binds.push(val); } }
@@ -5778,7 +5857,11 @@ const handleRequest = async (request, env, ctx) => {
         }
         if (!sets.length) return json({ error: "No changes" }, 400);
         await env.DB.prepare("UPDATE users SET " + sets.join(", ") + " WHERE id = ?").bind(...binds, userId).run();
-        const u = await env.DB.prepare(`SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, vacation_hide, ${SHIP_FROM_SELECT}, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?`).bind(userId).first();
+        // Feature 46: coming back by hand banks the away time on the seller's unshipped orders (the cron does the same on the return date).
+        if (Object.prototype.hasOwnProperty.call(body, "vacation_mode") && !body.vacation_mode && Number(cur.vacation_mode) === 1) {
+          try { await accrueAwayPause(env, userId, cur.vacation_started_at, now); } catch (_e) { /* best-effort */ }
+        }
+        const u = await env.DB.prepare(`SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, vacation_hide, vacation_reply, vacation_reply_off, combined_ship, ${SHIP_FROM_SELECT}, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?`).bind(userId).first();
         const live = await liveAuctionsOf(env, userId, now);
         return json({ settings: shape(u), live_auctions: live });
       } catch (e) {
@@ -5806,7 +5889,7 @@ const handleRequest = async (request, env, ctx) => {
           }
         } else {
           const loaded = await loadAddress(env, userId, body);
-          if (loaded.error) return json({ error: loaded.error }, 400);
+          if (loaded.error) return json({ error: loaded.error, field: loaded.field, code: loaded.code, expected: loaded.expected, can_override: loaded.can_override }, 400);
           address = loaded.address;
         }
         const stripeOn = stripeEnabled(env);

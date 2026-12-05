@@ -54,6 +54,20 @@ export const parseRange = (params, nowSec) => {
   return { from, to, days, prev_from: from - days * 86400, prev_to: from, range: raw === "custom" ? "custom" : String(days) };
 };
 
+/** Feature 46: searches typed by the QA and e2e robots ("qa-…", "frshxauu46d0", "zqe…") are not demand signals. Anonymous searches carry no
+ *  user, so this recognises them by shape: a qa/e2e prefix, a known test prefix + random tail, or one long token that flips between letters
+ *  and digits at least three times (real model numbers such as "rtx4090" or "iphone15" flip once). */
+export const isTestQuery = (q) => {
+  const s = String(q || "").trim().toLowerCase();
+  if (!s) return false;
+  if (/^(qa|e2e)([-_ ]|$)/.test(s)) return true;
+  if (/^(zq[a-z]|zpr|zaxe|frsh)[a-z0-9]{4,}$/.test(s)) return true;
+  if (!/^[a-z0-9]{8,32}$/.test(s) || !/[a-z]/.test(s) || !/[0-9]/.test(s)) return false;
+  let flips = 0;
+  for (let i = 1; i < s.length; i++) if (/[0-9]/.test(s[i]) !== /[0-9]/.test(s[i - 1])) flips++;
+  return flips >= 3;
+};
+
 export const normalizeQuery = (q) => String(q || "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, QUERY_MAX);
 
 /** SQL snippet: true when this user should be dropped from metrics. */
@@ -218,7 +232,7 @@ export const computeOverview = async (env, { from, to, prev_from, prev_to, inclu
   const zeroSql = `SELECT e.query AS query, COUNT(*) AS n
      FROM analytics_events e
      WHERE e.name = '${EVENT_SEARCH_ZERO}' AND e.created_at >= ? AND e.created_at < ? AND e.query IS NOT NULL AND e.query != ''
-     GROUP BY e.query ORDER BY n DESC, e.query LIMIT 10`;
+     GROUP BY e.query ORDER BY n DESC, e.query LIMIT 60`;
 
   const rangeB = [from, to];
   const prevB = [prev_from, prev_to];
@@ -309,7 +323,7 @@ export const computeOverview = async (env, { from, to, prev_from, prev_to, inclu
       categories: (categories || []).map((r) => ({ category: r.category, gmv: num(r.gmv), orders: num(r.orders) })),
       sellers: (sellers || []).map((r) => ({ seller_id: r.seller_id, name: r.name || r.username || "Seller", username: r.username || "", gmv: num(r.gmv), orders: num(r.orders) })),
       listings: (listings || []).map((r) => ({ id: r.id, title: r.title, category: r.category || "", views: num(r.views), all_time_views: num(r.all_time_views) })),
-      zero_searches: (zero_searches || []).map((r) => ({ query: r.query, count: num(r.n) })),
+      zero_searches: (zero_searches || []).filter((r) => !isTestQuery(r.query)).slice(0, 10).map((r) => ({ query: r.query, count: num(r.n) })),
     },
   };
 };
