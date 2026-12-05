@@ -1,17 +1,33 @@
 import { useEffect, useRef, useState } from 'react'
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
-const CATS = ['All', 'Home & Design', 'Watches', 'Art', 'Fashion']
-const CAT_KEYWORDS = {
-  'Home & Design': ['chair', 'table', 'lamp', 'vase', 'desk', 'tray', 'bowl'],
-  'Watches': ['watch', 'rolex', 'submariner'],
-  'Art': ['art', 'abstract', 'print', 'composition', 'canvas'],
-  'Fashion': ['jacket', 'coat', 'scarf', 'shirt', 'ring', 'necklace'],
-}
-const PLACEHOLDERS = [
-  'https://images.unsplash.com/photo-1618220179428-22790b461013?w=600',
-  'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?w=600',
+const CATS = [
+  { id: 'All', slugs: [] },
+  { id: 'Fashion', slugs: ['fashion'] },
+  { id: 'Shoes', slugs: ['shoes'] },
+  { id: 'Electronics', slugs: ['electronics'] },
+  { id: 'Home & Design', slugs: ['home'] },
+  { id: 'Toys & Kids', slugs: ['toys'] },
+  { id: 'Collectibles', slugs: ['collectibles'] },
+  { id: 'Books', slugs: ['books'] },
+  { id: 'Sports', slugs: ['sports'] },
+  { id: 'Vintage', slugs: ['vintage'] },
+  { id: 'Art', slugs: ['art'] },
+  { id: 'Watches', slugs: ['watches'] },
 ]
+const PLACEHOLDERS = [
+  'https://images.unsplash.com/photo-1618220179428-22790b461013?auto=format&fit=crop&w=800&q=80',
+  'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=800&q=80',
+]
+function lotImageSrc(keys, i = 0) {
+  const k = (keys || '').split(',').map(s => s.trim()).filter(Boolean)[i]
+  if (!k) return PLACEHOLDERS[0]
+  if (/^https?:\/\//i.test(k)) return k
+  return `${API}/api/image/${k}`
+}
+function lotImageList(keys) {
+  return (keys || '').split(',').map(s => s.trim()).filter(Boolean)
+}
 
 function Countdown({ endsAt }) {
   const [time, setTime] = useState('')
@@ -35,10 +51,10 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, watche
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
   if (!lot) return null
-  const list = (lot.image_keys || '').split(',').filter(Boolean)
+  const list = lotImageList(lot.image_keys)
   const prev = () => setIdx(i => (i - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1))
   const next = () => setIdx(i => (i + 1) % Math.max(list.length, 1))
-  const imgSrc = list.length > 0 ? `${API}/api/image/${list[idx]}` : PLACEHOLDERS[0]
+  const imgSrc = list.length > 0 ? lotImageSrc(lot.image_keys, idx) : PLACEHOLDERS[0]
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
       <div style={{ background: '#fff', borderRadius: 20, maxWidth: 440, width: '100%', maxHeight: '90vh', overflow: 'auto' }} onClick={e => e.stopPropagation()}>
@@ -55,19 +71,24 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, watche
         </div>
         <div style={{ padding: 24 }}>
           <div style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>{lot.title}</div>
-          {lot.brand && <div style={{ fontSize: 14, color: '#888', marginBottom: 4 }}>{lot.brand}</div>}
-          {lot.condition && <div style={{ fontSize: 12, color: '#a67c52', marginBottom: 8, textTransform: 'capitalize' }}>{lot.condition.replace('-', ' ')}</div>}
-          {lot.description && <div style={{ fontSize: 14, color: '#555', marginBottom: 12, lineHeight: 1.5 }}>{lot.description}</div>}
-          <div style={{ fontSize: 13, color: '#666', marginBottom: 8, padding: '10px 12px', background: '#f8f8f8', borderRadius: 8 }}>
-            Shipping: Prepaid label included · Buyer protection · 2-day confirm window
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10, fontSize: 12 }}>
+            {lot.brand && <span style={{ color: '#555' }}>{lot.brand}</span>}
+            {lot.condition && <span style={{ color: '#a67c52', textTransform: 'capitalize' }}>{lot.condition.replace(/-/g, ' ')}</span>}
+            {lot.size && <span style={{ color: '#666' }}>Size: {lot.size}</span>}
+            {lot.category && <span style={{ color: '#888', textTransform: 'capitalize' }}>{lot.category}</span>}
           </div>
-          <div style={{ fontSize: 12, color: '#888', marginBottom: 16 }}>Seller: {lot.seller_id === 'demo' ? 'Lot-ly' : lot.seller_id.slice(0, 8)}</div>
+          {lot.description && <div style={{ fontSize: 14, color: '#555', marginBottom: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{lot.description}</div>}
+          <div style={{ fontSize: 13, color: '#666', marginBottom: 8, padding: '10px 12px', background: '#f8f8f8', borderRadius: 8, lineHeight: 1.45 }}>
+            <div style={{ fontWeight: 600, marginBottom: 2 }}>Shipping</div>
+            {lot.shipping || 'Prepaid USPS Ground label included. The seller is paid after you confirm the item arrived (2-day window).'}
+          </div>
+          <div style={{ fontSize: 13, color: '#444', marginBottom: 16 }}>Sold by {lot.seller_name || (lot.seller_id === 'demo' ? 'Lot-ly' : 'Seller')}</div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 20 }}>
             <div>
-              <div style={{ fontSize: 12, color: '#999' }}>Current bid</div>
+              <div style={{ fontSize: 12, color: '#999' }}>{lot.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
               <div style={{ fontSize: 32, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(2)}</div>
             </div>
-            <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
+            {lot.listing_type !== 'fixed' && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>}
           </div>
           {lot.listing_type === 'fixed' && (
             <div style={{ fontSize: 13, color: '#666', marginBottom: 12, padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10 }}>
@@ -99,7 +120,7 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, watche
 
 function LotCard({ lot, onClick, watched, onWatch }) {
   const h = 110 + (lot.id.charCodeAt(lot.id.length - 1) % 100)
-  const imgSrc = lot.image_keys ? `${API}/api/image/${lot.image_keys.split(',')[0]}` : PLACEHOLDERS[0]
+  const imgSrc = lotImageSrc(lot.image_keys)
   return (
     <div onClick={onClick} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer' }}>
       <div style={{ height: h, background: '#f0ebe6', position: 'relative' }}>
@@ -110,12 +131,15 @@ function LotCard({ lot, onClick, watched, onWatch }) {
         </button>
       </div>
       <div style={{ padding: '10px 10px 12px' }}>
-        <div style={{ fontSize: 13, fontWeight: 600 }}>{lot.title}</div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
-          <div style={{ fontSize: 15, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(0)}</div>
-          <div style={{ fontSize: 11, color: '#a67c52' }}><Countdown endsAt={lot.ends_at} /></div>
+        <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3 }}>{lot.title}</div>
+        <div style={{ fontSize: 11, color: '#888', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {[lot.brand, lot.size, lot.condition && lot.condition.replace(/-/g, ' ')].filter(Boolean).join(' · ')}
         </div>
-        {lot.bid_count > 0 && <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.bid_count} bid{lot.bid_count > 1 ? 's' : ''}</div>}
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, alignItems: 'baseline' }}>
+          <div style={{ fontSize: 15, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(0)}</div>
+          {lot.listing_type === 'fixed' ? <div style={{ fontSize: 11, color: '#888' }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52' }}><Countdown endsAt={lot.ends_at} /></div>}
+        </div>
+        <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}</div>
       </div>
     </div>
   )
@@ -129,8 +153,10 @@ function CreateModal({ onClose, onCreate }) {
   const [hours, setHours] = useState('24')
   const [listingType, setListingType] = useState('auction')
   const [description, setDescription] = useState('')
-  const [category, setCategory] = useState('general')
+  const [category, setCategory] = useState('home')
   const [condition, setCondition] = useState('good')
+  const [size, setSize] = useState('')
+  const [shipping, setShipping] = useState('')
   const [images, setImages] = useState([])
   const [previews, setPreviews] = useState([])
   const [uploading, setUploading] = useState(false)
@@ -142,7 +168,7 @@ function CreateModal({ onClose, onCreate }) {
   const submit = async (e) => {
     e.preventDefault()
     setUploading(true)
-    await onCreate({ title, brand, bid, hours, images, listingType, description, category, condition })
+    await onCreate({ title, brand, bid, hours, images, listingType, description, category, condition, size, shipping })
     setUploading(false)
   }
   return (
@@ -155,16 +181,12 @@ function CreateModal({ onClose, onCreate }) {
         <div style={{ display: 'grid', gap: 12 }}>
           <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
-          <textarea placeholder="Description" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
+          <textarea placeholder="Description (measurements, flaws, what's included)" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
+          <input placeholder="Size / measurements (optional)" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <input placeholder="Shipping notes (optional)" value={shipping} onChange={e => setShipping(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <div style={{ display: 'flex', gap: 10 }}>
             <select value={category} onChange={e => setCategory(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-              <option value="general">General</option>
-              <option value="fashion">Fashion</option>
-              <option value="watches">Watches</option>
-              <option value="home">Home & Design</option>
-              <option value="art">Art</option>
-              <option value="collectibles">Collectibles</option>
-              <option value="electronics">Electronics</option>
+              {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
             </select>
             <select value={condition} onChange={e => setCondition(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               <option value="new">New</option>
@@ -303,8 +325,7 @@ function authHeaders(json) {
 }
 
 function lotThumb(keys) {
-  const k = (keys || '').split(',').filter(Boolean)[0]
-  return k ? `${API}/api/image/${k}` : PLACEHOLDERS[0]
+  return lotImageSrc(keys, 0)
 }
 
 function timeAgo(ts) {
@@ -924,11 +945,11 @@ export default function App() {
   }
 
   let filtered = lots.filter(l => {
-    const text = (l.title + ' ' + (l.brand || '')).toLowerCase()
+    const text = (l.title + ' ' + (l.brand || '') + ' ' + (l.description || '')).toLowerCase()
     const matchSearch = !search || text.includes(search.toLowerCase())
     if (cat === 'All') return matchSearch
-    const keywords = CAT_KEYWORDS[cat] || []
-    return matchSearch && keywords.some(k => text.includes(k))
+    const slugs = (CATS.find(c => c.id === cat) || {}).slugs || []
+    return matchSearch && slugs.includes(l.category)
   })
 
   const colCount = 4
@@ -965,8 +986,8 @@ export default function App() {
 
       <div style={{ background: '#0f0f0f', padding: '0 20px 16px', display: 'flex', gap: 20, overflowX: 'auto' }}>
         {CATS.map(c => (
-          <div key={c} onClick={() => setCat(c)} style={{ color: c === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c === cat ? '2px solid #fff' : 'none' }}>
-            {c}
+          <div key={c.id} onClick={() => setCat(c.id)} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none' }}>
+            {c.id}
           </div>
         ))}
       </div>
@@ -1108,7 +1129,7 @@ export default function App() {
         {tab === 'home' && filtered[0] && (
           <div onClick={() => setSelected(filtered[0])} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
             <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0 }}>
-              <img src={filtered[0].image_keys ? `${API}/api/image/${filtered[0].image_keys.split(',')[0]}` : PLACEHOLDERS[0]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <img src={lotImageSrc(filtered[0].image_keys)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             </div>
             <div style={{ padding: '20px 20px 20px 0', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
               <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 4 }}>FEATURED</div>
@@ -1167,7 +1188,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {showCreate && <CreateModal onClose={() => setShowCreate(false)} onCreate={async ({ title, brand, bid, hours, images }) => {
+      {showCreate && <CreateModal onClose={() => setShowCreate(false)} onCreate={async ({ title, brand, bid, hours, images, listingType, description, category, condition, size, shipping }) => {
         const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
         const keys = []
         for (const file of images) {
@@ -1177,7 +1198,7 @@ export default function App() {
           const upData = await up.json()
           if (upData.key) keys.push(upData.key)
         }
-        await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }, body: JSON.stringify({ title, brand, description, category, condition, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType }) })
+        await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }, body: JSON.stringify({ title, brand, description, category, condition, size, shipping, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType }) })
         setShowCreate(false)
         setToast('Lot listed')
         setTimeout(() => location.reload(), 1000)

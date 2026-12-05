@@ -75,7 +75,7 @@ export default {
       }
     };
     if (/^\/api\/(orders|claims|stats|admin)/.test(path)) await autoConfirmDue();
-    await env.DB.prepare(`UPDATE lots SET status = 'ended' WHERE status = 'active' AND ends_at < ?`).bind(now).run();
+    await env.DB.prepare(`UPDATE lots SET status = 'ended' WHERE status = 'active' AND listing_type != 'fixed' AND ends_at IS NOT NULL AND ends_at < ?`).bind(now).run();
     if (path === "/api/register" && request.method === "POST") {
       try {
         const { email, password, name } = await request.json();
@@ -115,10 +115,16 @@ export default {
     }
     if (path === "/api/lots" && request.method === "GET") {
       const status = url.searchParams.get("status") || "active";
+      const category = url.searchParams.get("category");
+      const where = category && category !== "All" ? "AND l.category = ?" : "";
+      const binds = category && category !== "All" ? [status, category] : [status];
       const { results } = await env.DB.prepare(`
-        SELECT l.*, (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count
-        FROM lots l WHERE l.status = ? ORDER BY l.ends_at DESC LIMIT 50
-      `).bind(status).all();
+        SELECT l.*, u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
+          (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count
+        FROM lots l LEFT JOIN users u ON u.id = l.seller_id
+        WHERE l.status = ? ${where}
+        ORDER BY CASE WHEN l.listing_type = 'fixed' THEN 1 ELSE 0 END, l.ends_at DESC LIMIT 200
+      `).bind(...binds).all();
       return json({ lots: results });
     }
     if (path === "/api/lots" && request.method === "POST") {
@@ -131,8 +137,9 @@ export default {
         }
         const body = await request.json();
         const id = crypto.randomUUID();
-        const endsAt = body.ends_at || Math.floor(Date.now() / 1000) + 86400;
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, listing_type, starting_bid, current_bid, ends_at, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.listing_type || "auction", body.starting_bid || 100, body.starting_bid || 100, endsAt, body.image_key || null).run();
+        const listingType = body.listing_type || "auction";
+        const endsAt = listingType === "fixed" ? (body.ends_at || now + 90 * 86400) : (body.ends_at || now + 86400);
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, ends_at, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", listingType, body.starting_bid || 100, body.starting_bid || 100, endsAt, body.image_key || null).run();
         return json({ id, status: "created" });
       } catch (e) {
         return json({ error: e.message }, 400);
