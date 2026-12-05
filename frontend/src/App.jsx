@@ -592,9 +592,7 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
               {lot.relisted_to ? ' · Relisted' : ''}
             </div>
           )}
-        </div>
-        <div style={{ flexShrink: 0, padding: '12px 16px 16px', borderTop: '1px solid #eee', background: '#fff' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10, marginTop: 8 }}>
             <div>
               <div style={{ fontSize: 12, color: '#999' }}>{lot.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
               <PriceView lot={lot} />
