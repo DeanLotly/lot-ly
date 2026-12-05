@@ -40,6 +40,9 @@ import {
   listingHealth, parseAutoRelistMax, shouldAutoRelist, parseRelistOptions,
   parseBulkBody, nextBulkPrice, listingsCsv, insertListingCopy, liveAuctionsOf, BULK_LIMIT,
 } from "./seller-tools.js";
+import { buyerGate, strikeCount, requirementsOf, parseRequirements, voidUnpaidOrder, sweepUnpaidOrders, SELLER_CANCEL_AFTER_SEC, CHECKOUT_WINDOW_SEC, STRIKE_LIMIT } from "./protections.js";
+import { eligibility as secondChanceEligibility, createSecondChance, acceptSecondChance, closeSecondChance, sweepSecondChances, offersForViewer, activeOffer as activeSecondChance } from "./second-chance.js";
+import { parseSalesRange, salesCsvStream } from "./sales-csv.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes } from "./e2e-admin.js";
 import { servePublic, isD1Failure } from "./snapshot.js";
@@ -182,6 +185,7 @@ const blockedPair = async (env, a, b) => {
 };
 
 const BLOCK_MSG = "You can\u2019t do that because one of you has blocked the other.";
+
 
 const parseAddress = (raw) => {
   if (!raw || typeof raw !== "object") return { error: "A shipping address is required" };
@@ -1275,7 +1279,7 @@ const bundleQuote = async (env, now, buyerId, body) => {
   const seller = await env.DB.prepare("SELECT id, name, is_demo, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
   if (!seller) return { error: "Seller not found", status: 404 };
   if (seller.is_demo) return { error: DEMO_SALE_MSG, status: 409 };
-  if (await blockedPair(env, buyerId, sellerId)) return { error: BLOCK_MSG, status: 403 };
+  { const g = await buyerGate(env, now, { actorId: buyerId, otherId: sellerId, action: "buy" }); if (g) return { error: g.error, code: g.code, status: g.status }; }
   if (isAwayRow(seller, now)) return { error: awayBlockMessage(seller.vacation_until), status: 409 };
   const picked = (body && body.variants && typeof body.variants === "object") ? body.variants : {};
   for (const l of lots) {
@@ -1697,6 +1701,9 @@ export default {
       // Feature 42: both are one small indexed query when nothing is due.
       try { await activateScheduledListings(env, now); } catch (_e) { /* retried next minute */ }
       try { await expireDueReservations(env, now); } catch (_e) { /* retried next minute */ }
+      // Feature 43: unpaid checkouts and lapsed second-chance offers, one small indexed query each when nothing is due.
+      try { await sweepUnpaidOrders(env, now, { notify, postOrderThreadEvent }); } catch (_e) { /* retried next minute */ }
+      try { await sweepSecondChances(env, now, { notify }); } catch (_e) { /* retried next minute */ }
       if (minute % 10 !== 0) {
         await closeExpiredAuctions(env, now);
       } else {
@@ -1772,6 +1779,11 @@ const handleRequest = async (request, env, ctx) => {
       return session ? session.user_id : null;
     };
     const tooMany = () => json({ error: "Too many attempts. Try again later." }, 429);
+    // Feature 43: blocks plus the seller's shop-wide buyer requirements. Returns a ready 4xx response, or null when allowed.
+    const gateResponse = async (env, now, args) => {
+      const g = await buyerGate(env, now, args);
+      return g ? json({ error: g.error, code: g.code }, g.status) : null;
+    };
     const genericLogin = () => json({ error: "Invalid email or password" }, 401);
     const ORDER_SELECT = `
       SELECT o.*, CASE WHEN o.item_count > 1 THEN l.title || ' + ' || (o.item_count - 1) || ' more' ELSE l.title END AS title, l.image_keys, l.brand, l.condition,
@@ -1812,6 +1824,9 @@ const handleRequest = async (request, env, ctx) => {
         needs_payment: o.status === "awaiting_payment" && role === "buyer", claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, claim_active: claimActive,
         can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
         needs_checkout: o.status === "awaiting_checkout" && role === "buyer",
+        pay_by: o.status === "awaiting_checkout" ? (Number(o.checkout_due_at) || (Number(o.created_at) + CHECKOUT_WINDOW_SEC)) : null,
+        can_cancel_unpaid: role === "seller" && o.status === "awaiting_checkout" && now - Number(o.created_at) >= SELLER_CANCEL_AFTER_SEC,
+        can_cancel_unpaid_at: role === "seller" && o.status === "awaiting_checkout" ? Number(o.created_at) + SELLER_CANCEL_AFTER_SEC : null,
         ship_address: o.ship_line1 ? { name: o.ship_name, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, country: o.ship_country } : null,
         tracking_url: trackingUrl(o.carrier, o.tracking_number),
         return_tracking_url: trackingUrl(o.return_carrier, o.return_tracking_number),
@@ -1845,7 +1860,7 @@ const handleRequest = async (request, env, ctx) => {
     if (supportRes) return supportRes;
 
     // ---- Feature 34: admin-only seed/cleanup for the e2e regression suite (qa-e2e-*@lot-ly.test only) ----
-    const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession } });
+    const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession, closeAuctions: closeExpiredAuctions, sweeps: async (e, t) => ({ unpaid: await sweepUnpaidOrders(e, t, { notify, postOrderThreadEvent }), second_chance: await sweepSecondChances(e, t, { notify }) }) } });
     if (e2eRes) return e2eRes;
     const analyticsRes = await handleAnalyticsRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, ctx, clientIp, cors });
     if (analyticsRes) return analyticsRes;
@@ -2813,7 +2828,7 @@ const handleRequest = async (request, env, ctx) => {
           if (buyerId === userId) return json({ error: "You can't reserve a listing for yourself" }, 400);
           const buyer = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(buyerId).first();
           if (!buyer) return json({ error: "Buyer not found" }, 404);
-          if (await blockedPair(env, userId, buyerId)) return json({ error: BLOCK_MSG }, 403);
+          { const gr = await gateResponse(env, now, { actorId: userId, otherId: buyerId, action: "message" }); if (gr) return gr; }
           if (!offerId) {
             const talked = await env.DB.prepare(
               `SELECT 1 AS ok FROM messages WHERE lot_id = ? AND ((from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)) LIMIT 1`
@@ -3091,17 +3106,26 @@ const handleRequest = async (request, env, ctx) => {
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) AS bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count,
           (SELECT o.status FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = l.id AND o.status != 'refunded' LIMIT 1) AS order_status,
-          (SELECT o.id FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = l.id AND o.status != 'refunded' LIMIT 1) AS order_id
-        FROM lots l WHERE l.seller_id = ? AND COALESCE(l.status, 'active') != 'deleted'
+          (SELECT o.id FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = l.id AND o.status != 'refunded' LIMIT 1) AS order_id,
+          CASE WHEN COALESCE(l.listing_type, '') != 'fixed' AND l.relisted_to IS NULL AND l.quantity IS NULL THEN
+            CASE WHEN l.status = 'ended' AND l.closed_reason = 'reserve_not_met' AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.lot_id = l.id) THEN 'reserve_not_met'
+                 WHEN l.status = 'sold' AND (SELECT o.cancel_reason FROM orders o WHERE o.lot_id = l.id AND o.stock_line IS NULL ORDER BY o.created_at DESC LIMIT 1) = 'nonpayment' THEN 'nonpayment' END
+          END AS sc_kind,
+          CASE WHEN COALESCE(l.listing_type, '') != 'fixed' AND l.status IN ('ended', 'sold') THEN
+            (SELECT s.id FROM second_chance_offers s WHERE s.lot_id = l.id AND s.status = 'pending' AND s.expires_at > ?2 LIMIT 1) END AS sc_offer_id,
+          CASE WHEN COALESCE(l.listing_type, '') != 'fixed' AND l.status IN ('ended', 'sold') THEN
+            (SELECT s.expires_at FROM second_chance_offers s WHERE s.lot_id = l.id AND s.status = 'pending' AND s.expires_at > ?2 LIMIT 1) END AS sc_offer_expires
+        FROM lots l WHERE l.seller_id = ?1 AND COALESCE(l.status, 'active') != 'deleted'
         ORDER BY l.created_at DESC LIMIT 200
-      `).bind(userId).all();
+      `).bind(userId, now).all();
       const lots = [];
       for (const l of results) {
         const hasBids = Number(l.bid_count) > 0;
         const hasOrder = !!l.order_id;
         lots.push({
           ...l,
-          can_relist: await canRelistLot(env, l),
+          can_relist: !l.sc_offer_id && await canRelistLot(env, l),
+          can_second_chance: !!l.sc_kind && !l.sc_offer_id,
           can_edit: (l.status === "active" || l.status === "draft" || l.status === "scheduled") && !hasBids,
           can_delete: !hasBids && !hasOrder,
           can_sold_elsewhere: l.status === "active" && !hasBids && !hasOrder,
@@ -3471,7 +3495,7 @@ const handleRequest = async (request, env, ctx) => {
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
         if (!lot) return json({ error: "Lot not found" }, 404);
         if (lot.seller_id === userId) return json({ error: "You can't offer on your own listing" }, 400);
-        if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        { const gr = await gateResponse(env, now, { actorId: userId, otherId: lot.seller_id, action: "offer", lot }); if (gr) return gr; }
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
         if (lot.listing_type !== "fixed") return json({ error: "Offers only on fixed price listings" }, 400);
         if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
@@ -3580,7 +3604,7 @@ const handleRequest = async (request, env, ctx) => {
           const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(decodeURIComponent(bin[1])).first();
           if (!lot) return json({ error: "Lot not found" }, 404);
           if (lot.seller_id === buyerId) return json({ error: "You can't buy your own listing" }, 400);
-          if (await blockedPair(env, buyerId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+          { const gr = await gateResponse(env, now, { actorId: buyerId, otherId: lot.seller_id, action: "buy", lot }); if (gr) return gr; }
           if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, buyerId))) return json({ error: DEMO_SALE_MSG }, 409);
           if (lot.listing_type === "fixed") return json({ error: "Buy It Now is only for auctions. Use Buy on this listing." }, 400);
           { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
@@ -3652,7 +3676,7 @@ const handleRequest = async (request, env, ctx) => {
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
         if (!lot) return json({ error: "Lot not found" }, 404);
         if (lot.seller_id === bidderId) return json({ error: "You can't bid on your own listing" }, 400);
-        if (await blockedPair(env, bidderId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        { const gr = await gateResponse(env, now, { actorId: bidderId, otherId: lot.seller_id, action: "bid", amountCents: amount, lot }); if (gr) return gr; }
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, bidderId))) return json({ error: DEMO_SALE_MSG }, 409);
         if (lot.ends_at && lot.ends_at <= now) {
           await closeExpiredAuctions(env, now);
@@ -3690,7 +3714,7 @@ const handleRequest = async (request, env, ctx) => {
         const imageKey = normalizeImageKey(body.image_key);
         if (!text && !imageKey) return json({ error: "Message can't be empty" }, 400);
         if (!body.to_user || body.to_user === userId) return json({ error: "Invalid recipient" }, 400);
-        if (await blockedPair(env, userId, body.to_user)) return json({ error: BLOCK_MSG }, 403);
+        { const gr = await gateResponse(env, now, { actorId: userId, otherId: body.to_user, action: "message" }); if (gr) return gr; }
         const startingNewChat = await isNewConversation(env, userId, body.to_user, body.lot_id || null);
         const cap = await assertAccountCap(env, userId, now, "chat", { startingNewChat });
         if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
@@ -3811,7 +3835,7 @@ const handleRequest = async (request, env, ctx) => {
             }
             if (request.method === "POST" && sub === "messages") {
               if (!(await rateAllow(env, `messages:user:${userId}`, 40, 900, now))) return tooMany();
-              if (await blockedPair(env, userId, conv.otherId)) return json({ error: BLOCK_MSG }, 403);
+              { const gr = await gateResponse(env, now, { actorId: userId, otherId: conv.otherId, action: "message" }); if (gr) return gr; }
               const body = await request.json();
               const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
               const imageKey = normalizeImageKey(body.image_key);
@@ -4083,7 +4107,7 @@ const handleRequest = async (request, env, ctx) => {
       return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
-      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm|pickup|cancel|cancel-request|cancel-decline))?$/);
+      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm|pickup|cancel|cancel-request|cancel-decline|cancel-unpaid))?$/);
       if (m) {
         try {
           const userId = await userIdFromRequest();
@@ -4100,6 +4124,15 @@ const handleRequest = async (request, env, ctx) => {
             return json({ order: withRole(one, userId) });
           }
           if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+          if (action === "cancel-unpaid") {
+            if (!isSeller) return json({ error: "Only the seller can cancel an unpaid order" }, 403);
+            if (order.status !== "awaiting_checkout") return json({ error: "This order isn't waiting on the buyer any more" }, 409);
+            if (now - Number(order.created_at) < SELLER_CANCEL_AFTER_SEC) return json({ error: "Give the buyer a day to check out first. You can cancel this order after 24 hours.", can_cancel_unpaid_at: Number(order.created_at) + SELLER_CANCEL_AFTER_SEC }, 409);
+            const done = await voidUnpaidOrder(env, now, order, { reason: "seller_cancelled" }, { notify, postOrderThreadEvent });
+            if (!done) return json({ error: "Order was updated by someone else, refresh and try again" }, 409);
+            forgetInsights(order.seller_id);
+            return json({ ok: true, status: "refunded", cancel_reason: "nonpayment" });
+          }
           let result;
           let cancelInfo = null;
           if (action === "ship") {
@@ -4438,7 +4471,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!order) return json({ error: "Order not found" }, 404);
         if (order.buyer_id !== userId) return json({ error: "Not your order" }, 403);
         if (order.status !== "awaiting_checkout") return json({ error: order.checkout_completed_at ? "Checkout is already complete" : "This order can't be checked out" }, 409);
-        if (await blockedPair(env, userId, order.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        { const gr = await gateResponse(env, now, { actorId: userId, otherId: order.seller_id, action: "checkout" }); if (gr) return gr; }
         const a = address || {};
         const stripeOn = stripeEnabled(env);
         const done = await env.DB.prepare(
@@ -4471,7 +4504,7 @@ const handleRequest = async (request, env, ctx) => {
       if (!lot) return json({ error: "Lot not found" }, 404);
       if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
       if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
-      if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+      { const gr = await gateResponse(env, now, { actorId: userId, otherId: lot.seller_id, action: "buy", lot }); if (gr) return gr; }
       if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
       { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
       if (isStocked(lot)) {
@@ -4554,7 +4587,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!lot) return json({ error: "Lot not found" }, 404);
         if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
         if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
-        if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        { const gr = await gateResponse(env, now, { actorId: userId, otherId: lot.seller_id, action: "buy", lot }); if (gr) return gr; }
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
         { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
         amount = lot.current_bid;
@@ -4853,6 +4886,68 @@ const handleRequest = async (request, env, ctx) => {
           return json({ status: "deleted" });
         }
       }
+    }
+
+    // ---- Feature 43: second-chance offers ----
+    {
+      const sc = path.match(/^\/api\/lots\/([^/]+)\/second-chance$/);
+      if (sc && (request.method === "GET" || request.method === "POST")) {
+        try {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(decodeURIComponent(sc[1])).first();
+          if (!lot) return json({ error: "Listing not found" }, 404);
+          if (request.method === "GET") {
+            const offers = await offersForViewer(env, now, lot.id, userId);
+            if (lot.seller_id !== userId) return json({ offers }, 200, { "Cache-Control": "private, no-store" });
+            const el = await secondChanceEligibility(env, now, lot);
+            return json({ offers, eligible: el.eligible, code: el.code || null, reason: el.reason || null, kind: el.kind, candidates: el.candidates, hours: 48 }, 200, { "Cache-Control": "private, no-store" });
+          }
+          if (lot.seller_id !== userId) return json({ error: "Only the seller can send a second-chance offer" }, 403);
+          if (!(await rateAllow(env, `secondchance:user:${userId}`, 20, 3600, now))) return tooMany();
+          const body = await request.json().catch(() => ({}));
+          const r = await createSecondChance(env, now, { lot, sellerId: userId, buyerId: String(body.buyer_id || "") }, { notify, postThreadEvent, unarchiveThread });
+          if (r.error) return json({ error: r.error, code: r.code }, r.status || 400);
+          forgetInsights(userId);
+          return json({ ok: true, offer: r.offer });
+        } catch (e) {
+          return json({ error: e.message }, 400);
+        }
+      }
+      const sa = path.match(/^\/api\/second-chance\/([^/]+)\/(accept|decline|withdraw)$/);
+      if (sa && request.method === "POST") {
+        try {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          const offer = await env.DB.prepare("SELECT * FROM second_chance_offers WHERE id = ?").bind(decodeURIComponent(sa[1])).first();
+          if (!offer || (offer.buyer_id !== userId && offer.seller_id !== userId)) return json({ error: "Offer not found" }, 404);
+          if (sa[2] === "accept") {
+            const r = await acceptSecondChance(env, now, offer, userId, { createOrder, notify, postOrderThreadEvent });
+            if (r.error) return json({ error: r.error, code: r.code }, r.status || 400);
+            forgetInsights(offer.seller_id);
+            return json({ ok: true, order_id: r.order_id });
+          }
+          if ((sa[2] === "decline" && offer.buyer_id !== userId) || (sa[2] === "withdraw" && offer.seller_id !== userId)) return json({ error: "Offer not found" }, 404);
+          const r = await closeSecondChance(env, now, offer, userId, { notify });
+          if (r.error) return json({ error: r.error }, r.status || 400);
+          return json({ ok: true, status: r.status });
+        } catch (e) {
+          return json({ error: e.message }, 400);
+        }
+      }
+    }
+
+    // ---- Feature 43: seller sales CSV ----
+    if (path === "/api/sales.csv" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      if (!(await rateAllow(env, `salescsv:user:${userId}`, 20, 3600, now))) return tooMany();
+      const range = parseSalesRange(Object.fromEntries(url.searchParams), now);
+      if (range.error) return json({ error: range.error }, 400);
+      return new Response(salesCsvStream(env, userId, range), {
+        status: 200,
+        headers: { ...cors, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="lot-ly-sales-${range.label}.csv"`, "Cache-Control": "private, no-store" },
+      });
     }
 
     // ---- Blocks ----
@@ -5365,7 +5460,7 @@ const handleRequest = async (request, env, ctx) => {
     if (path === "/api/seller-settings" && (request.method === "GET" || request.method === "PUT" || request.method === "PATCH")) {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
-      const shopCols = "avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns";
+      const shopCols = "avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents";
       const shape = (u) => ({
         bundle_tiers: bundleTiersOf(u),
         bundle_shipping_cents: u.bundle_shipping_cents != null ? u.bundle_shipping_cents : null,
@@ -5380,9 +5475,10 @@ const handleRequest = async (request, env, ctx) => {
         shop_policies: u.shop_policies || "",
         shop_shipping: u.shop_shipping || "",
         shop_returns: u.shop_returns || "",
+        requirements: requirementsOf(u),
       });
       if (request.method === "GET") {
-        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(userId).first();
+        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?").bind(userId).first();
         if (!u) return json({ error: "User not found" }, 404);
         const live = await liveAuctionsOf(env, userId, now);
         return json({ settings: shape(u), live_auctions: live });
@@ -5440,6 +5536,7 @@ const handleRequest = async (request, env, ctx) => {
         if (Object.prototype.hasOwnProperty.call(body, "vacation_message")) {
           sets.push("vacation_message = ?"); binds.push(String(body.vacation_message || "").trim().slice(0, 500) || null);
         }
+        { const rq = parseRequirements(body); if (rq.error) return json({ error: rq.error }, 400); for (const [col, val] of rq.sets) { sets.push(col + " = ?"); binds.push(val); } }
         const shop = sanitizeShopFields(body);
         if (shop.error) return json({ error: shop.error }, 400);
         for (const [col, val] of Object.entries(shop)) {
@@ -5447,7 +5544,7 @@ const handleRequest = async (request, env, ctx) => {
         }
         if (!sets.length) return json({ error: "No changes" }, 400);
         await env.DB.prepare("UPDATE users SET " + sets.join(", ") + " WHERE id = ?").bind(...binds, userId).run();
-        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(userId).first();
+        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?").bind(userId).first();
         const live = await liveAuctionsOf(env, userId, now);
         return json({ settings: shape(u), live_auctions: live });
       } catch (e) {
