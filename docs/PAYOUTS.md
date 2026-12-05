@@ -1,5 +1,7 @@
 # Seller payouts & dashboard stats
 
+> This describes the default **ledger** flow. Card payments and bank payouts through Stripe Connect are built behind `STRIPE_ENABLED` (off by default): see [PAYMENTS.md](./PAYMENTS.md).
+
 ## Money flow
 - Buyer pays `total = amount + fee`, where `fee = 5% of amount + $0.70` (all values in cents). The fee is a buyer-paid platform fee.
 - Seller net for an order is always `orders.amount` (the item price). "Revenue (net of fees)" in the dashboard is the sum of `amount`, since the buyer pays the fee.

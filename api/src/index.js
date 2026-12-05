@@ -15,6 +15,11 @@ import {
 import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
 import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
 import { handleSupportRoutes } from "./support.js";
+import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
+import {
+  releaseStripeOrder, refundStripeOrder, expireUnpaidOrders, retryDueTransfers, pruneStripeEvents, startOrderPayment, connectOnboard,
+  connectStatus, loadPayoutUser, payoutSummary, handleStripeWebhook, adminPayments, clearOrderFlag,
+} from "./payments.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -190,7 +195,7 @@ const saveAddressForUser = async (env, userId, address, now, makeDefault) => {
   return id;
 };
 
-const createOrder = async (env, now, { lot, buyerId, amount, source, id, status, address }) => {
+const createOrder = async (env, now, { lot, buyerId, amount, source, id, status, address, card }) => {
   const orderId = id || crypto.randomUUID();
   const fee = orderFee(amount);
   const ship = lotShipping(lot);
@@ -211,9 +216,14 @@ const createOrder = async (env, now, { lot, buyerId, amount, source, id, status,
     env.DB.prepare(
       "INSERT INTO order_items (id, order_id, lot_id, price, position, title, image_keys, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)"
     ).bind(crypto.randomUUID(), orderId, lot.id, amount, lot.title || null, lot.image_keys || null, now),
+    ...(card ? [cardOrderSql(env, orderId, now)] : []),
   ]);
   return { id: orderId, amount, fee, shipping: ship.cents, shipping_type: ship.type, total, status: st, checkout_completed_at: checked };
 };
+
+/** Feature 30: marks an order as a card order (held until paid). Only used when Stripe is enabled. */
+const cardOrderSql = (env, orderId, now) =>
+  env.DB.prepare("UPDATE orders SET payment_method = 'stripe', payment_status = 'unpaid', payment_expires_at = ? WHERE id = ?").bind(now + ORDER_PAY_HOLD_SEC, orderId);
 
 const checkoutQuote = (lot, amount) => {
   const item = Number(amount);
@@ -248,6 +258,9 @@ const pendingBalanceSql = `SELECT COALESCE(SUM(COALESCE(amount,0)+COALESCE(shipp
      FROM orders WHERE seller_id = ? AND payout_status = 'pending' AND status IN ('pending','shipped','delivered','picked_up')`;
 
 const releaseToSeller = async (env, now, order, extraSets, extraBinds, guardSql) => {
+  // Feature 30: card-paid orders pay the seller's Connect account instead of the ledger balance.
+  const pm = order.payment_method !== undefined ? order.payment_method : ((await env.DB.prepare("SELECT payment_method FROM orders WHERE id = ?").bind(order.id).first()) || {}).payment_method;
+  if (pm === "stripe") return releaseStripeOrder(env, now, order, extraSets, extraBinds, guardSql, payDeps);
   const credit = (order.amount || 0) + (order.shipping || 0);
   const batch = await env.DB.batch([
     env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped', 'picked_up') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
@@ -263,6 +276,7 @@ const refundBuyer = async (env, now, order) => {
   if (!fresh || fresh.status === "refunded" || fresh.payout_status === "refunded") return false;
   const total = Number(fresh.total != null ? fresh.total : (fresh.amount || 0) + (fresh.fee || 0) + (fresh.shipping || 0));
   const sellerPayout = (Number(fresh.amount) || 0) + (Number(fresh.shipping) || 0);
+  if (fresh.payment_method === "stripe") return refundStripeOrder(env, now, fresh, total, sellerPayout);
   if (fresh.payout_status === "paid") {
     const batch = await env.DB.batch([
       env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_reversing' WHERE id = ? AND payout_status = 'paid' AND status != 'refunded'").bind(now, now, fresh.id),
@@ -284,7 +298,7 @@ const refundBuyer = async (env, now, order) => {
 };
 
 const autoConfirmDue = async (env, now) => {
-  const { results } = await env.DB.prepare(`SELECT id, buyer_id, seller_id, lot_id, amount, shipping FROM orders o WHERE status IN ('delivered', 'picked_up') AND payout_status = 'pending' AND COALESCE(delivered_at, picked_up_at) <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id AND r.status IN ('requested','accepted','shipped','escalated')) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
+  const { results } = await env.DB.prepare(`SELECT id, buyer_id, seller_id, lot_id, amount, shipping, payment_method FROM orders o WHERE status IN ('delivered', 'picked_up') AND payout_status = 'pending' AND COALESCE(admin_flag, '') != 'dispute' AND COALESCE(delivered_at, picked_up_at) <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id AND r.status IN ('requested','accepted','shipped','escalated')) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
   for (const o of results) {
     const ok = await releaseToSeller(env, now, o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
     if (ok) {
@@ -487,6 +501,11 @@ const runMaintenance = async (env, now) => {
   try { await sendSavedSearchDigests(env, now); } catch (_e) { /* digest is best-effort */ }
   try { await notifyFollowersOfNewListings(env, now, notify); } catch (_e) { /* follower notices are best-effort */ }
   await autoConfirmDue(env, now);
+  if (stripeConfigured(env)) {
+    try { await expireUnpaidOrders(env, now); } catch (_e) { /* retried next run */ }
+    try { await retryDueTransfers(env, now, payDeps); } catch (_e) { /* retried next run */ }
+    try { await pruneStripeEvents(env, now); } catch (_e) { /* best-effort */ }
+  }
   await expireOffers(env, now);
   await remindLateShipments(env, now);
   await pruneEmailData(env, now).catch(() => {});
@@ -621,6 +640,8 @@ const declineOtherPendingOffers = async (env, now, lotId, exceptId, lotTitle) =>
     });
   }
 };
+
+const payDeps = { notify, postOrderThreadEvent, declineOtherPendingOffers };
 
 const offerRoleOf = (offer, userId) => {
   if (!userId) return null;
@@ -967,14 +988,14 @@ const bundleQuote = async (env, now, buyerId, body) => {
 };
 
 /** Create one order for all lots atomically. All-or-nothing inside one D1 batch (a transaction). */
-const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, address, status, source }) => {
+const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, address, status, source, card }) => {
   const orderId = crypto.randomUUID();
   const a = address || {};
   const ids = lots.map((l) => l.id);
   const ph = ids.map(() => "?").join(",");
   const st = status || (address ? "pending" : "awaiting_checkout");
   const src = source || "bundle";
-  const checked = st === "pending" ? now : null;
+  const checked = st === "pending" || st === "awaiting_payment" ? now : null;
   const stmts = [
     env.DB.prepare(
       `INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, shipping, shipping_type, total, source, status, created_at, updated_at,
@@ -999,6 +1020,7 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
     "UPDATE orders SET total = NULL WHERE id = ? AND (SELECT COUNT(*) FROM order_items WHERE order_id = ?) != ?"
   ).bind(orderId, orderId, lots.length));
   stmts.push(env.DB.prepare(`UPDATE lots SET status = 'sold' WHERE id IN (${ph}) AND status = 'active'`).bind(...ids));
+  if (card) stmts.push(cardOrderSql(env, orderId, now));
   try {
     await env.DB.batch(stmts);
   } catch (e) {
@@ -1342,7 +1364,8 @@ const handleRequest = async (request, env, ctx) => {
         && deliveredAt && now <= returnDeadline && !o.return_id && o.status !== "refunded";
       const handling = o.handling_days ? Number(o.handling_days) : null;
       const shipBy = o.checkout_completed_at && handling ? o.checkout_completed_at + handling * 86400 : (o.checkout_completed_at ? o.checkout_completed_at + 3 * 86400 : null);
-      return { ...o, role, claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, claim_active: claimActive,
+      return { ...o, role, stripe_session_id: undefined, stripe_payment_intent: undefined, stripe_charge_id: undefined, stripe_transfer_id: undefined, stripe_refund_id: undefined, stripe_dispute_id: undefined, admin_flag: undefined, admin_flag_note: undefined, admin_flagged_at: undefined, payment_error: o.payment_status === 'failed' || o.status === 'awaiting_payment' ? o.payment_error : undefined,
+        needs_payment: o.status === "awaiting_payment" && role === "buyer", claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, claim_active: claimActive,
         can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
         needs_checkout: o.status === "awaiting_checkout" && role === "buyer",
         ship_address: o.ship_line1 ? { name: o.ship_name, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, country: o.ship_country } : null,
@@ -1375,8 +1398,43 @@ const handleRequest = async (request, env, ctx) => {
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
     if (supportRes) return supportRes;
 
+    // ---- Feature 30: Stripe Connect (404s unless STRIPE_ENABLED=true and all three secrets are set) ----
+    if (path.startsWith("/api/stripe/") || /^\/api\/orders\/[^/]+\/pay$/.test(path) || path === "/api/admin/payments" || /^\/api\/admin\/orders\/[^/]+\/clear-flag$/.test(path)) {
+      if (!stripeConfigured(env)) return json({ error: "Card payments are not enabled" }, 404);
+      if (path === "/api/stripe/webhook" && request.method === "POST") {
+        const out = await handleStripeWebhook(env, request, now, payDeps);
+        return json(out.body, out.status);
+      }
+      const uid = await userIdFromRequest();
+      if (!uid) return json({ error: "Sign in" }, 401);
+      if (path === "/api/stripe/connect/onboard" && request.method === "POST") {
+        if (!(await rateAllow(env, `stripe_onboard:${uid}`, 10, 3600, now))) return tooMany();
+        const out = await connectOnboard(env, now, uid);
+        return json(out.error ? { error: out.error } : { url: out.url }, out.status);
+      }
+      if (path === "/api/stripe/connect/status" && request.method === "GET") {
+        const out = await connectStatus(env, now, uid, url.searchParams.get("refresh") === "1");
+        return json(out.error ? { error: out.error } : { payouts: out.payouts }, out.status, { "Cache-Control": "private, no-store" });
+      }
+      const payM = path.match(/^\/api\/orders\/([^/]+)\/pay$/);
+      if (payM && request.method === "POST") {
+        const out = await startOrderPayment(env, now, payM[1], uid);
+        return json(out.error ? { error: out.error } : { url: out.url }, out.status);
+      }
+      if (path === "/api/admin/payments" && request.method === "GET") {
+        if (!(await isAdmin(uid))) return json({ error: "Admin only" }, 403);
+        return json(await adminPayments(env), 200, { "Cache-Control": "private, no-store" });
+      }
+      const clr = path.match(/^\/api\/admin\/orders\/([^/]+)\/clear-flag$/);
+      if (clr && request.method === "POST") {
+        if (!(await isAdmin(uid))) return json({ error: "Admin only" }, 403);
+        return json({ cleared: await clearOrderFlag(env, now, clr[1]) });
+      }
+      return json({ error: "Not found" }, 404);
+    }
+
     if (path === "/api/config" && request.method === "GET") {
-      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env) });
+      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ...stripePublicConfig(env) });
     }
     if (path === "/api/sitemap" && request.method === "GET") {
       try {
@@ -1683,7 +1741,19 @@ const handleRequest = async (request, env, ctx) => {
           headers: { ...cors, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="lot-ly-wallet.csv"', "Cache-Control": "private, no-store" },
         });
       }
-      return json({ available, pending, balance: available, transactions: rows }, 200, { "Cache-Control": "private, no-store" });
+      const out = { available, pending, balance: available, transactions: rows };
+      out.payouts = { enabled: false };
+      if (stripeConfigured(env)) {
+        // Shown while card payments are on, or while a seller still has card-sale money/an account to look after.
+        const pu = await loadPayoutUser(env, userId);
+        const waiting = await env.DB.prepare("SELECT COALESCE(SUM(COALESCE(amount,0)+COALESCE(shipping,0)),0) AS n FROM orders WHERE seller_id = ? AND payment_method = 'stripe' AND payout_status IN ('transfer_due','transferring')").bind(userId).first();
+        const owed = (waiting && waiting.n) || 0;
+        if (stripeEnabled(env) || (pu && pu.stripe_account_id) || owed > 0) {
+          out.payouts = payoutSummary(pu);
+          out.awaiting_payout = owed;
+        }
+      }
+      return json(out, 200, { "Cache-Control": "private, no-store" });
     }
     if (path === "/api/lots" && request.method === "GET") {
       try {
@@ -3029,7 +3099,7 @@ const handleRequest = async (request, env, ctx) => {
           } else if (action === "confirm") {
             await notify(env, now, {
               userId: order.seller_id, actorId: userId, type: "order_confirmed",
-              title: "Order confirmed", body: "The buyer confirmed receipt. Payout has been released to your balance.",
+              title: "Order confirmed", body: order.payment_method === "stripe" ? "The buyer confirmed receipt. Your payout is being sent through Stripe." : "The buyer confirmed receipt. Payout has been released to your balance.",
               link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_confirmed:${order.id}`,
             });
           }
@@ -3314,10 +3384,11 @@ const handleRequest = async (request, env, ctx) => {
         if (order.status !== "awaiting_checkout") return json({ error: order.checkout_completed_at ? "Checkout is already complete" : "This order can't be checked out" }, 409);
         if (await blockedPair(env, userId, order.seller_id)) return json({ error: BLOCK_MSG }, 403);
         const a = address || {};
+        const stripeOn = stripeEnabled(env);
         const done = await env.DB.prepare(
-          `UPDATE orders SET status = 'pending', ship_name = ?, ship_line1 = ?, ship_line2 = ?, ship_city = ?, ship_state = ?, ship_zip = ?, ship_country = ?, checkout_completed_at = ?, updated_at = ?
+          `UPDATE orders SET status = ?, ship_name = ?, ship_line1 = ?, ship_line2 = ?, ship_city = ?, ship_state = ?, ship_zip = ?, ship_country = ?, checkout_completed_at = ?, updated_at = ?${stripeOn ? ", payment_method = 'stripe', payment_status = 'unpaid', payment_expires_at = ?" : ""}
            WHERE id = ? AND status = 'awaiting_checkout'`
-        ).bind(a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, now, now, order.id).run();
+        ).bind(stripeOn ? "awaiting_payment" : "pending", a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, now, now, ...(stripeOn ? [now + ORDER_PAY_HOLD_SEC] : []), order.id).run();
         if (!done.meta.changes) return json({ error: "Checkout is already complete" }, 409);
         if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(order.lot_id).first();
@@ -3333,6 +3404,10 @@ const handleRequest = async (request, env, ctx) => {
           shipping_label: order.shipping_type === "pickup" ? "Local pickup" : (order.shipping ? (Number(order.item_count) > 1 ? `Combined shipping ${moneyText(order.shipping)}` : `Shipping ${moneyText(order.shipping)}`) : (Number(order.item_count) > 1 ? "Free combined shipping" : "Free shipping")),
           total: order.total != null ? order.total : (order.amount + order.fee + order.shipping),
         };
+        if (stripeOn) {
+          const pay = await startOrderPayment(env, now, order.id, userId);
+          return json({ status: "payment_required", order_id: order.id, ...quote, address, checkout_url: pay.url || null, payment_error: pay.error || null });
+        }
         await postOrderThreadEvent(env, now, { ...order, status: "pending", item_count: order.item_count }, "paid");
         return json({ status: "checked_out", order_id: order.id, ...quote, address });
       }
@@ -3347,8 +3422,15 @@ const handleRequest = async (request, env, ctx) => {
       const quote = checkoutQuote(lot, itemPrice);
       const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
       if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
-      const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: "pending", address });
+      const stripeOn = stripeEnabled(env);
+      const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn });
       if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
+      if (stripeOn) {
+        // Card order: the seller is told and the thread event is posted when the payment succeeds (webhook).
+        await declineOtherPendingOffers(env, now, lot.id, null, lot.title);
+        const pay = await startOrderPayment(env, now, order.id, userId);
+        return json({ status: "payment_required", order_id: order.id, itemPrice, ...quote, address, checkout_url: pay.url || null, payment_error: pay.error || null });
+      }
       await notify(env, now, {
         userId: lot.seller_id, actorId: userId, type: "item_sold",
         title: "Your item sold", body: `${lot.title || "Your listing"} sold for ${moneyText(itemPrice)}.`,
@@ -3426,6 +3508,7 @@ const handleRequest = async (request, env, ctx) => {
         items: items.length ? items : undefined,
         ...quote,
         ledger: { method: "ledger", payable: false, note: "No real payment is collected. Stripe can be added at this step later." },
+        payment_method: stripeEnabled(env) ? "card" : "ledger",
       });
     }
 
@@ -3881,7 +3964,7 @@ const handleRequest = async (request, env, ctx) => {
               return json({ error: "The order could not be refunded" }, 409);
             }
             await env.DB.prepare("UPDATE returns SET status = 'refunded', refunded_at = ?, updated_at = ? WHERE id = ?").bind(now, now, ret.id).run();
-            await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_refunded", title: "Your return was refunded", body: `A refund of ${moneyText(orderRow.total)} was added to your Lot-ly balance.`, link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_refunded:${ret.id}` });
+            await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_refunded", title: "Your return was refunded", body: `A refund of ${moneyText(orderRow.total)} was ${orderRow.payment_method === "stripe" ? "sent back to your card." : "added to your Lot-ly balance."}`, link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_refunded:${ret.id}` });
             await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_received", title: "Return received and refunded", body: "You confirmed the returned item. The order was refunded to the buyer.", link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_received:${ret.id}` });
             await postOrderThreadEvent(env, now, orderRow, "return_refunded");
           } else if (action === "escalate") {
@@ -3912,12 +3995,13 @@ const handleRequest = async (request, env, ctx) => {
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN suspended_at IS NOT NULL THEN 1 ELSE 0 END) AS suspended, SUM(CASE WHEN is_demo = 1 THEN 1 ELSE 0 END) AS demo FROM users").first(),
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS drafts, SUM(CASE WHEN status = 'hidden' THEN 1 ELSE 0 END) AS hidden FROM lots").first(),
         env.DB.prepare("SELECT COUNT(*) AS n FROM orders").first(),
-        env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS gmv, COALESCE(SUM(CASE WHEN status = 'confirmed' THEN amount END), 0) AS completed, COALESCE(SUM(CASE WHEN status = 'refunded' THEN amount END), 0) AS refunded FROM orders WHERE status NOT IN ('awaiting_checkout')").first(),
+        env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS gmv, COALESCE(SUM(CASE WHEN status = 'confirmed' THEN amount END), 0) AS completed, COALESCE(SUM(CASE WHEN status = 'refunded' THEN amount END), 0) AS refunded FROM orders WHERE status NOT IN ('awaiting_checkout', 'awaiting_payment')").first(),
         env.DB.prepare("SELECT status, COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amount FROM orders GROUP BY status").all(),
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated FROM returns").first(),
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated, SUM(CASE WHEN status IN ('open','disputed','return_offered','return_accepted') THEN 1 ELSE 0 END) AS open FROM claims").first(),
         env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open FROM reports").first(),
       ]);
+      const flaggedRow = stripeConfigured(env) ? await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE admin_flag IS NOT NULL").first() : null;
       const orders_by_status = {};
       for (const r of byStatus.results || []) orders_by_status[r.status] = { count: r.n, amount: r.amount };
       return json({
@@ -3928,6 +4012,7 @@ const handleRequest = async (request, env, ctx) => {
         returns: returnsAgg.n || 0, returns_escalated: returnsAgg.escalated || 0,
         claims: claimsAgg.n || 0, claims_escalated: claimsAgg.escalated || 0, claims_open: claimsAgg.open || 0,
         reports_open: reportsAgg.open || 0,
+        payments_flagged: (flaggedRow && flaggedRow.n) || 0,
       });
     }
     if (path === "/api/admin/users" && request.method === "GET") {
@@ -4054,7 +4139,7 @@ const handleRequest = async (request, env, ctx) => {
             if (ret.claim_id) {
               await env.DB.prepare("UPDATE claims SET status = 'resolved_refund', resolution = 'refund', resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ?").bind(adminId, now, now, ret.claim_id).run().catch(() => {});
             }
-            await notify(env, now, { userId: ret.buyer_id, actorId: adminId, type: "return_refunded", title: "Your return was refunded", body: "A reviewer issued a refund to your Lot-ly balance.", link: "/account/orders", entityType: "return", entityId: id, eventKey: `return_refunded:admin:${id}` });
+            await notify(env, now, { userId: ret.buyer_id, actorId: adminId, type: "return_refunded", title: "Your return was refunded", body: orderRow && orderRow.payment_method === "stripe" ? "A reviewer issued a refund to your card." : "A reviewer issued a refund to your Lot-ly balance.", link: "/account/orders", entityType: "return", entityId: id, eventKey: `return_refunded:admin:${id}` });
             return json({ return: await env.DB.prepare("SELECT * FROM returns WHERE id = ?").bind(id).first(), refunded: true });
           }
           return json({ error: "Unknown action" }, 400);
@@ -4150,7 +4235,7 @@ const handleRequest = async (request, env, ctx) => {
         if (q.error) return json({ error: q.error, conflict: q.status === 409, lot_id: q.lot_id, unavailable_ids: q.unavailable_ids }, q.status || 400);
         if (path === "/api/bundles/quote") {
           const { results: addresses } = await env.DB.prepare("SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC").bind(userId).all();
-          return json({ ...q.quote, seller_id: q.seller.id, seller_name: q.seller.name, addresses, ledger: { method: "ledger", payable: false, note: "No real payment is collected. Stripe can be added at this step later." } });
+          return json({ ...q.quote, seller_id: q.seller.id, seller_name: q.seller.name, addresses, ledger: { method: "ledger", payable: false, note: "No real payment is collected. Stripe can be added at this step later." }, payment_method: stripeEnabled(env) ? "card" : "ledger" });
         }
         let address = null;
         if (q.quote && q.quote.shipping_type === "pickup") {
@@ -4163,9 +4248,15 @@ const handleRequest = async (request, env, ctx) => {
           if (loaded.error) return json({ error: loaded.error }, 400);
           address = loaded.address;
         }
-        const made = await createBundleOrder(env, now, { lots: q.lots, seller: q.seller, buyerId: userId, quote: q.quote, address });
+        const stripeOn = stripeEnabled(env);
+        const made = await createBundleOrder(env, now, { lots: q.lots, seller: q.seller, buyerId: userId, quote: q.quote, address, status: stripeOn ? "awaiting_payment" : undefined, card: stripeOn });
         if (made.conflict) return json({ error: "One or more items just sold or changed price. Review your bundle and try again.", conflict: true }, 409);
         if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
+        if (stripeOn) {
+          for (const l of q.lots) await declineOtherPendingOffers(env, now, l.id, null, l.title);
+          const pay = await startOrderPayment(env, now, made.id, userId);
+          return json({ status: "payment_required", order_id: made.id, ...q.quote, address, checkout_url: pay.url || null, payment_error: pay.error || null });
+        }
         const n = q.lots.length;
         await notify(env, now, {
           userId: q.seller.id, actorId: userId, type: "item_sold",
