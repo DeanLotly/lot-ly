@@ -1367,7 +1367,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
           }
         } catch { changed = true }
         if (changed) {
-          const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id), { headers: authHeaders() })
+          const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id) + '?fresh=1', { headers: authHeaders() })
           const d = await res.json()
           if (!cancelled && d.lot) {
             setLiveLot(d.lot)
