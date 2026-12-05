@@ -1,4 +1,5 @@
-import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail } from "./email.js";
+import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests } from "./email.js";
+import { normalizeCondition, normalizeColor, normalizeMaterial, extractStructuredSize, parseMultiParam, conditionAliases, lotMatchesFilters } from "./catalog.js";
 import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, imageSize, MIN_PASSWORD } from "./auth.js";
 import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS, saveLotPackage, parsePackageFields, isUspsCarrier } from "./shipping.js";
 import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
@@ -451,6 +452,7 @@ const attachShipment = async (env, orders) => {
 const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   try { await notifyEndingSoon(env, now, notify); } catch (_e) { /* auction alerts are best-effort */ }
+  try { await sendSavedSearchDigests(env, now); } catch (_e) { /* digest is best-effort */ }
   await autoConfirmDue(env, now);
   await expireOffers(env, now);
   await remindLateShipments(env, now);
@@ -504,31 +506,7 @@ const parseMinOffer = (body) => {
 
 const escapeLikeSafe = (s) => String(s || "").replace(/[\\%_]/g, (ch) => "\\" + ch);
 
-const lotMatchesSavedFilters = (lot, filters) => {
-  const f = filters && typeof filters === "object" ? filters : {};
-  if (f.category && f.category !== "All" && String(lot.category || "") !== String(f.category)) return false;
-  if (f.condition && String(lot.condition || "").toLowerCase() !== String(f.condition).toLowerCase()) return false;
-  if (f.size && String(lot.size || "").trim().toLowerCase() !== String(f.size).trim().toLowerCase()) return false;
-  if (f.brand) {
-    const hay = String(lot.brand || "").toLowerCase();
-    if (!hay.includes(String(f.brand).toLowerCase())) return false;
-  }
-  const type = String(f.type || f.listing_type || "").toLowerCase();
-  const lt = String(lot.listing_type || "auction");
-  if (type === "fixed" && lt !== "fixed") return false;
-  if ((type === "auction" || type === "bid") && lt === "fixed") return false;
-  const price = Number(lot.current_bid) || 0;
-  const minP = f.min_price != null && f.min_price !== "" ? parseInt(f.min_price, 10) : null;
-  const maxP = f.max_price != null && f.max_price !== "" ? parseInt(f.max_price, 10) : null;
-  if (minP != null && !Number.isNaN(minP) && price < minP) return false;
-  if (maxP != null && !Number.isNaN(maxP) && price > maxP) return false;
-  const text = String(f.q || f.query || "").trim().toLowerCase();
-  if (text) {
-    const blob = [lot.title, lot.description, lot.brand].map((x) => String(x || "").toLowerCase()).join(" ");
-    if (!blob.includes(text)) return false;
-  }
-  return true;
-};
+const lotMatchesSavedFilters = (lot, filters) => lotMatchesFilters(lot, filters);
 
 const notifySavedSearchMatches = async (env, now, lot) => {
   try {
@@ -1081,9 +1059,11 @@ const listLots = async (env, url, userId = null) => {
   const status = ["active", "sold", "ended"].includes(requestedStatus) ? requestedStatus : "active";
   const category = (q.get("category") || "").trim();
   const sellerId = (q.get("seller_id") || q.get("seller") || "").trim();
-  const condition = (q.get("condition") || "").trim();
-  const size = (q.get("size") || "").trim();
-  const brand = (q.get("brand") || "").trim();
+  const conditions = parseMultiParam(q, "condition");
+  const sizes = parseMultiParam(q, "size");
+  const brands = parseMultiParam(q, "brand");
+  const colors = parseMultiParam(q, "color");
+  const materials = parseMultiParam(q, "material");
   let type = (q.get("type") || q.get("listing_type") || "").trim().toLowerCase();
   if (type === "buy_now" || type === "buynow" || type === "buy-now") type = "fixed";
   const text = (q.get("q") || q.get("query") || "").trim();
@@ -1122,9 +1102,30 @@ const listLots = async (env, url, userId = null) => {
     where.push("l.seller_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND l.seller_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)");
     binds.push(userId, userId);
   }
-  if (condition) { where.push("LOWER(COALESCE(l.condition, '')) = LOWER(?)"); binds.push(condition); }
-  if (size) { where.push("LOWER(TRIM(COALESCE(l.size, ''))) = LOWER(?)"); binds.push(size); }
-  if (brand) { where.push("LOWER(COALESCE(l.brand, '')) LIKE LOWER(?) ESCAPE '\\'"); binds.push("%" + escapeLike(brand) + "%"); }
+  if (conditions.length) {
+    const aliases = [];
+    for (const c of conditions) aliases.push(...conditionAliases(c));
+    const uniq = [...new Set(aliases.map((s) => String(s).toLowerCase()))];
+    where.push("LOWER(COALESCE(l.condition, '')) IN (" + uniq.map(() => "?").join(",") + ")");
+    binds.push(...uniq);
+  }
+  if (sizes.length) {
+    where.push("LOWER(TRIM(COALESCE(l.size, ''))) IN (" + sizes.map(() => "?").join(",") + ")");
+    binds.push(...sizes.map((s) => s.toLowerCase()));
+  }
+  if (brands.length) {
+    const parts = brands.map(() => "LOWER(COALESCE(l.brand, '')) LIKE LOWER(?) ESCAPE '\\'");
+    where.push("(" + parts.join(" OR ") + ")");
+    binds.push(...brands.map((b) => "%" + escapeLike(b) + "%"));
+  }
+  if (colors.length) {
+    where.push("LOWER(TRIM(COALESCE(l.color, ''))) IN (" + colors.map(() => "?").join(",") + ")");
+    binds.push(...colors.map((s) => s.toLowerCase()));
+  }
+  if (materials.length) {
+    where.push("LOWER(TRIM(COALESCE(l.material, ''))) IN (" + materials.map(() => "?").join(",") + ")");
+    binds.push(...materials.map((s) => s.toLowerCase()));
+  }
   if (type === "fixed") where.push("l.listing_type = 'fixed'");
   else if (type === "auction") where.push("(l.listing_type IS NULL OR l.listing_type != 'fixed')");
   if (minPrice != null && !Number.isNaN(minPrice)) { where.push("l.current_bid >= ?"); binds.push(minPrice); }
@@ -1692,8 +1693,14 @@ const handleRequest = async (request, env, ctx) => {
         str("description", "description", 4000);
         str("brand", "brand", 80);
         str("category", "category", 40);
-        str("condition", "condition", 40);
+        if (body.condition != null) {
+          sets.push("condition = ?");
+          binds.push(normalizeCondition(body.condition) || String(body.condition).trim().slice(0, 40));
+        }
         str("size", "size", 40);
+        if (body.color != null) { sets.push("color = ?"); binds.push(normalizeColor(body.color) || String(body.color).trim().slice(0, 40)); }
+        if (body.material != null) { sets.push("material = ?"); binds.push(normalizeMaterial(body.material) || String(body.material).trim().slice(0, 40)); }
+        str("measurements", "measurements", 200);
         str("shipping", "shipping", 200);
         if (body.image_key != null || body.image_keys != null) {
           const imgs = normalizeImageKeys(body.image_keys != null ? body.image_keys : body.image_key);
@@ -1867,7 +1874,14 @@ const handleRequest = async (request, env, ctx) => {
         if (!asDraft && !imgs.count) return json({ error: "A listing needs at least one photo" }, 400);
         const title = String(body.title || "").trim() || (asDraft ? "Untitled draft" : "");
         if (!asDraft && !title) return json({ error: "Title is required" }, 400);
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy).run();
+        const category = body.category || "general";
+        const condition = normalizeCondition(body.condition) || "good";
+        const color = normalizeColor(body.color) || "";
+        const material = normalizeMaterial(body.material) || "";
+        const measurements = String(body.measurements || "").trim().slice(0, 200);
+        let size = String(body.size || "").trim().slice(0, 40);
+        if (!size && measurements) size = extractStructuredSize(category, measurements) || "";
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
@@ -1891,9 +1905,9 @@ const handleRequest = async (request, env, ctx) => {
           const id = crypto.randomUUID();
           const title = String(lot.title || "Listing").replace(/^\s*Copy of\s+/i, "").slice(0, 100);
           await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`
-          ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none").run();
+            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
+          ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none", lot.color || "", lot.material || "", lot.measurements || null).run();
           if (lot.image_width && lot.image_height) {
             await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
           } else if (lot.image_keys) {
@@ -2105,9 +2119,9 @@ const handleRequest = async (request, env, ctx) => {
           const endsAt = body.ends_at || (listingType === "fixed" ? now + 90 * 86400 : now + 86400);
           const id = crypto.randomUUID();
           await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, relisted_from, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
-          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || null, lot.shipping_cents || 0, listingType, starting, starting, reserve, endsAt, endsAt, lot.image_keys || null, lot.id).run();
+            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, relisted_from, status, color, material, measurements)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || null, lot.shipping_cents || 0, listingType, starting, starting, reserve, endsAt, endsAt, lot.image_keys || null, lot.id, lot.color || "", lot.material || "", lot.measurements || null).run();
           if (lot.image_width && lot.image_height) {
             await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
           } else if (lot.image_keys) {
