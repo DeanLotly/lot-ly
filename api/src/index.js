@@ -98,6 +98,15 @@ export default {
       const { results } = await env.DB.prepare("SELECT * FROM bids WHERE lot_id = ? ORDER BY created_at DESC LIMIT 10").bind(lotId).all();
       return json({ bids: results });
     }
+    {
+      const vm = path.match(/^\/api\/lots\/([^/]+)\/view$/);
+      if (vm && request.method === "POST") {
+        const viewer = await userIdFromRequest();
+        // the seller looking at their own listing doesn't count as a view
+        const r = await env.DB.prepare("UPDATE lots SET views = views + 1 WHERE id = ? AND seller_id != ?").bind(vm[1], viewer || "").run();
+        return json({ counted: r.meta.changes > 0 });
+      }
+    }
     if (path === "/api/upload" && request.method === "POST") {
       try {
         const form = await request.formData();
@@ -333,7 +342,15 @@ export default {
           } else {
             if (!isBuyer) return json({ error: "Only the buyer can confirm receipt" }, 403);
             if (order.status !== "delivered") return json({ error: `Cannot confirm an order that is ${order.status}` }, 409);
-            result = await env.DB.prepare("UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ? WHERE id = ? AND status = 'delivered'").bind(now, now, order.id).run();
+            // Release the held funds to the seller exactly once. The batch runs as one transaction:
+            // 1) flip delivered -> confirmed and mark the payout due, 2) credit the seller only if the payout is due,
+            // 3) mark the payout paid. A repeated/raced confirm matches nothing in step 1, so steps 2-3 are no-ops.
+            const batch = await env.DB.batch([
+              env.DB.prepare("UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due' WHERE id = ? AND status = 'delivered'").bind(now, now, order.id),
+              env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind(order.amount, order.seller_id, order.id),
+              env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
+            ]);
+            result = batch[0];
           }
           if (!result.meta.changes) return json({ error: "Order was updated by someone else, refresh and try again" }, 409);
           const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
@@ -344,28 +361,57 @@ export default {
       }
     }
     if (path === "/api/stats" && request.method === "GET") {
-      const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-      if (!token) return json({ error: "Sign in" }, 401);
-      const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-      if (!session) return json({ error: "Invalid session" }, 401);
-      const sold = await env.DB.prepare("SELECT COUNT(*) as count, SUM(current_bid) as total FROM lots WHERE seller_id = ? AND status = 'sold'").bind(session.user_id).first();
-      const active = await env.DB.prepare("SELECT COUNT(*) as count FROM lots WHERE seller_id = ? AND status = 'active'").bind(session.user_id).first();
-      return json({ sold: sold.count || 0, total: sold.total || 0, active: active.count || 0 });
-    }
-    if (path === "/api/orders/update" && request.method === "POST") {
-      try {
-        const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-        if (!token) return json({ error: "Sign in" }, 401);
-        const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
-        if (!session) return json({ error: "Invalid session" }, 401);
-        const body = await request.json();
-        const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
-        if (!lot || lot.seller_id !== session.user_id) return json({ error: "Not your order" }, 403);
-        await env.DB.prepare("UPDATE lots SET order_status = ? WHERE id = ?").bind(body.status, body.lot_id).run();
-        return json({ status: body.status });
-      } catch (e) {
-        return json({ error: e.message }, 400);
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const day = 86400;
+      const since = now - 29 * day;
+      const [ord, lotsAgg, offerAgg, daily, top, user] = await Promise.all([
+        env.DB.prepare(`SELECT COUNT(*) AS sales,
+            COALESCE(SUM(amount), 0) AS revenue,
+            COALESCE(SUM(CASE WHEN status = 'confirmed' THEN amount END), 0) AS payout_completed,
+            COALESCE(SUM(CASE WHEN status != 'confirmed' THEN amount END), 0) AS payout_pending,
+            COALESCE(SUM(fee), 0) AS buyer_fees,
+            SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS to_ship,
+            SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) AS in_transit,
+            SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS awaiting_confirmation,
+            SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS completed
+          FROM orders WHERE seller_id = ?`).bind(userId).first(),
+        env.DB.prepare(`SELECT
+            SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+            SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold,
+            SUM(CASE WHEN status = 'ended' THEN 1 ELSE 0 END) AS ended,
+            COALESCE(SUM(views), 0) AS views_total
+          FROM lots WHERE seller_id = ?`).bind(userId).first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM offers o JOIN lots l ON l.id = o.lot_id WHERE l.seller_id = ? AND o.status = 'pending'").bind(userId).first(),
+        env.DB.prepare("SELECT strftime('%Y-%m-%d', created_at, 'unixepoch') AS d, COUNT(*) AS sales, SUM(amount) AS revenue FROM orders WHERE seller_id = ? AND created_at >= ? GROUP BY d").bind(userId, since).all(),
+        env.DB.prepare(`SELECT l.id, l.title, l.image_keys, l.status, l.current_bid AS price, l.views,
+            (SELECT COUNT(*) FROM bids b WHERE b.lot_id = l.id) AS bids,
+            (SELECT COUNT(*) FROM offers o WHERE o.lot_id = l.id) AS offers,
+            (SELECT amount FROM orders o WHERE o.lot_id = l.id) AS sold_amount
+          FROM lots l WHERE l.seller_id = ?
+          ORDER BY (l.views + 5 * (SELECT COUNT(*) FROM offers o WHERE o.lot_id = l.id) + 5 * (SELECT COUNT(*) FROM bids b WHERE b.lot_id = l.id) + CASE WHEN l.status = 'sold' THEN 100 ELSE 0 END) DESC, l.created_at DESC
+          LIMIT 5`).bind(userId).all(),
+        env.DB.prepare("SELECT balance FROM users WHERE id = ?").bind(userId).first(),
+      ]);
+      // 30 daily buckets (UTC), oldest first, zero-filled
+      const byDay = Object.fromEntries(daily.results.map((r) => [r.d, r]));
+      const series = [];
+      for (let i = 29; i >= 0; i--) {
+        const d = new Date((now - i * day) * 1000).toISOString().slice(0, 10);
+        series.push({ date: d, sales: byDay[d]?.sales || 0, revenue: byDay[d]?.revenue || 0 });
       }
+      return json({
+        sales: ord.sales, revenue: ord.revenue,
+        payout_completed: ord.payout_completed, payout_pending: ord.payout_pending, buyer_fees: ord.buyer_fees,
+        balance: user?.balance || 0,
+        to_ship: ord.to_ship || 0, in_transit: ord.in_transit || 0, awaiting_confirmation: ord.awaiting_confirmation || 0, completed: ord.completed || 0,
+        active: lotsAgg.active || 0, sold_listings: lotsAgg.sold || 0, ended: lotsAgg.ended || 0,
+        pendingOffers: offerAgg.n || 0,
+        views_total: lotsAgg.views_total || 0,
+        daily: series, top_listings: top.results,
+        // legacy keys (previous /api/stats shape)
+        sold: ord.sales, total: ord.revenue,
+      });
     }
     if (path === "/api/offers/respond" && request.method === "POST") {
       try {
@@ -409,7 +455,7 @@ export default {
         const total = itemPrice + fee;
         const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
         if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
-        await env.DB.prepare("UPDATE users SET balance = balance + ? WHERE id = ?").bind(itemPrice, lot.seller_id).run();
+        // Seller funds are held as pending on the order and only credited to balance when the buyer confirms receipt.
         const order = await createOrder({ lot, buyerId: session.user_id, amount: itemPrice, source: "purchase" });
         return json({ status: "purchased", itemPrice, fee, total, order_id: order.id });
       } catch (e) {

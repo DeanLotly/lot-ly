@@ -426,6 +426,102 @@ function MessageThread({ convId, onBack, onChanged }) {
   )
 }
 
+const money = (c, d = 2) => '$' + ((c || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })
+
+function StatTile({ label, value, sub, onClick, accent }) {
+  return (
+    <div onClick={onClick} style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid ' + (accent || '#eee'), cursor: onClick ? 'pointer' : 'default' }}>
+      <div style={{ fontSize: 11, color: '#888' }}>{label}</div>
+      <div style={{ fontSize: 20, fontWeight: 700 }}>{value}</div>
+      {sub ? <div style={{ fontSize: 11, color: '#999', marginTop: 2 }}>{sub}</div> : null}
+    </div>
+  )
+}
+
+function SalesChart({ daily }) {
+  const max = Math.max(1, ...daily.map(d => d.revenue))
+  const total = daily.reduce((n, d) => n + d.revenue, 0)
+  const count = daily.reduce((n, d) => n + d.sales, 0)
+  const W = 300, H = 90, bw = W / daily.length
+  return (
+    <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 600 }}>Sales, last 30 days</div>
+        <div style={{ fontSize: 12, color: '#666' }}>{count} {count === 1 ? 'sale' : 'sales'} · {money(total)}</div>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H + 14}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+        <line x1="0" y1={H} x2={W} y2={H} stroke="#e5e5e5" />
+        {daily.map((d, i) => {
+          const h = d.revenue ? Math.max(3, (d.revenue / max) * (H - 6)) : 0
+          return (
+            <g key={d.date}>
+              <rect x={i * bw + 1} y={H - h} width={bw - 2} height={h} rx="1.5" fill="#2a7"><title>{`${d.date}: ${d.sales} sales, ${money(d.revenue)}`}</title></rect>
+              {d.revenue === 0 && <rect x={i * bw + 1} y={H - 1.5} width={bw - 2} height="1.5" fill="#ddd" />}
+            </g>
+          )
+        })}
+        <text x="0" y={H + 11} fontSize="8" fill="#aaa">{daily[0].date.slice(5)}</text>
+        <text x={W} y={H + 11} fontSize="8" fill="#aaa" textAnchor="end">{daily[daily.length - 1].date.slice(5)} (UTC)</text>
+      </svg>
+      {total === 0 && <div style={{ fontSize: 12, color: '#999', textAlign: 'center', marginTop: 4 }}>No sales in the last 30 days yet</div>}
+    </div>
+  )
+}
+
+function SellerDashboard({ stats, onNav, onSell, onOpenLot }) {
+  if (!stats || stats.error) return <div style={{ color: '#888', fontSize: 14 }}>{stats && stats.error ? stats.error : 'Loading dashboard...'}</div>
+  const link = { padding: '10px 14px', background: '#fff', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+  return (
+    <div style={{ marginBottom: 16 }}>
+      {(stats.to_ship > 0 || stats.pendingOffers > 0) && (
+        <div style={{ background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Needs your attention</div>
+          {stats.to_ship > 0 && <div onClick={() => onNav('orders', 'selling')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>📦 {stats.to_ship} {stats.to_ship === 1 ? 'order' : 'orders'} to ship →</div>}
+          {stats.pendingOffers > 0 && <div onClick={() => onNav('offers')} style={{ fontSize: 13, cursor: 'pointer' }}>💬 {stats.pendingOffers} pending {stats.pendingOffers === 1 ? 'offer' : 'offers'} →</div>}
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
+        <StatTile label="Available" value={money(stats.balance)} sub="in your balance" accent="#2a7" />
+        <StatTile label="Pending payout" value={money(stats.payout_pending)} sub="held until buyer confirms" />
+        <StatTile label="Paid out" value={money(stats.payout_completed)} sub="confirmed orders" />
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+        <StatTile label="Total sales" value={stats.sales || 0} sub={`${stats.completed || 0} completed`} onClick={() => onNav('orders', 'selling')} />
+        <StatTile label="Revenue (net of fees)" value={money(stats.revenue)} sub="item price; buyer pays the fee" />
+        <StatTile label="To ship" value={stats.to_ship || 0} sub={`${stats.in_transit || 0} in transit · ${stats.awaiting_confirmation || 0} awaiting confirmation`} onClick={() => onNav('orders', 'selling')} />
+        <StatTile label="Pending offers" value={stats.pendingOffers || 0} onClick={() => onNav('offers')} />
+        <StatTile label="Active listings" value={stats.active || 0} />
+        <StatTile label="Sold listings" value={stats.sold_listings || 0} sub={stats.ended ? `${stats.ended} ended unsold` : undefined} />
+        <StatTile label="Listing views" value={(stats.views_total || 0).toLocaleString()} />
+      </div>
+      <SalesChart daily={stats.daily || []} />
+      <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Top listings</div>
+        {(stats.top_listings || []).length === 0 && <div style={{ fontSize: 13, color: '#999' }}>List something to see how it performs.</div>}
+        {(stats.top_listings || []).map(t => (
+          <div key={t.id} onClick={() => onOpenLot(t.id)} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3', cursor: 'pointer' }}>
+            <img src={lotThumb(t.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6' }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</div>
+              <div style={{ fontSize: 11, color: '#888' }}>{t.views} views · {t.offers} offers · {t.bids} bids</div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{money(t.sold_amount != null ? t.sold_amount : t.price)}</div>
+              <div style={{ fontSize: 11, color: t.status === 'sold' ? '#2a7' : '#888', textTransform: 'capitalize' }}>{t.status}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button onClick={() => onNav('orders', 'selling')} style={link}>Orders</button>
+        <button onClick={() => onNav('offers')} style={link}>Offers</button>
+        <button onClick={() => onNav('messages')} style={link}>Messages</button>
+        <button onClick={onSell} style={{ ...link, background: '#111', color: '#fff', border: 'none' }}>+ New listing</button>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
@@ -456,6 +552,19 @@ export default function App() {
   const [authName, setAuthName] = useState('')
   const [authError, setAuthError] = useState('')
 
+  useEffect(() => {
+    if (!selected) return
+    let seen = []
+    try { seen = JSON.parse(sessionStorage.getItem('lotly-viewed') || '[]') } catch {}
+    if (seen.includes(selected.id)) return
+    sessionStorage.setItem('lotly-viewed', JSON.stringify([...seen, selected.id]))
+    fetch(API + '/api/lots/' + selected.id + '/view', { method: 'POST', headers: authHeaders() }).catch(() => {})
+  }, [selected && selected.id])
+
+  useEffect(() => {
+    if (user && accountSection === 'dashboard') loadOrders()
+  }, [accountSection, user && user.id])
+
   const loadConvs = () => {
     if (!localStorage.getItem('lotly-token')) return
     fetch(API + '/api/conversations', { headers: authHeaders() })
@@ -474,6 +583,15 @@ export default function App() {
     if (!token) return
     fetch(API + '/api/orders', { headers: { Authorization: 'Bearer ' + token } })
       .then(r => r.json()).then(d => setOrders(d.orders || [])).catch(() => {})
+    loadStats()
+  }
+
+  const loadStats = () => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) return
+    fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
+    // balance changes when a buyer confirms receipt, so refresh the user too
+    fetch(API + '/api/me', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
   }
 
   const orderAction = async (orderId, action, body) => {
@@ -652,28 +770,19 @@ export default function App() {
               <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
               <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
             </div>
-            {stats && accountSection === 'overview' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Sales</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.sales || 0}</div>
+            {stats && !stats.error && accountSection === 'overview' && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 6 }}>
+                  <StatTile label="Sales" value={stats.sales || 0} onClick={() => setAccountSection('dashboard')} />
+                  <StatTile label="Active" value={stats.active || 0} onClick={() => setAccountSection('dashboard')} />
+                  <StatTile label="Revenue" value={money(stats.revenue, 0)} onClick={() => setAccountSection('dashboard')} />
+                  <StatTile label="Offers" value={stats.pendingOffers || 0} onClick={() => setAccountSection('offers')} />
                 </div>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Active</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.active || 0}</div>
-                </div>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Revenue</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>${((stats.revenue || 0) / 100).toFixed(0)}</div>
-                </div>
-                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
-                  <div style={{ fontSize: 11, color: '#888' }}>Offers</div>
-                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.pendingOffers || 0}</div>
-                </div>
+                <div onClick={() => setAccountSection('dashboard')} style={{ fontSize: 12, color: '#666', cursor: 'pointer', textAlign: 'right' }}>Seller dashboard →</div>
               </div>
             )}
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
-              {['overview', 'orders', 'bids', 'offers', 'messages', 'favorites'].map(s => (
+              {['overview', 'dashboard', 'orders', 'bids', 'offers', 'messages', 'favorites'].map(s => (
                 <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}</div>
               ))}
             </div>
@@ -702,6 +811,9 @@ export default function App() {
               </div>
             ))}
           </div>
+        )}
+        {tab === 'account' && user && accountSection === 'dashboard' && (
+          <SellerDashboard stats={stats} onNav={(sec, view) => { if (view) setOrderView(view); setAccountSection(sec) }} onSell={() => setShowCreate(true)} onOpenLot={(id) => { const l = lots.find(x => x.id === id); if (l) setSelected(l); else { setToast('Listing is no longer active'); setTimeout(() => setToast(''), 2000) } }} />
         )}
         {tab === 'account' && user && accountSection === 'orders' && (
           <div style={{ marginBottom: 16 }}>
