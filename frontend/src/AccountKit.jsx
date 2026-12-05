@@ -991,6 +991,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   const [offerOpen, setOfferOpen] = useState(false)
   const endRef = useRef(null)
   const lastCount = useRef(0)
+  const lastOfferKey = useRef('')
   const fileRef = useRef(null)
   const base = '/api/conversations/' + encodeURIComponent(convId)
   const convDot = String(convId || '').indexOf('.')
@@ -1052,11 +1053,14 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   }, [convId])
 
   useEffect(() => {
-    if (data && data.messages.length !== lastCount.current) {
-      lastCount.current = data.messages.length
+    const count = data ? data.messages.length : 0
+    const offerKey = threadOffers.map((o) => o.id + ':' + o.status).join(',')
+    if (count !== lastCount.current || offerKey !== lastOfferKey.current) {
+      lastCount.current = count
+      lastOfferKey.current = offerKey
       endRef.current && endRef.current.scrollIntoView({ block: 'end' })
     }
-  }, [data])
+  }, [data, threadOffers])
 
   const send = async (preset, imageKey) => {
     const body = (preset != null ? preset : text).trim()
