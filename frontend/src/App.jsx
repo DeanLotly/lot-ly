@@ -808,6 +808,7 @@ export default function App() {
   useEffect(() => {
     if (!getToken()) return
     if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item' || tab === 'following') return
+    if (filters.type === 'sold') return // sold history comes from the plain list, not the personalised feed
     loadFeed({ append: false })
   }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.color, filters.material, filters.type, tab, user && user.id, user && user.is_admin])
 
@@ -965,12 +966,12 @@ export default function App() {
   }, [route.name, user && user.id])
 
   useEffect(() => {
-    const more = (tab === 'home' && user && homeFeed === 'for_you') ? feedHasMore : lotHasMore
-    const loading = (tab === 'home' && user && homeFeed === 'for_you') ? (feedLoading || feedLoadingMore) : (lotsLoading || lotsLoadingMore)
+    const more = (tab === 'home' && user && homeFeed === 'for_you' && filters.type !== 'sold') ? feedHasMore : lotHasMore
+    const loading = (tab === 'home' && user && homeFeed === 'for_you' && filters.type !== 'sold') ? (feedLoading || feedLoadingMore) : (lotsLoading || lotsLoadingMore)
     if (!more || loading || (tab !== 'home' && tab !== 'following')) return
     const el = sentinelRef.current
     if (!el) return
-    const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) { if (tab === 'home' && user && homeFeed === 'for_you') loadFeed({ append: true }); else loadLots({ append: true }) } }, { rootMargin: '500px' })
+    const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) { if (tab === 'home' && user && homeFeed === 'for_you' && filters.type !== 'sold') loadFeed({ append: true }); else loadLots({ append: true }) } }, { rootMargin: '500px' })
     io.observe(el)
     return () => io.disconnect()
   }, [lotHasMore, lotsLoading, lotsLoadingMore, lots.length, feedHasMore, feedLoading, feedLoadingMore, feedLots.length, tab, homeFeed, user])
@@ -1217,7 +1218,7 @@ export default function App() {
     }
   }
 
-  const usingForYou = tab === 'home' && !!user && homeFeed === 'for_you'
+  const usingForYou = tab === 'home' && !!user && homeFeed === 'for_you' && filters.type !== 'sold'
   // One element reserves the grid space while the first page loads, so swapping in cards never pushes the footer.
   const gridLoading = tab === 'home' && (usingForYou ? (feedLoading && !feedLots.length) : (lotsLoading && !lots.length))
   const browseLots = tab === 'watchlist' ? watchLots : (usingForYou ? feedLots : lots)
@@ -1590,8 +1591,8 @@ export default function App() {
         )}
         {tab === 'home' && (
           <div className="market-feed-head" id="hearth-market">
-            <h2>{filtersActive(filters) ? 'In this aisle' : 'In the market'}</h2>
-            {user && (
+            <h2>{filters.type === 'sold' ? 'Recently sold' : filtersActive(filters) ? 'In this aisle' : 'In the market'}</h2>
+            {user && filters.type !== 'sold' && (
               <div className="home-feed-tabs">
                 <button type="button" className={'home-feed-tab' + (homeFeed === 'for_you' ? ' is-on' : '')} onClick={() => switchHomeFeed('for_you')}>For you</button>
                 <button type="button" className={'home-feed-tab' + (homeFeed === 'newest' ? ' is-on' : '')} onClick={() => switchHomeFeed('newest')}>Newest</button>
@@ -1631,8 +1632,8 @@ export default function App() {
         )}
         {tab === 'home' && !(usingForYou ? feedLoading : lotsLoading) && browseLots.length === 0 && (
           <EmptyState
-            title={filtersActive(filters) ? 'Nothing in this aisle' : (usingForYou ? 'Nothing in For you yet' : 'The stalls are empty')}
-            body={filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : (usingForYou ? 'Like a few items, follow a shop, or tune your feed to help us pick stalls for you. Newest is still just below.' : 'Be the first to list something with a past.')}
+            title={filters.type === 'sold' ? 'No sold items here yet' : filtersActive(filters) ? 'Nothing in this aisle' : (usingForYou ? 'Nothing in For you yet' : 'The stalls are empty')}
+            body={filters.type === 'sold' ? 'Completed sales show up here, with their sold price and date. Try a broader search or another category.' : filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : (usingForYou ? 'Like a few items, follow a shop, or tune your feed to help us pick stalls for you. Newest is still just below.' : 'Be the first to list something with a past.')}
             action={filtersActive(filters)
               ? <button onClick={() => applyFilters(DEFAULT_FILTERS)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Clear filters</button>
               : <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>List a lot</button>}

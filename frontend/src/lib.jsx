@@ -383,19 +383,24 @@ export function pushLocalSearch(q) {
   writeJsonKey(RECENT_SEARCH_KEY, [t, ...loadLocalSearches().filter(x => x.toLowerCase() !== t.toLowerCase())].slice(0, 12))
 }
 
-export function LotRail({ title, lots, onOpen }) {
+export const soldDateLabel = (ts) => (ts ? new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '')
+
+export function LotRail({ title, lots, onOpen, subtitle, sold }) {
   if (!lots || !lots.length) return null
   return (
     <div style={{ margin: '4px 0 18px', minWidth: 0, maxWidth: '100%' }}>
-      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 10 }}>{title}</div>
+      <h3 style={{ fontSize: 16, fontWeight: 700, margin: sold || subtitle ? '0 0 2px' : '0 0 10px' }}>{title}</h3>
+      {subtitle ? <div style={{ fontSize: 12, color: '#5C4A3A', marginBottom: 10 }}>{subtitle}</div> : null}
       <div role="region" aria-label={title} tabIndex={0} style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 6, WebkitOverflowScrolling: 'touch', maxWidth: '100%' }}>
         {lots.map(lot => (
-          <div key={lot.id} role="link" tabIndex={0} aria-label={lot.title} onClick={() => onOpen(lot)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(lot) } }} style={{ width: 140, flex: '0 0 140px', cursor: 'pointer' }}>
+          <div key={lot.id} role="link" tabIndex={0} aria-label={sold ? `${lot.title}, sold for ${money(lot.price != null ? lot.price : lot.current_bid)}${lot.sold_at ? ' on ' + soldDateLabel(lot.sold_at) : ''}` : lot.title} onClick={() => onOpen(lot)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(lot) } }} style={{ width: 140, flex: '0 0 140px', cursor: 'pointer' }}>
             <div style={{ height: 140, borderRadius: 10, overflow: 'hidden', background: '#f0ebe6' }}>
               <img src={lotThumb(lot.image_keys)} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
             </div>
             <div style={{ fontSize: 12, fontWeight: 600, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
-            <div style={{ fontSize: 12, color: '#555' }}>{money(lot.current_bid)}</div>
+            {sold
+              ? <div style={{ fontSize: 12, color: '#3f3f3f' }}><b>{money(lot.price != null ? lot.price : lot.current_bid)}</b> · sold {soldDateLabel(lot.sold_at)}{lot.condition ? <span style={{ display: 'block', color: '#5C4A3A', textTransform: 'capitalize' }}>{String(lot.condition).replace(/[-_]/g, ' ')}</span> : null}</div>
+              : <div style={{ fontSize: 12, color: '#555' }}>{money(lot.current_bid)}</div>}
           </div>
         ))}
       </div>
@@ -770,6 +775,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   const chips = []
   if (filters.type === 'fixed') chips.push({ key: 'type', label: 'Buy now' })
   if (filters.type === 'auction') chips.push({ key: 'type', label: 'Auction' })
+  if (filters.type === 'sold') chips.push({ key: 'type', label: 'Sold' })
   for (const id of splitFilter(filters.condition)) chips.push({ key: 'condition:' + id, label: conditionLabel(id) || id.replace(/[_-]/g, ' ') })
   if (filters.min_price || filters.max_price) {
     const a = filters.min_price ? '$' + Math.round(Number(filters.min_price) / 100) : ''
@@ -793,7 +799,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
     } else onChange({ ...filters, [k]: '' })
   }
   const pill = (active, onClick, children) => (
-    <button type="button" className={'filter-pill' + (active ? ' is-active' : '')} onClick={onClick} style={{ padding: '8px 12px', borderRadius: 20, border: '1px solid ' + (active ? '#111' : '#ddd'), background: active ? '#111' : '#fff', color: active ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{children}</button>
+    <button type="button" className={'filter-pill' + (active ? ' is-active' : '')} aria-pressed={!!active} onClick={onClick} style={{ padding: '8px 12px', borderRadius: 20, border: '1px solid ' + (active ? '#111' : '#ddd'), background: active ? '#111' : '#fff', color: active ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{children}</button>
   )
   const applyDraft = () => {
     const min = draft.min && parseFloat(draft.min) >= 0 ? String(Math.round(parseFloat(draft.min) * 100)) : ''
@@ -808,6 +814,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
         {pill(open || chips.some(c => c.key !== 'sort' && c.key !== 'type'), () => setOpen(true), 'Filters')}
         {pill(filters.type === 'fixed', () => set('type', filters.type === 'fixed' ? '' : 'fixed'), 'Buy now')}
         {pill(filters.type === 'auction', () => set('type', filters.type === 'auction' ? '' : 'auction'), 'Auction')}
+        {pill(filters.type === 'sold', () => set('type', filters.type === 'sold' ? '' : 'sold'), 'Sold')}
         <div style={{ marginLeft: 'auto', flexShrink: 0 }}>
           <select className="filter-sort" aria-label="Sort" value={filters.sort || 'newest'} onChange={e => set('sort', e.target.value)} style={{ padding: '8px 10px', borderRadius: 20, border: '1px solid #ddd', background: '#fff', fontSize: 13, fontWeight: 600 }}>
             {SORT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -854,7 +861,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
             <FilterChipGroup label="Material" options={MATERIALS.map((c) => [c, c])} value={draft.material} onToggle={(id) => setDraft((d) => ({ ...d, material: toggleFilterValue(d.material, id) }))} />
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Type</div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
-              {[['','Any'],['fixed','Buy now'],['auction','Auction']].map(([v, l]) => (
+              {[['','Any'],['fixed','Buy now'],['auction','Auction'],['sold','Sold']].map(([v, l]) => (
                 <button key={v || 'any'} type="button" onClick={() => setDraft({ ...draft, type: v })} style={{ flex: 1, padding: '10px 8px', borderRadius: 10, border: '1px solid ' + ((draft.type || '') === v ? '#111' : '#ddd'), background: (draft.type || '') === v ? '#111' : '#fff', color: (draft.type || '') === v ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{l}</button>
               ))}
             </div>
@@ -1677,6 +1684,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
 
   const rails = (
     <div style={{ marginTop: desktop ? 28 : 20, paddingTop: 8, borderTop: '1px solid #eee' }}>
+      <SoldSimilar lot={lot} onOpen={(l) => onOpen && onOpen(l)} />
       <LotRail title="Similar items" lots={(similar || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
       <LotRail title="More from this seller" lots={(moreFromSeller || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
     </div>
@@ -1749,7 +1757,9 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
     <div className="lot-card" style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
       <div className="lot-photo" style={{ aspectRatio: String(lotCardAspect(lot)), background: '#f0ebe6', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
         <img src={imgSrc} alt={lotPhotoAlt(lot, 0)} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', maxWidth: '100%', display: 'block' }} />
-        {isFixed
+        {lot.status === 'sold'
+          ? <div className="lot-badge is-sold" style={{ position: 'absolute', top: 8, left: 8, background: '#5C4A3A', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Sold</div>
+          : isFixed
           ? <div className="lot-badge is-buynow" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Buy now</div>
           : <div className="lot-badge is-auction" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Auction</div>}
         {lot.my_bid_state ? <div style={{ position: 'absolute', top: 36, left: 8 }}><BidStateBadge lot={lot} /></div> : null}
@@ -1768,7 +1778,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, alignItems: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
           <PriceView lot={lot} compact />
-          {isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
+          {lot.status === 'sold' ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>{isFixed ? 'Bought' : 'Won'}</div> : isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
         <div className="lot-seller" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
         {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <div className="lot-bundle-flag" style={{ fontSize: 11, color: '#7a6a3a', marginTop: 3 }}>Bundle discount available</div> : null}
@@ -1949,6 +1959,15 @@ export function priceDropActive(lot) {
 }
 export function PriceView({ lot, compact }) {
   if (!lot) return null
+  if (lot.status === 'sold' && lot.sold_at) {
+    const sp = lot.sold_price || lot.current_bid || 0
+    return (
+      <div>
+        <div style={{ fontSize: 10, fontWeight: 700, color: '#5C4A3A', background: '#efe6d0', display: 'inline-block', padding: '1px 6px', borderRadius: 8, marginBottom: 3 }}>Sold {soldDateLabel(lot.sold_at)}</div>
+        <div><span className="price-view" style={{ fontSize: compact ? 15 : 26, fontWeight: 700 }}>{compact ? '$' + Math.round(sp / 100) : money(sp)}</span></div>
+      </div>
+    )
+  }
   const dropped = priceDropActive(lot)
   const cur = compact ? '$' + Math.round((lot.current_bid || 0) / 100) : money(lot.current_bid)
   const old = compact ? '$' + Math.round((lot.previous_price || 0) / 100) : money(lot.previous_price)
@@ -1971,6 +1990,7 @@ export function defaultSearchName(f) {
   if (f && f.material) bits.push(splitFilter(f.material).join(', '))
   if (f && f.size) bits.push('Size ' + splitFilter(f.size).join(', '))
   if (f && f.type === 'fixed') bits.push('Buy now')
+  if (f && f.type === 'sold') bits.push('Sold')
   if (f && f.type === 'auction') bits.push('Auction')
   if (f && f.condition) bits.push(splitFilter(f.condition).map((c) => conditionLabel(c) || String(c).replace(/[-_]/g, ' ')).join(', '))
   if (f && (f.min_price || f.max_price)) {
@@ -2008,4 +2028,76 @@ export function groupOfferChains(offers) {
   const chains = [...map.values()].map(rows => rows.slice().sort((a, b) => (a.round || 1) - (b.round || 1) || (a.created_at || 0) - (b.created_at || 0)))
   chains.sort((a, b) => (b[b.length - 1].created_at || 0) - (a[a.length - 1].created_at || 0))
   return chains
+}
+
+
+// Feature 38: "Similar sold items" strip on the item page. Renders nothing when there is nothing comparable.
+const soldSimilarCache = new Map()
+export function SoldSimilar({ lot, onOpen }) {
+  const id = lot && lot.id
+  const [data, setData] = useState(() => (id ? soldSimilarCache.get(id) || null : null))
+  useEffect(() => {
+    if (!id) { setData(null); return }
+    const hit = soldSimilarCache.get(id)
+    if (hit) { setData(hit); return }
+    setData(null)
+    let cancelled = false
+    apiFetch('/api/lots/' + encodeURIComponent(id) + '/sold-similar').then(r => r.json()).then(d => {
+      if (cancelled || !d || d.error) return
+      soldSimilarCache.set(id, d)
+      setData(d)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [id])
+  if (!data || !data.items || !data.items.length) return null
+  const sm = data.summary
+  const subtitle = sm ? `Median ${money(sm.median)} across ${sm.n} recent ${sm.n === 1 ? 'sale' : 'sales'}${sm.n >= 3 ? ` (typically ${money(sm.low)}–${money(sm.high)})` : ''}` : undefined
+  const lots = data.items.map(i => ({ ...i, status: 'sold' }))
+  return <LotRail title="Similar sold items" subtitle={subtitle} sold lots={lots} onOpen={onOpen} />
+}
+
+// Feature 38: suggested price range in the listing form, from similar sold items (or similar active ones).
+export function PriceSuggest({ title, brand, category, condition, listingType, onUse }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(false)
+  useEffect(() => {
+    const t = (title || '').trim()
+    if (t.length < 3) { setData(null); setLoading(false); return }
+    let cancelled = false
+    const h = setTimeout(async () => {
+      setLoading(true)
+      try {
+        const qs = new URLSearchParams({ title: t, category: category || '', brand: brand || '', condition: condition || '' })
+        const r = await apiFetch('/api/price-suggest?' + qs.toString())
+        const d = await r.json()
+        if (!cancelled) setData(d && !d.error ? d : null)
+      } catch { if (!cancelled) setData(null) }
+      if (!cancelled) setLoading(false)
+    }, 700)
+    return () => { cancelled = true; clearTimeout(h) }
+  }, [title, brand, category, condition])
+  if ((title || '').trim().length < 3) return null
+  const noun = listingType === 'fixed' ? 'price' : 'starting bid'
+  const btn = { padding: '8px 12px', minHeight: 40, borderRadius: 10, border: '1px solid #d9c9ac', background: '#fff', color: '#2A1C12', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }
+  return (
+    <div className="price-suggest" role="region" aria-label="Price suggestion" style={{ padding: '10px 12px', background: '#faf5e8', border: '1px solid #ecdcb8', borderRadius: 12, fontSize: 13, color: '#2A1C12' }}>
+      <div aria-live="polite">
+        {loading && !data ? <span style={{ color: '#5C4A3A' }}>Checking what similar items sell for…</span> : null}
+        {data && data.source ? (
+          <>
+            <div><b>Similar items go for {money(data.low)}–{money(data.high)}</b>{data.mid ? <span> · typical {money(data.mid)}</span> : null}</div>
+            <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 2 }}>{data.note}{listingType !== 'fixed' ? ' Starting near the low end tends to draw more bids.' : ''}</div>
+          </>
+        ) : null}
+        {data && !data.source ? <span style={{ color: '#5C4A3A' }}>{data.note}</span> : null}
+      </div>
+      {data && data.source ? (
+        <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <button type="button" style={btn} onClick={() => onUse(data.low)} aria-label={`Use ${money(data.low)} as the ${noun} (low end)`}>Use {money(data.low)}</button>
+          {data.mid && data.mid !== data.low && data.mid !== data.high ? <button type="button" style={btn} onClick={() => onUse(data.mid)} aria-label={`Use ${money(data.mid)} as the ${noun} (typical)`}>Use {money(data.mid)}</button> : null}
+          {data.high !== data.low ? <button type="button" style={btn} onClick={() => onUse(data.high)} aria-label={`Use ${money(data.high)} as the ${noun} (high end)`}>Use {money(data.high)}</button> : null}
+        </div>
+      ) : null}
+    </div>
+  )
 }

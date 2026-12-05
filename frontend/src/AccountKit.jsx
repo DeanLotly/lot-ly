@@ -11,7 +11,7 @@ import {
   MAX_PHOTOS, parseTiers, tierPct, tierText, fmtAway, AwayNotice,
   LIMIT, useMedia, useLockBody, useFocusTrap, LotGrid, LotCard,
   DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
-  Countdown, PriceView, money, timeAgo, lotThumb, StatTile,
+  Countdown, PriceView, PriceSuggest, money, timeAgo, lotThumb, StatTile,
   miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig
 } from './lib.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
@@ -439,7 +439,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           </div>
           )}
           <div style={{ display: 'flex', gap: 10 }}>
-            <input type="number" step="0.01" placeholder={listingType === 'fixed' ? 'Price' : 'Starting bid'} value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+            <input type="number" step="0.01" aria-label={listingType === 'fixed' ? 'Price' : 'Starting bid'} placeholder={listingType === 'fixed' ? 'Price' : 'Starting bid'} value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
             {listingType === 'auction' && (
               <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
                 <option value="1">1h</option>
@@ -451,6 +451,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
               </select>
             )}
           </div>
+          {!editing && <PriceSuggest title={title} brand={brand} category={category} condition={condition} listingType={listingType} onUse={(cents) => setBid((cents / 100).toFixed(2))} />}
           {listingType === 'auction' && !editing && (
             <input type="number" step="0.01" placeholder="Reserve (optional)" value={reserve} onChange={e => setReserve(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           )}
