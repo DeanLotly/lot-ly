@@ -1,5 +1,6 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
 import { cancelState, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
+import { similarSold, priceSuggestion } from "./pricing.js";
 import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel.js";
 import { parseStoredPrefs, applyPrefPatch, channelEnabled, isLockedType, NOTIFY_CATEGORIES, CHANNELS, normalizeImageAlts } from "../../shared/notify-prefs.js";
 import { normalizeCondition, normalizeColor, normalizeMaterial, extractStructuredSize, parseMultiParam, conditionAliases, lotMatchesFilters } from "./catalog.js";
@@ -1118,7 +1119,7 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
           COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
 
-const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
@@ -1185,7 +1186,7 @@ const escapeLike = (s) => String(s).replace(/([\\%_])/g, "\\$1");
 const listLots = async (env, url, userId = null) => {
   const q = url.searchParams;
   const requestedStatus = q.get("status") || "active";
-  const status = ["active", "sold", "ended"].includes(requestedStatus) ? requestedStatus : "active";
+  let status = ["active", "sold", "ended"].includes(requestedStatus) ? requestedStatus : "active";
   const category = (q.get("category") || "").trim().slice(0, 60);
   const sellerId = (q.get("seller_id") || q.get("seller") || "").trim().slice(0, 64);
   const conditions = parseMultiParam(q, "condition");
@@ -1196,6 +1197,9 @@ const listLots = async (env, url, userId = null) => {
   let type = (q.get("type") || q.get("listing_type") || "").trim().toLowerCase();
   if (type === "buy_now" || type === "buynow" || type === "buy-now") type = "fixed";
   const text = (q.get("q") || q.get("query") || "").trim().slice(0, 80);
+  // Feature 38: type=sold is the "Sold" toggle: recent sales, newest sale first (cancelled and refunded sales are excluded).
+  const soldOnly = type === "sold";
+  if (soldOnly) status = "sold";
   const requestedSort = (q.get("sort") || "newest").trim().toLowerCase();
   const minPrice = q.get("min_price") != null && q.get("min_price") !== "" ? parseInt(q.get("min_price"), 10) : null;
   const maxPrice = q.get("max_price") != null && q.get("max_price") !== "" ? parseInt(q.get("max_price"), 10) : null;
@@ -1211,11 +1215,13 @@ const listLots = async (env, url, userId = null) => {
     views: { sql: "COALESCE(l.views, 0) DESC, l.id DESC", col: "views", dir: "desc" },
     most_viewed: { sql: "COALESCE(l.views, 0) DESC, l.id DESC", col: "views", dir: "desc" },
   };
+  if (soldOnly) SORT.newest = { sql: "l.sold_at DESC, l.id DESC", col: "sold_at", dir: "desc" };
   const sortKey = SORT[requestedSort] ? requestedSort : "newest";
   const sort = SORT[sortKey];
 
   const where = ["l.status = ?"];
   const binds = [status];
+  if (soldOnly) where.push("l.sold_at IS NOT NULL");
   if (category && category !== "All") { where.push("l.category = ?"); binds.push(category); }
   if (sellerId) { where.push("l.seller_id = ?"); binds.push(sellerId); }
   if (q.get("following") === "1") {
@@ -1256,6 +1262,7 @@ const listLots = async (env, url, userId = null) => {
     binds.push(...materials.map((s) => s.toLowerCase()));
   }
   if (type === "fixed") where.push("l.listing_type = 'fixed'");
+  else if (soldOnly) { /* any listing type */ }
   else if (type === "auction") where.push("(l.listing_type IS NULL OR l.listing_type != 'fixed')");
   if (minPrice != null && !Number.isNaN(minPrice)) { where.push("l.current_bid >= ?"); binds.push(minPrice); }
   if (maxPrice != null && !Number.isNaN(maxPrice)) { where.push("l.current_bid <= ?"); binds.push(maxPrice); }
@@ -1896,6 +1903,21 @@ const handleRequest = async (request, env, ctx) => {
         return json({ error: e.message }, 400);
       }
     });
+    }
+    if (path === "/api/price-suggest" && request.method === "GET") {
+      return publicGet(120, async () => {
+        const sp = url.searchParams;
+        const out = await priceSuggestion(env, { title: sp.get("title"), brand: sp.get("brand"), category: sp.get("category"), condition: sp.get("condition") }, { showDemo: showDemo(env) });
+        return await cachePublicJson(out);
+      });
+    }
+    if (path.match(/^\/api\/lots\/[^/]+\/sold-similar$/) && request.method === "GET") {
+      return publicGet(120, async () => {
+        const lotId = decodeURIComponent(path.split("/")[3] || "");
+        const out = await similarSold(env, lotId, { showDemo: showDemo(env) });
+        if (!out) return json({ error: "Listing not found" }, 404);
+        return await cachePublicJson(out);
+      });
     }
     if (path.match(/^\/api\/lots\/[^/]+\/live$/) && request.method === "GET") {
       // Cheap poll for an open auction: one indexed lookup plus a bid count. The client only refetches the full
