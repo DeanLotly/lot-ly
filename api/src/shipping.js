@@ -1,5 +1,5 @@
 // Shipping helpers, carrier detection, tracking links, late-shipment reminders.
-// No paid tracking APIs — public carrier URLs only.
+// USPS tracking/labels live in usps.js and labels.js and stay off until secrets are set.
 
 export const detectCarrier = (raw) => {
   const t = String(raw || "").replace(/[\s-]/g, "").toUpperCase();
@@ -49,3 +49,43 @@ export const parseHandlingDays = (raw) => {
 };
 
 export const RETURN_REASONS = ["changed_mind", "doesnt_fit", "not_as_described", "damaged", "other"];
+
+/** Optional listing package size presets (inches and ounces) for later rate quotes. */
+export const PACKAGE_PRESETS = {
+  small: { key: "small", label: "Small", length_in: 8, width_in: 6, height_in: 4, weight_oz: 16 },
+  medium: { key: "medium", label: "Medium", length_in: 12, width_in: 10, height_in: 8, weight_oz: 48 },
+  large: { key: "large", label: "Large", length_in: 18, width_in: 14, height_in: 12, weight_oz: 160 },
+};
+
+const positiveNumber = (v) => {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** Parse optional package preset / dimensions from a listing body. Explicit fields win over the preset. */
+export function parsePackageFields(body) {
+  const src = body && typeof body === "object" ? body : {};
+  let preset = src.package_preset != null && src.package_preset !== "" ? String(src.package_preset).toLowerCase().trim() : null;
+  if (preset && !PACKAGE_PRESETS[preset]) preset = null;
+  const base = preset ? PACKAGE_PRESETS[preset] : null;
+  return {
+    package_preset: preset,
+    package_length_in: positiveNumber(src.package_length_in) ?? (base ? base.length_in : null),
+    package_width_in: positiveNumber(src.package_width_in) ?? (base ? base.width_in : null),
+    package_height_in: positiveNumber(src.package_height_in) ?? (base ? base.height_in : null),
+    package_weight_oz: positiveNumber(src.package_weight_oz) ?? (base ? base.weight_oz : null),
+  };
+}
+
+export async function saveLotPackage(env, lotId, body) {
+  const p = parsePackageFields(body);
+  await env.DB.prepare(
+    "UPDATE lots SET package_preset = ?, package_length_in = ?, package_width_in = ?, package_height_in = ?, package_weight_oz = ? WHERE id = ?"
+  ).bind(p.package_preset, p.package_length_in, p.package_width_in, p.package_height_in, p.package_weight_oz, lotId).run();
+  return p;
+}
+
+export function isUspsCarrier(carrier) {
+  return String(carrier || "").trim().toLowerCase() === "usps";
+}
