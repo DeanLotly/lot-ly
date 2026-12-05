@@ -255,7 +255,8 @@ export const HELP_ARTICLES = [
     description: "Sign-in, settings, and notification preferences.",
     body: [
       p("Create an account with your email and a password, then verify your email when prompted. In Account you can update your profile, addresses, password, and email, and choose which notifications you want (in-app, and email for the types you enable)."),
-      p("Wallet, orders, returns, claims, bids, offers, messages, favorites, shops you follow, recently viewed items, and saved searches all live under Account."),
+      p("Wallet, orders, returns, claims, bids, offers, messages, favorites, shops you follow, recently viewed items, saved searches, and Preferences all live under Account."),
+      p("When you are signed in, Home has a For you feed beside Newest. For you ranks active listings from things you have liked, viewed, saved, followed, and the interests you pick in Preferences (or during a short, skippable setup after you join). Tune your feed from the Home page whenever you want."),
       p("If you need help from Lot-ly, use Contact support from the Help Center or Account → Support. You must be signed in. Replies appear under Account → Support and as an in-app notification. Support does not send email copies of those replies."),
     ],
   },
