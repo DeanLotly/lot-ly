@@ -14,6 +14,7 @@ import {
   parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, browsePath,
   itemPath, shopPath, matchesItemParam,
   FilterBar, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
+  getCatalogNotice, subscribeCatalogNotice,
   BundleTray,
   groupOfferChains, useLockBody, useFocusTrap, pageShellStyle, packMasonry, useLayoutMedia,
 } from './lib.jsx'
@@ -153,6 +154,8 @@ export default function App() {
   const [notifPage, setNotifPage] = useState(1)
   const [notifLoadingMore, setNotifLoadingMore] = useState(false)
   const [unreadNotifs, setUnreadNotifs] = useState(0)
+  const [catalogNotice, setCatalogNotice] = useState(getCatalogNotice())
+  useEffect(() => subscribeCatalogNotice(setCatalogNotice), [])
   useLockBody(!!showAuth)
   const authRef = useRef(null)
   useFocusTrap(!!showAuth, authRef, { onEscape: () => setShowAuth(false) })
@@ -482,7 +485,7 @@ export default function App() {
     loadClaims()
     loadNotifs()
     if (user.is_admin) loadAdminClaims()
-    const id = setInterval(() => { loadConvs(); loadClaims(); loadNotifs() }, 30000)
+    const id = setInterval(() => { if (!document.hidden) { loadConvs(); loadClaims(); loadNotifs() } }, 60000)
     return () => clearInterval(id)
   }, [user && user.id])
 
@@ -1202,6 +1205,15 @@ export default function App() {
   return (
     <div className="app-root">
       <a className="skip-link" href="#main-content">Skip to content</a>
+      {catalogNotice ? (
+        <div className="stale-note" role="status" aria-live="polite">
+          <div className="page-shell" style={pageShellStyle(gutter)}>
+            {catalogNotice === 'stale'
+              ? 'Some info may be out of date. Showing saved listings while Lot-ly catches up.'
+              : 'Listings are taking a moment to load. Please try again in a minute.'}
+          </div>
+        </div>
+      ) : null}
       <header className="site-header bleed bleed-dark" style={{ color: '#fff', padding: '16px 0 0' }}>
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>

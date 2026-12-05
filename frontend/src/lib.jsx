@@ -23,6 +23,26 @@ export function clearStoredSession() {
   if (had) sessionListeners.forEach((fn) => { try { fn() } catch {} })
   return had
 }
+// "Some info may be out of date": the API serves a saved snapshot (X-Lotly-Stale: 1) if its database is unavailable.
+let catalogNotice = ''
+const noticeListeners = new Set()
+export const getCatalogNotice = () => catalogNotice
+export function subscribeCatalogNotice(fn) {
+  noticeListeners.add(fn)
+  return () => noticeListeners.delete(fn)
+}
+function setCatalogNotice(next) {
+  if (next === catalogNotice) return
+  catalogNotice = next
+  noticeListeners.forEach((fn) => fn(next))
+}
+const CATALOG_PATH = /^\/api\/(lots|sellers)(\/|\?|$)/
+function trackCatalogNotice(res, pathOnly) {
+  if (!CATALOG_PATH.test(pathOnly)) return
+  if (res.headers.get('X-Lotly-Stale') === '1') setCatalogNotice('stale')
+  else if (res.status === 503) setCatalogNotice('down')
+  else if (res.ok) setCatalogNotice('')
+}
 export async function apiFetch(path, opts = {}) {
   const { json: asJson, auth = true, ...rest } = opts
   const headers = { ...(rest.headers || {}) }
@@ -35,6 +55,7 @@ export async function apiFetch(path, opts = {}) {
   }
   const url = /^https?:\/\//i.test(path) ? path : API + path
   const res = await fetch(url, { ...rest, headers })
+  if ((rest.method || 'GET') === 'GET') trackCatalogNotice(res, url.startsWith(API) ? url.slice(API.length) : path)
   if (res.status === 401 && token) {
     let err = ''
     try { const d = await res.clone().json(); err = d.error || d.message || '' } catch {}
@@ -1323,8 +1344,10 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lot && lot.id, photoCount])
+  const liveVersion = useRef('')
   useEffect(() => {
     if (!lot || lot.listing_type === 'fixed') return
+    liveVersion.current = ''
     let cancelled = false
     let timer
     const tick = async () => {
@@ -1334,11 +1357,22 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
         return
       }
       try {
-        const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id), { headers: authHeaders() })
-        const d = await res.json()
-        if (!cancelled && d.lot) {
-          setLiveLot(d.lot)
-          if (Array.isArray(d.bid_history)) setBidHistory(d.bid_history)
+        // Cheap version check first; fetch the full listing only when something changed.
+        let changed = true
+        try {
+          const lv = await (await apiFetch('/api/lots/' + encodeURIComponent(lot.id) + '/live', { headers: authHeaders() })).json()
+          if (lv && lv.version) {
+            changed = lv.version !== liveVersion.current
+            liveVersion.current = lv.version
+          }
+        } catch { changed = true }
+        if (changed) {
+          const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id), { headers: authHeaders() })
+          const d = await res.json()
+          if (!cancelled && d.lot) {
+            setLiveLot(d.lot)
+            if (Array.isArray(d.bid_history)) setBidHistory(d.bid_history)
+          }
         }
       } catch { /* keep last */ }
       if (!cancelled) {
