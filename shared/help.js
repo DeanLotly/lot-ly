@@ -243,6 +243,23 @@ export const HELP_ARTICLES = [
     ],
   },
   {
+    category: "selling",
+    slug: "seller-insights",
+    title: "Seller insights: sold prices, price nudges and sales by source",
+    description: "See what similar items sold for, get a heads-up when a listing is priced high, and see how your sales happen.",
+    body: [
+      p("Lot-ly shows sellers a few private tools to help price and understand sales. Buyers never see them."),
+      h2("Sold-price chart"),
+      p("On your own item page, and while you write a listing, a small chart plots what similar items sold for over time, with the typical price marked. On your item page your own price is drawn on it too. Screen reader users get the same information as a summary sentence and a table; \u201cShow as table\u201d displays that table for everyone."),
+      h2("Price above market"),
+      p("If a fixed-price listing is priced well above similar items (more than 10% over the top of the typical range and more than 25% over the typical price, with at least three comparable items to go on), you will see a nudge on your seller dashboard and on the item page. \u201cLower to $X\u201d sets the price to the top of the typical range. It works like any price drop: people watching the listing are notified. Auctions are never nudged."),
+      h2("Sales by source"),
+      p("The seller dashboard breaks your sales down by how they happened: Buy now, Buy It Now on an auction, auction win, accepted offer, auto-accepted offer, and bundle. Pick 7 days, 30 days, 90 days or a year to see counts and totals. Totals are item prices before fees; refunded orders are left out."),
+      h2("Watchers"),
+      p("When a Buy It Now ends an auction early, people watching it are told. Anyone who bid gets the \u201cAuction ended early\u201d notice instead, so nobody is told twice."),
+    ],
+  },
+  {
     category: "auctions-bidding",
     slug: "buy-it-now",
     title: "Buy It Now on auctions",
