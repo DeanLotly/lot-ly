@@ -24,3 +24,11 @@ SHOW_DEMO = "true"
 SITE_URL = "https://lot-ly.com"
 API_URL = "https://lot-ly-api.dean-holdings-fcc.workers.dev"
 EMAIL_FROM = "Lot-ly <no-reply@lot-ly.com>"
+
+# Feature 22 — USPS tracking/labels stay off until Levi sets secrets and flips this flag.
+# USPS_CLIENT_ID and USPS_CLIENT_SECRET are Worker secrets (wrangler secret put), never committed.
+# Optional label secrets: USPS_CRID, USPS_MID, USPS_MANIFEST_MID, USPS_EPS_ACCOUNT.
+USPS_ENABLED = "false"
+USPS_LABELS_ENABLED = "false"
+# Production host; use https://apis-tem.usps.com for the Testing Environment for Mailers.
+USPS_API_BASE = "https://apis.usps.com"

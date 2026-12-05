@@ -1,6 +1,8 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail } from "./email.js";
 import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, imageSize, MIN_PASSWORD } from "./auth.js";
-import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS } from "./shipping.js";
+import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS, saveLotPackage, parsePackageFields, isUspsCarrier } from "./shipping.js";
+import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
+import { labelsEnabled, createLabelProvider } from "./labels.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -12,7 +14,7 @@ const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : 
 const NOTIFY_TYPES = [
   "offer_received", "offer_accepted", "offer_declined", "offer_countered", "offer_expired",
   "saved_search_match", "price_drop",
-  "item_sold", "order_shipped", "order_delivered", "order_confirmed", "order_picked_up", "late_shipment",
+  "item_sold", "order_shipped", "order_delivered", "order_confirmed", "order_picked_up", "late_shipment", "shipping_exception",
   "auction_won", "auction_outbid", "auction_ended",
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
@@ -343,6 +345,7 @@ const remindLateShipments = async (env, now) => {
       FROM orders o JOIN lots l ON l.id = o.lot_id
       WHERE o.status = 'pending' AND COALESCE(o.shipping_type, '') != 'pickup'
         AND o.checkout_completed_at IS NOT NULL AND o.late_ship_reminded_at IS NULL
+        AND o.usps_accepted_at IS NULL
         AND o.checkout_completed_at <= ? - (COALESCE(l.handling_days, 3) * 86400)
       LIMIT 25
     `).bind(now).all();
@@ -400,6 +403,14 @@ const computeSellerBadges = async (env, now) => {
   }
 };
 
+
+const attachShipment = async (env, orders) => {
+  const list = orders || [];
+  const map = await loadShipmentEvents(env, list.map((o) => o.id));
+  const labelsOn = labelsEnabled(env);
+  return list.map((o) => ({ ...o, shipment_events: map[o.id] || [], usps_labels_enabled: labelsOn }));
+};
+
 const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   await autoConfirmDue(env, now);
@@ -409,6 +420,29 @@ const runMaintenance = async (env, now) => {
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
   try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ }
   try { await backfillLotImageDims(env, now); } catch (_e) { /* image dims are best-effort */ }
+  try {
+    await pollUspsShipments(env, now, {
+      hooks: {
+        onDelivered: async (order) => {
+          await notify(env, now, {
+            userId: order.buyer_id, type: "order_delivered",
+            title: "Order delivered",
+            body: "USPS marked this package as out for delivery or delivered. Confirm when it arrives so the seller can be paid.",
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_delivered:${order.id}`,
+          });
+        },
+        onFlagged: async (order, mapped) => {
+          const reason = mapped.flag === "return_to_sender" ? "USPS is returning this package to the sender." : "USPS reported an exception on this shipment.";
+          const payload = {
+            title: "Shipment needs attention", body: reason,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `shipping_exception:${order.id}:${mapped.flag}`,
+          };
+          await notify(env, now, { userId: order.buyer_id, type: "shipping_exception", ...payload });
+          await notify(env, now, { userId: order.seller_id, type: "shipping_exception", ...payload });
+        },
+      },
+    });
+  } catch (_e) { /* USPS polling is best-effort and no-ops when disabled */ }
 };
 
 const OFFER_TTL = 48 * 3600;
@@ -1231,7 +1265,7 @@ const handleRequest = async (request, env, ctx) => {
     }
 
     if (path === "/api/config" && request.method === "GET") {
-      return json({ show_demo: showDemo(env) });
+      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env) });
     }
     if (path === "/api/sitemap" && request.method === "GET") {
       try {
@@ -1625,6 +1659,11 @@ const handleRequest = async (request, env, ctx) => {
           }
         }
         if (body.return_policy != null) { sets.push("return_policy = ?"); binds.push(parseReturnPolicy(body.return_policy)); }
+        if (body.package_preset != null || body.package_length_in != null || body.package_width_in != null || body.package_height_in != null || body.package_weight_oz != null) {
+          const pack = parsePackageFields(body);
+          sets.push("package_preset = ?", "package_length_in = ?", "package_width_in = ?", "package_height_in = ?", "package_weight_oz = ?");
+          binds.push(pack.package_preset, pack.package_length_in, pack.package_width_in, pack.package_height_in, pack.package_weight_oz);
+        }
         if (Object.prototype.hasOwnProperty.call(body, "min_offer") || Object.prototype.hasOwnProperty.call(body, "min_offer_cents")) {
           if (lot.listing_type !== "fixed") return json({ error: "A minimum offer can only be set on buy-now listings" }, 400);
           sets.push("min_offer_cents = ?");
@@ -1763,6 +1802,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!asDraft && !title) return json({ error: "Title is required" }, 400);
         await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
+        try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
         if (createdLot && !asDraft) await notifySavedSearchMatches(env, now, createdLot);
         return json({ id, status: asDraft ? "draft" : "created", lot: createdLot });
@@ -1792,6 +1832,7 @@ const handleRequest = async (request, env, ctx) => {
           } else if (lot.image_keys) {
             await syncLotImageDims(env, id, lot.image_keys, now);
           }
+          try { await saveLotPackage(env, id, lot); } catch (_e) { /* package columns may not exist yet */ }
           const copy = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
           return json({ id, status: "draft", lot: copy });
         }
@@ -2005,6 +2046,7 @@ const handleRequest = async (request, env, ctx) => {
           } else if (lot.image_keys) {
             await syncLotImageDims(env, id, lot.image_keys, now);
           }
+          try { await saveLotPackage(env, id, lot); } catch (_e) { /* package columns may not exist yet */ }
           const linked = await env.DB.prepare("UPDATE lots SET relisted_to = ? WHERE id = ? AND relisted_to IS NULL").bind(id, lot.id).run();
           if (!linked.meta.changes) {
             await env.DB.prepare("UPDATE lots SET status = 'ended' WHERE id = ? AND status = 'active' AND relisted_from = ?").bind(id, lot.id).run();
@@ -2586,6 +2628,20 @@ const handleRequest = async (request, env, ctx) => {
         }
       }
     }
+    {
+      const lm = path.match(/^\/api\/orders\/([^/]+)\/label$/);
+      if (lm && request.method === "POST") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const order = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(lm[1]).first();
+        if (!order) return json({ error: "Order not found" }, 404);
+        if (order.seller_id !== userId) return json({ error: "Only the seller can print a label" }, 403);
+        const provider = createLabelProvider(env);
+        const result = await provider.createLabel(order);
+        const status = result.disabled ? 409 : (result.error ? 400 : 200);
+        return json(result, status);
+      }
+    }
     if (path === "/api/orders" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ orders: [] });
@@ -2593,7 +2649,7 @@ const handleRequest = async (request, env, ctx) => {
       const where = role === "buyer" ? "o.buyer_id = ?" : role === "seller" ? "o.seller_id = ?" : "(o.buyer_id = ? OR o.seller_id = ?)";
       const binds = role === "buyer" || role === "seller" ? [userId] : [userId, userId];
       const { results } = await env.DB.prepare(`${ORDER_SELECT} WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`).bind(...binds).all();
-      const withRev = await attachOrderItems(env, await attachReviews(env, now, results, userId));
+      const withRev = await attachShipment(env, await attachOrderItems(env, await attachReviews(env, now, results, userId)));
       return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
@@ -2610,7 +2666,7 @@ const handleRequest = async (request, env, ctx) => {
           const action = m[2];
           if (!action) {
             if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-            const [one] = await attachOrderItems(env, await attachReviews(env, now, [order], userId));
+            const [one] = await attachShipment(env, await attachOrderItems(env, await attachReviews(env, now, [order], userId)));
             return json({ order: withRole(one, userId) });
           }
           if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -2623,7 +2679,7 @@ const handleRequest = async (request, env, ctx) => {
             if (!order.checkout_completed_at || !order.ship_line1) return json({ error: "The buyer hasn't completed checkout with a shipping address yet" }, 409);
             const body = await request.json().catch(() => ({}));
             const resolved = resolveTracking(body.tracking_number, body.carrier);
-            result = await env.DB.prepare("UPDATE orders SET status = 'shipped', carrier = ?, tracking_number = ?, shipped_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(resolved.carrier, resolved.tracking_number, now, now, order.id).run();
+            result = await env.DB.prepare("UPDATE orders SET status = 'shipped', carrier = ?, tracking_number = ?, shipped_at = ?, updated_at = ?, usps_next_poll_at = CASE WHEN LOWER(COALESCE(?, '')) = 'usps' THEN ? ELSE usps_next_poll_at END WHERE id = ? AND status = 'pending'").bind(resolved.carrier, resolved.tracking_number, now, now, resolved.carrier, now, order.id).run();
           } else if (action === "pickup") {
             if (!isSeller) return json({ error: "Only the seller can mark an order as picked up" }, 403);
             if (order.shipping_type !== "pickup") return json({ error: "This order is not a local pickup" }, 409);
@@ -2672,7 +2728,7 @@ const handleRequest = async (request, env, ctx) => {
             });
           }
           const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
-          const [one] = await attachOrderItems(env, await attachReviews(env, now, [updated], userId));
+          const [one] = await attachShipment(env, await attachOrderItems(env, await attachReviews(env, now, [updated], userId)));
           return json({ order: withRole(one, userId) });
         } catch (e) {
           return json({ error: e.message }, 400);
