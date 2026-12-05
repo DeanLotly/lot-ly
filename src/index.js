@@ -39,12 +39,12 @@ const injectLotBoot = (html, payload, heroUrl) => {
   const preload = heroUrl
     ? `<link rel="preload" as="image" href="${esc(heroUrl)}" fetchpriority="high" />\n`
     : "";
-  const boot = `${preload}<script type="application/json" id="lot-boot">${json}</script>\n`;
-  html = html.replace("</head>", `${boot}</head>`);
-  if (heroUrl) {
-    const shell = `<style id="item-boot-photo-css">@media (max-width:899px){#item-boot-photo{position:fixed;top:0;left:0;right:0;height:320px;z-index:301;overflow:hidden;background:#f5f5f5;pointer-events:none}#item-boot-photo img{width:100%;height:100%;object-fit:cover;display:block}}@media (min-width:900px){#item-boot-photo{display:none!important}}</style>\n<div id="item-boot-photo" aria-hidden="true"><img src="${esc(heroUrl)}" alt="" width="800" height="800" fetchpriority="high" decoding="async" onerror="this.parentNode.style.display=\'none\'"/></div>\n`;
-    html = html.replace("</body>", `${shell}</body>`);
-  }
+  if (preload) html = html.replace("</head>", `${preload}</head>`);
+  const boot = `<script type="application/json" id="lot-boot">${json}</script>\n`;
+  const shell = heroUrl
+    ? `<style id="item-boot-photo-css">@media (max-width:899px){#item-boot-photo{position:fixed;top:0;left:0;right:0;height:320px;z-index:301;overflow:hidden;background:#f5f5f5;pointer-events:none}#item-boot-photo img{width:100%;height:100%;object-fit:cover;display:block}}@media (min-width:900px){#item-boot-photo{display:none!important}}</style>\n<div id="item-boot-photo" aria-hidden="true"><img src="${esc(heroUrl)}" alt="" width="800" height="800" fetchpriority="high" decoding="async" onerror="this.parentNode.style.display=\'none\'"/></div>\n`
+    : "";
+  html = html.replace("</body>", `${boot}${shell}</body>`);
   return html;
 };
 
