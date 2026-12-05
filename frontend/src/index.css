@@ -1,5 +1,10 @@
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { max-width: 100%; overflow-x: hidden; }
+html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   background: #fafafa;
   color: #111;
 }
+input, select, textarea { font-size: 16px; }
+button, input, select, textarea { max-width: 100%; }
