@@ -26,6 +26,9 @@ crons = ["* * * * *"]
 [vars]
 SHOW_DEMO = "true"
 
+# Addresses that become admins once their email is verified (comma-separated). See src/admin-emails.js.
+ADMIN_EMAILS = "admin@lot-ly.com"
+
 # Email (Feature 14). RESEND_API_KEY and EMAIL_LINK_SECRET are Worker secrets (wrangler secret put), never committed.
 SITE_URL = "https://lot-ly.com"
 # Links in emails (one-click unsubscribe) use the main domain; the old workers.dev address only serves images, old unsubscribe links and the webhook.

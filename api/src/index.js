@@ -49,7 +49,11 @@ import { attachBuyerRecords } from "./buyer-record.js";
 import { shipToFor, sellerMaySeeShipTo } from "./ship-to.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes } from "./e2e-admin.js";
-import { servePublic, isD1Failure } from "./snapshot.js";
+import { servePublic, isD1Failure, clearPublicMemory } from "./snapshot.js";
+import { promoteIfAdminEmail } from "./admin-emails.js";
+import { awayHideSql, vacationTransition, sweepVacations } from "./away.js";
+import { SHIP_FROM_SELECT, shipFromOf, parseShipFrom, sellerShipFromZip, presetWithDefaultZip } from "./ship-from.js";
+import { checkReplyText, replyPublic, canEditReply, shapeReviewReplies } from "./review-replies.js";
 import { isLegacyHost, legacyHostAllows, bodyTooLarge, validImageKey, turnstileEnabled, verifyTurnstile, isQaRequest, TURNSTILE_ERROR } from "./abuse.js";
 import { handleAnalyticsRoutes, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
@@ -102,7 +106,7 @@ const NOTIFY_TYPES = [
   "review_received", "new_follower", "checkout_needed",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
   "order_cancelled", "order_cancel_requested", "order_cancel_declined",
-  "followed_seller_listing", "support_reply", "safety_warning",
+  "followed_seller_listing", "support_reply", "safety_warning", "seller_back", "review_reply",
 ];
 
 const notifyEnabled = async (env, userId, type) => {
@@ -231,8 +235,9 @@ const saveAddressForUser = async (env, userId, address, now, makeDefault) => {
 };
 
 // Feature 44: apply a shipping preset to a set of the seller's listings. Returns { updated: [ids], errors: [{ id, error }] }.
-const applyPresetToLots = async (env, preset, lots, sellerId) => {
+const applyPresetToLots = async (env, presetIn, lots, sellerId) => {
   const updated = [], errors = [];
+  const preset = await presetWithDefaultZip(env, presetIn, sellerId); // a preset with no ZIP ships from the profile default
   for (const lot of lots) {
     const hasBids = lot.listing_type !== "fixed" && ["active", "scheduled", "draft"].includes(lot.status) ? (await lotHasBids(env, lot.id)) > 0 : false;
     const why = presetBlockReason(lot, hasBids);
@@ -672,7 +677,6 @@ const runMaintenance = async (env, now, { hourly = true } = {}) => {
   await remindLateShipments(env, now);
   try { await autoCancelStale(env, now, cancelDeps); } catch (_e) { /* retried next run; columns may not exist yet during rollout */ }
   if (hourly) await pruneEmailData(env, now).catch(() => {});
-  await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
   if (hourly) { try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ } }
   try { await backfillLotImageDims(env, now); } catch (_e) { /* image dims are best-effort */ }
   try {
@@ -1537,9 +1541,9 @@ const attachReviews = async (env, now, orders, userId) => {
   if (!orders.length) return orders;
   const ids = orders.map((o) => o.id);
   const ph = ids.map(() => "?").join(",");
-  const { results } = await env.DB.prepare(`SELECT id, order_id, reviewer_id, reviewee_id, role, rating, rating_item, rating_shipping, rating_comms, body, created_at FROM reviews WHERE order_id IN (${ph})`).bind(...ids).all();
+  const { results } = await env.DB.prepare(`SELECT id, order_id, reviewer_id, reviewee_id, role, rating, rating_item, rating_shipping, rating_comms, body, created_at, reply, reply_at, reply_edited_at, reply_removed_at FROM reviews WHERE order_id IN (${ph})`).bind(...ids).all();
   const byOrder = {};
-  for (const r of results) (byOrder[r.order_id] ||= []).push(r);
+  for (const r of shapeReviewReplies(results)) (byOrder[r.order_id] ||= []).push(r);
   return orders.map((o) => {
     const revs = byOrder[o.id] || [];
     const mine = revs.find((r) => r.reviewer_id === userId) || null;
@@ -1611,7 +1615,7 @@ const listLots = async (env, url, userId = null) => {
   if (!showDemo(env)) {
     where.push("COALESCE(u.is_demo, 0) = 0");
   }
-  if (!sellerId) where.push(`NOT ${awaySql("u")}`);
+  if (!sellerId) where.push(`NOT ${awayHideSql("u")}`);
   if (userId) {
     where.push("l.seller_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND l.seller_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)");
     binds.push(userId, userId);
@@ -1724,6 +1728,8 @@ export default {
       // Feature 43: unpaid checkouts and lapsed second-chance offers, one small indexed query each when nothing is due.
       try { await sweepUnpaidOrders(env, now, { notify, postOrderThreadEvent }); } catch (_e) { /* retried next minute */ }
       try { await sweepSecondChances(env, now, { notify }); } catch (_e) { /* retried next minute */ }
+      // Feature 45: vacations end on their return date and followers hear about it; two small indexed statements when idle.
+      try { await sweepVacations(env, now, { notify }); } catch (_e) { /* retried next minute */ }
       if (minute % 10 !== 0) {
         await closeExpiredAuctions(env, now);
       } else {
@@ -1735,7 +1741,11 @@ export default {
   },
   async fetch(request, env, ctx) {
     try {
-      return await handleRequest(request, env, ctx);
+      const res = await handleRequest(request, env, ctx);
+      // A successful write drops this isolate's short public-read cache, so the next anonymous read of a listing or shop
+      // sees the change (a sale, a bid, a vacation) instead of a copy up to 15 seconds old.
+      if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS" && res && res.status < 400) clearPublicMemory();
+      return res;
     } finally {
       drain(ctx); // background email sends run via ctx.waitUntil, never blocking the response
     }
@@ -1880,7 +1890,7 @@ const handleRequest = async (request, env, ctx) => {
     if (supportRes) return supportRes;
 
     // ---- Feature 34: admin-only seed/cleanup for the e2e regression suite (qa-e2e-*@lot-ly.test only) ----
-    const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession, closeAuctions: closeExpiredAuctions, sweeps: async (e, t) => ({ unpaid: await sweepUnpaidOrders(e, t, { notify, postOrderThreadEvent }), second_chance: await sweepSecondChances(e, t, { notify }) }) } });
+    const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession, closeAuctions: closeExpiredAuctions, sweeps: async (e, t) => ({ unpaid: await sweepUnpaidOrders(e, t, { notify, postOrderThreadEvent }), second_chance: await sweepSecondChances(e, t, { notify }), vacation: await sweepVacations(e, t, { notify }) }) } });
     if (e2eRes) return e2eRes;
     const analyticsRes = await handleAnalyticsRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, ctx, clientIp, cors });
     if (analyticsRes) return analyticsRes;
@@ -1930,7 +1940,7 @@ const handleRequest = async (request, env, ctx) => {
         const { results: lots } = await env.DB.prepare(
           `SELECT l.id, l.title, l.seller_id, l.created_at AS updated_at, u.username AS seller_username, u.name AS seller_name, u.email AS seller_email
            FROM lots l JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND NOT (${awaySql("u")})
+           WHERE l.status = 'active' ${demoSql} AND NOT ${awayHideSql("u")}
            ORDER BY l.created_at DESC LIMIT 5000`
         ).all();
         const seen = new Set();
@@ -2002,6 +2012,7 @@ const handleRequest = async (request, env, ctx) => {
         env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(tok.user_id),
         env.DB.prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'reset' AND used_at IS NULL").bind(now, tok.user_id),
       ]);
+      try { await promoteIfAdminEmail(env, tok.user_id); } catch (_e) { /* admin promotion is best-effort */ }
       const created = await createSession(env, now, tok.user_id, request);
       const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin FROM users WHERE id = ?").bind(tok.user_id).first();
       return json({ ok: true, token: created.token, user: { ...user, email_verified: true } });
@@ -2013,6 +2024,7 @@ const handleRequest = async (request, env, ctx) => {
       if (!tok) return json({ error: "This verification link is invalid or has expired. Sign in and request a new one." }, 400);
       // Only verify if the token's email is still the account email.
       await env.DB.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?").bind(now, tok.user_id, tok.email).run();
+      try { await promoteIfAdminEmail(env, tok.user_id); } catch (_e) { /* admin promotion is best-effort */ }
       return json({ ok: true, email: tok.email });
     }
     if (path === "/api/auth/resend-verification" && request.method === "POST") {
@@ -2138,6 +2150,7 @@ const handleRequest = async (request, env, ctx) => {
           try { await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), user.id).run(); }
           catch (e) { console.error("rehash failed:", e && e.message ? e.message : "error"); }
         }
+        try { if (user.email_verified_at && !user.is_admin && await promoteIfAdminEmail(env, user.id)) user.is_admin = 1; } catch (_e) { /* admin promotion is best-effort */ }
         const created = await createSession(env, now, user.id, request);
         const loginPrefs = await loadFeedPrefs(env, user.id);
         return json({ token: created.token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at, feed_prefs: loginPrefs } });
@@ -2656,7 +2669,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!updated.meta.changes) return json({ error: "Listing could not be updated" }, 409);
         {
           const finalType = String(body.shipping_type || body.shipping_method || lot.shipping_type || "").toLowerCase();
-          if (editPreset && finalType !== "pickup") await applyPresetToLot(env, editPreset, lot.id, userId);
+          if (editPreset && finalType !== "pickup") await applyPresetToLot(env, await presetWithDefaultZip(env, editPreset, userId), lot.id, userId);
           else if (detachEdit || (editPreset && finalType === "pickup")) await detachPreset(env, lot.id, userId);
         }
         if (stockEdit) await env.DB.batch(stockWriteStatements(env, lot.id, stockEdit, await loadVariants(env, lot.id), now));
@@ -2703,7 +2716,7 @@ const handleRequest = async (request, env, ctx) => {
           env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(resolvedSellerId).first(),
           viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, resolvedSellerId).first() : null,
           viewer ? env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer, resolvedSellerId).first() : null,
-          env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.rating_item, r.rating_shipping, r.rating_comms, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
+          env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.rating_item, r.rating_shipping, r.rating_comms, r.body, r.photo_key, r.reply, r.reply_at, r.reply_edited_at, r.reply_removed_at, r.is_demo, r.created_at, u.name AS reviewer_name,
               l.id AS lot_id, l.title AS lot_title, l.image_keys AS lot_image_keys
             FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
             LEFT JOIN orders o ON o.id = r.order_id
@@ -2731,7 +2744,7 @@ const handleRequest = async (request, env, ctx) => {
             bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null,
             ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok), blocked: !!(blockedRow && blockedRow.ok),
           },
-          reviews: reviewPage.results,
+          reviews: shapeReviewReplies(reviewPage.results),
           active_count: counts?.active || 0, sold_count: counts?.sold || 0,
           ...result,
         });
@@ -2807,7 +2820,11 @@ const handleRequest = async (request, env, ctx) => {
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         if (stockIn.touched && (stockIn.stock.dims || stockIn.stock.quantity != null)) await env.DB.batch(stockWriteStatements(env, id, stockIn.stock, [], now));
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
-        if (shipPreset && shippingType !== "pickup") await applyPresetToLot(env, shipPreset, id, sellerId);
+        if (shipPreset && shippingType !== "pickup") await applyPresetToLot(env, await presetWithDefaultZip(env, shipPreset, sellerId), id, sellerId);
+        else if (shippingType !== "pickup") {
+          // Feature 45: no preset, so the listing ships from the seller's profile default (when they set one).
+          try { const z = await sellerShipFromZip(env, sellerId); if (z) await env.DB.prepare("UPDATE lots SET ship_from_zip = ? WHERE id = ? AND ship_from_zip IS NULL").bind(z, id).run(); } catch (_e) { /* column may not exist yet during rollout */ }
+        }
         if (lotRules.touched) {
           await env.DB.prepare("UPDATE lots SET buy_now_cents = ?, auto_accept_cents = ?, auto_decline_cents = ? WHERE id = ?")
             .bind(lotRules.kind === "auction" ? lotRules.buyNow : null, lotRules.kind === "fixed" ? lotRules.accept : null, lotRules.kind === "fixed" ? lotRules.decline : null, id).run();
@@ -2849,6 +2866,7 @@ const handleRequest = async (request, env, ctx) => {
           if (lot.seller_id !== userId) return json({ error: "Only the seller can reserve a listing" }, 403);
           if (lot.listing_type !== "fixed") return json({ error: "Only buy-now listings can be reserved. Auctions are decided by bids." }, 400);
           if (lot.status !== "active") return json({ error: "Only an active listing can be reserved" }, 409);
+          { const away = await awayError(env, userId, now); if (away) return json({ error: "You're in vacation mode, so buyers can't check out. Turn it off before you hold an item for someone.", seller_away: true }, 409); }
           const hours = parseInt(body.hours, 10) || 24;
           if (!RESERVE_HOURS.includes(hours)) return json({ error: "Choose 24 or 48 hours" }, 400);
           let buyerId = body.buyer_id ? String(body.buyer_id) : "";
@@ -3050,17 +3068,17 @@ const handleRequest = async (request, env, ctx) => {
         const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
         const { results: titles } = await env.DB.prepare(
           `SELECT l.id, l.title FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND NOT ${awaySql("u")} AND LOWER(l.title) LIKE LOWER(?) ESCAPE '\\'
+           WHERE l.status = 'active' ${demoSql} AND NOT ${awayHideSql("u")} AND LOWER(l.title) LIKE LOWER(?) ESCAPE '\\'
            ORDER BY l.created_at DESC LIMIT 5`
         ).bind(like).all();
         const { results: brands } = await env.DB.prepare(
           `SELECT DISTINCT l.brand AS brand FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND NOT ${awaySql("u")} AND TRIM(COALESCE(l.brand,'')) != '' AND LOWER(l.brand) LIKE LOWER(?) ESCAPE '\\'
+           WHERE l.status = 'active' ${demoSql} AND NOT ${awayHideSql("u")} AND TRIM(COALESCE(l.brand,'')) != '' AND LOWER(l.brand) LIKE LOWER(?) ESCAPE '\\'
            LIMIT 5`
         ).bind(like).all();
         const { results: cats } = await env.DB.prepare(
           `SELECT DISTINCT l.category AS category FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND NOT ${awaySql("u")} AND TRIM(COALESCE(l.category,'')) != '' AND LOWER(l.category) LIKE LOWER(?) ESCAPE '\\'
+           WHERE l.status = 'active' ${demoSql} AND NOT ${awayHideSql("u")} AND TRIM(COALESCE(l.category,'')) != '' AND LOWER(l.category) LIKE LOWER(?) ESCAPE '\\'
            LIMIT 5`
         ).bind(like).all();
         const suggestions = [];
@@ -4752,7 +4770,7 @@ const handleRequest = async (request, env, ctx) => {
       const binds = roleSql ? [userId, role] : [userId];
       const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get("limit") || "30", 10) || 30));
       const { results } = await env.DB.prepare(`
-        SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.rating_item, r.rating_shipping, r.rating_comms, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
+        SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.rating_item, r.rating_shipping, r.rating_comms, r.body, r.photo_key, r.reply, r.reply_at, r.reply_edited_at, r.reply_removed_at, r.is_demo, r.created_at, u.name AS reviewer_name,
                l.id AS lot_id, l.title AS lot_title, l.image_keys AS lot_image_keys
         FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
         LEFT JOIN orders o ON o.id = r.order_id
@@ -4761,7 +4779,8 @@ const handleRequest = async (request, env, ctx) => {
         ORDER BY r.created_at DESC LIMIT ?
       `).bind(...binds, limit).all();
       const summary = await ratingSummary(env, userId);
-      return json({ reviews: results, ...summary });
+      const shaped = shapeReviewReplies(results);
+      return json({ reviews: shaped, ...summary });
     }
     {
       const rm = path.match(/^\/api\/reviews\/([^/]+)\/(reply|hide|unhide)$/);
@@ -4774,13 +4793,27 @@ const handleRequest = async (request, env, ctx) => {
         if (!review) return json({ error: "Review not found" }, 404);
         if (action === "reply") {
           if (review.reviewee_id !== userId) return json({ error: "Only the seller can reply to this review" }, 403);
-          if (review.reply) return json({ error: "You already replied to this review" }, 409);
+          if (review.role !== "buyer") return json({ error: "You can reply to reviews buyers leave about your shop" }, 400);
+          if (review.hidden_at) return json({ error: "This review is hidden, so it can't be replied to" }, 409);
+          if (review.reply_removed_at) return json({ error: "A moderator removed the reply to this review, so it can't be replaced" }, 403);
+          if (review.reply) return json({ error: canEditReply(review, now) ? "You already replied to this review. You can edit your reply for 7 days." : "You already replied to this review", can_edit: canEditReply(review, now) }, 409);
+          if (!(await rateAllow(env, `reviewreply:user:${userId}`, 20, 3600, now))) return tooMany();
           const body = await request.json().catch(() => ({}));
-          const text = typeof body.reply === "string" ? body.reply.trim() : (typeof body.body === "string" ? body.body.trim() : "");
-          if (!text) return json({ error: "Write a short reply" }, 400);
-          await env.DB.prepare("UPDATE reviews SET reply = ?, reply_at = ? WHERE id = ? AND reply IS NULL").bind(text.slice(0, 1000), now, review.id).run();
+          const checked = checkReplyText(typeof body.reply === "string" ? body.reply : body.body);
+          if (checked.error) return json({ error: checked.error, code: checked.code }, 400);
+          const upd = await env.DB.prepare("UPDATE reviews SET reply = ?, reply_at = ?, reply_edited_at = NULL WHERE id = ? AND reply IS NULL AND reply_removed_at IS NULL").bind(checked.text, now, review.id).run();
+          if (!(upd.meta && upd.meta.changes)) return json({ error: "You already replied to this review" }, 409);
           const fresh = await env.DB.prepare("SELECT * FROM reviews WHERE id = ?").bind(review.id).first();
-          return json({ review: fresh });
+          try {
+            const me = await env.DB.prepare("SELECT id, name, username FROM users WHERE id = ?").bind(userId).first();
+            const handle = me && me.username ? "@" + me.username : (me && me.name) || "The seller";
+            await notify(env, now, {
+              userId: review.reviewer_id, actorId: userId, type: "review_reply",
+              title: `${handle} replied to your review`, body: checked.text.length > 200 ? checked.text.slice(0, 197) + "..." : checked.text,
+              link: shopPath({ id: userId, username: me && me.username }) + "?tab=reviews", entityType: "review", entityId: review.id, eventKey: `review_reply:${review.id}`,
+            });
+          } catch (_e) { /* the notice is best-effort */ }
+          return json({ review: { ...fresh, ...replyPublic(fresh), can_edit: canEditReply(fresh, now) } });
         }
         if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
         if (action === "hide") {
@@ -4791,6 +4824,33 @@ const handleRequest = async (request, env, ctx) => {
         await env.DB.prepare("UPDATE reviews SET hidden_at = NULL, hidden_by = NULL WHERE id = ?").bind(review.id).run();
         await refreshSubRatings(env, review.reviewee_id);
         return json({ ok: true, hidden: false, id: review.id });
+      }
+    }
+    {
+      const re = path.match(/^\/api\/reviews\/([^/]+)\/(reply|remove-reply)$/);
+      if (re && (request.method === "PUT" || request.method === "PATCH" || (re[2] === "remove-reply" && request.method === "POST"))) {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const review = await env.DB.prepare("SELECT * FROM reviews WHERE id = ?").bind(decodeURIComponent(re[1])).first();
+        if (!review) return json({ error: "Review not found" }, 404);
+        if (re[2] === "remove-reply") {
+          if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+          if (!review.reply) return json({ error: "There is no reply to remove" }, 409);
+          const body = await request.json().catch(() => ({}));
+          await env.DB.prepare("UPDATE reviews SET reply = NULL, reply_removed_at = ?, reply_removed_by = ? WHERE id = ?").bind(now, userId, review.id).run();
+          try { await writeAudit(env, now, { adminId: userId, action: "remove_review_reply", targetType: "review", targetId: review.id, note: body && body.note }); } catch (_e) { /* audit is best-effort */ }
+          return json({ ok: true, removed: true, id: review.id });
+        }
+        if (review.reviewee_id !== userId) return json({ error: "Only the seller can edit this reply" }, 403);
+        if (!review.reply || review.reply_removed_at) return json({ error: "There is no reply to edit" }, 409);
+        if (!canEditReply(review, now)) return json({ error: "Replies can be edited for 7 days after they are posted, and that time has passed.", code: "edit_window_closed" }, 409);
+        if (!(await rateAllow(env, `reviewreply:user:${userId}`, 20, 3600, now))) return tooMany();
+        const body = await request.json().catch(() => ({}));
+        const checked = checkReplyText(typeof body.reply === "string" ? body.reply : body.body);
+        if (checked.error) return json({ error: checked.error, code: checked.code }, 400);
+        if (checked.text !== review.reply) await env.DB.prepare("UPDATE reviews SET reply = ?, reply_edited_at = ? WHERE id = ? AND reply IS NOT NULL AND reply_removed_at IS NULL").bind(checked.text, now, review.id).run();
+        const fresh = await env.DB.prepare("SELECT * FROM reviews WHERE id = ?").bind(review.id).first();
+        return json({ review: { ...fresh, ...replyPublic(fresh), can_edit: canEditReply(fresh, now) } });
       }
     }
     if (path === "/api/follows" && request.method === "POST") {
@@ -5634,6 +5694,8 @@ const handleRequest = async (request, env, ctx) => {
         vacation_active: isAwayRow(u, now),
         vacation_until: u.vacation_until || null,
         vacation_message: u.vacation_message || "",
+        vacation_hide: Number(u.vacation_hide) === 1,
+        ship_from: shipFromOf(u),
         max_bundle_items: BUNDLE_MAX_ITEMS,
         avatar_key: u.avatar_key || null,
         shop_city: u.shop_city || "",
@@ -5644,7 +5706,7 @@ const handleRequest = async (request, env, ctx) => {
         requirements: requirementsOf(u),
       });
       if (request.method === "GET") {
-        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?").bind(userId).first();
+        const u = await env.DB.prepare(`SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, vacation_hide, ${SHIP_FROM_SELECT}, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?`).bind(userId).first();
         if (!u) return json({ error: "User not found" }, 404);
         const live = await liveAuctionsOf(env, userId, now);
         return json({ settings: shape(u), live_auctions: live });
@@ -5653,6 +5715,7 @@ const handleRequest = async (request, env, ctx) => {
         const body = await request.json().catch(() => ({}));
         const sets = [];
         const binds = [];
+        const cur = await env.DB.prepare(`SELECT name, vacation_mode, vacation_until, vacation_started_at, ${SHIP_FROM_SELECT} FROM users WHERE id = ?`).bind(userId).first() || {};
         if (Object.prototype.hasOwnProperty.call(body, "bundle_tiers")) {
           const r = parseBundleTiers(body.bundle_tiers);
           if (r.error) return json({ error: r.error }, 400);
@@ -5670,8 +5733,7 @@ const handleRequest = async (request, env, ctx) => {
         if (Object.prototype.hasOwnProperty.call(body, "vacation_mode")) {
           const turningOn = !!body.vacation_mode;
           if (turningOn) {
-            const current = await env.DB.prepare("SELECT vacation_mode, vacation_until FROM users WHERE id = ?").bind(userId).first();
-            const alreadyAway = isAwayRow(current, now);
+            const alreadyAway = isAwayRow(cur, now);
             if (!alreadyAway && !body.confirm_live_auctions) {
               const live = await liveAuctionsOf(env, userId, now);
               if (live.count > 0) {
@@ -5702,6 +5764,12 @@ const handleRequest = async (request, env, ctx) => {
         if (Object.prototype.hasOwnProperty.call(body, "vacation_message")) {
           sets.push("vacation_message = ?"); binds.push(String(body.vacation_message || "").trim().slice(0, 500) || null);
         }
+        for (const [col, val] of vacationTransition(cur, body, now)) { sets.push(col + " = ?"); binds.push(val); }
+        if (Object.prototype.hasOwnProperty.call(body, "ship_from")) {
+          const sf = parseShipFrom(body.ship_from, cur, cur.name);
+          if (sf.error) return json({ error: sf.error, field: sf.field }, 400);
+          for (const [col, val] of sf.sets) { sets.push(col + " = ?"); binds.push(val); }
+        }
         { const rq = parseRequirements(body); if (rq.error) return json({ error: rq.error }, 400); for (const [col, val] of rq.sets) { sets.push(col + " = ?"); binds.push(val); } }
         const shop = sanitizeShopFields(body);
         if (shop.error) return json({ error: shop.error }, 400);
@@ -5710,7 +5778,7 @@ const handleRequest = async (request, env, ctx) => {
         }
         if (!sets.length) return json({ error: "No changes" }, 400);
         await env.DB.prepare("UPDATE users SET " + sets.join(", ") + " WHERE id = ?").bind(...binds, userId).run();
-        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?").bind(userId).first();
+        const u = await env.DB.prepare(`SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, vacation_hide, ${SHIP_FROM_SELECT}, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns, req_unpaid_block, req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?`).bind(userId).first();
         const live = await liveAuctionsOf(env, userId, now);
         return json({ settings: shape(u), live_auctions: live });
       } catch (e) {
