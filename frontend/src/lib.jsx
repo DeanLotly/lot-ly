@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, usesMaterial, CATALOG_BRANDS, splitFilter, joinFilter, normalizeCondition } from './catalog.js'
 import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unavailableCopy, isUnavailableLot, matchesItemParam } from '../../shared/seo.js'
 import { memberSinceLabel } from '../../shared/shop.js'
@@ -1582,6 +1583,18 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
   )
 
   return (
+    <>
+    {!desktop && typeof document !== 'undefined' && createPortal(
+      <div data-item-boot-controls="1">
+        <button type="button" onClick={onClose} aria-label="Close" style={{ position: 'fixed', top: 12, right: 12, zIndex: 302, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
+        <button type="button" onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'fixed', top: 12, left: 12, zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
+        {photoCount > 1 ? <>
+          <button type="button" onClick={prev} aria-label="Previous photo" style={{ position: 'fixed', left: 10, top: 160, transform: 'translateY(-50%)', zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>‹</button>
+          <button type="button" onClick={next} aria-label="Next photo" style={{ position: 'fixed', right: 10, top: 160, transform: 'translateY(-50%)', zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>›</button>
+        </> : null}
+      </div>,
+      document.body
+    )}
     <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'flex-start', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }} onClick={onClose} onWheel={e => { if (e.target === e.currentTarget) e.preventDefault() }}>
       <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desktop ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', display: 'flex', flexDirection: 'column', overflow: 'hidden', overscrollBehavior: 'contain' }} onClick={e => e.stopPropagation()}>
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
@@ -1596,6 +1609,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
         </div>
       </div>
     </div>
+    </>
   )
 }
 
