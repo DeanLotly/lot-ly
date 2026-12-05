@@ -216,7 +216,7 @@ test("a successful write clears the in-isolate public cache, so the next anonymo
   assert.equal((await (await read()).json()).lot.status, "sold");
   assert.equal(calls, 2);
   const src = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
-  assert.match(src, /clearPublicMemory\(\);\s*return res;/);
+  assert.match(src, /bumpCacheVersion\(env\); else clearPublicMemory\(\);\s*\}\s*return res;/); // Feature 46: public writes also bump the shared version
 });
 
 test("bundle checkout shares the single-item address path (validation, saved id, save + default)", () => {

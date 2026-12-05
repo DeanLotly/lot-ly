@@ -239,7 +239,7 @@ test("track record: completed purchases, member since, and 'no unpaid' only when
   people(raw);
   const recs = await buyerRecords(env, ["a", "b", "c", "ghost", null]);
   assert.deepEqual(recs.get("a"), { completed_purchases: 2, member_since: NOW - 100 * DAY, no_unpaid: true });
-  assert.deepEqual(recs.get("b"), { completed_purchases: 0, member_since: NOW - 5 * DAY, no_unpaid: true });
+  assert.deepEqual(recs.get("b"), { completed_purchases: 0, member_since: NOW - 5 * DAY, no_unpaid: true, email_unverified: true }); // Feature 46: b never verified their email; the flag is only present when true
   // c has a strike (even an old one): purchases and member-since show, the unpaid line is simply absent, and no strike data leaks.
   assert.deepEqual(recs.get("c"), { completed_purchases: 1, member_since: NOW - 30 * DAY });
   assert.ok(!JSON.stringify(recs.get("c")).match(/strike|unpaid/i));

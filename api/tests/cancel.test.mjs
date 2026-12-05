@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { freshPaymentsDb } from "./helpers/d1-shim.mjs";
 import { cancelAndRefund, announceCancellation, autoCancelStale } from "../src/cancel.js";
 import {
-  cancelState, CANCEL_GRACE_SEC, shipByOf, autoCancelAtOf, isValidCancelReason, cancelReasonLabel, cleanCancelNote, cancelledSummary,
+  cancelState, CANCEL_GRACE_SEC, shipByOf, pausedSecondsOf, autoCancelAtOf, isValidCancelReason, cancelReasonLabel, cleanCancelNote, cancelledSummary,
   SELLER_CANCEL_REASONS, BUYER_CANCEL_REASONS,
 } from "../../shared/cancel.js";
 import { orderThreadBody } from "../src/thread.js";
@@ -95,6 +95,9 @@ const setup = () => {
   const { raw, DB } = freshPaymentsDb();
   raw.exec(readFileSync(new URL("../migrations/0036_order_cancellation.sql", import.meta.url), "utf8"));
   raw.exec("ALTER TABLE lots ADD COLUMN handling_days INTEGER; ALTER TABLE orders ADD COLUMN usps_accepted_at INTEGER;");
+  // Feature 46: the pause clock reads the seller's vacation columns; migration 0044 adds orders.handling_paused_seconds.
+  raw.exec("ALTER TABLE users ADD COLUMN vacation_mode INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN vacation_until INTEGER; ALTER TABLE users ADD COLUMN vacation_started_at INTEGER;");
+  raw.exec(readFileSync(new URL("../migrations/0044_autoreply_combined_shipping_cache_version.sql", import.meta.url), "utf8"));
   raw.exec("CREATE TABLE claims (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, status TEXT NOT NULL)");
   raw.prepare("INSERT INTO users (id, email, name, balance) VALUES ('buyer1','b@x.test','Buyer', 500), ('seller1','s@x.test','Seller', 0)").run();
   const notes = [], threads = [];
@@ -198,4 +201,32 @@ test("autoCancelStale only cancels unshipped, non-pickup orders well past handli
   assert.equal(raw.prepare("SELECT cancel_by FROM orders WHERE id = 'stale'").get().cancel_by, "system");
   assert.equal(notes.length, 4); // buyer + seller for each
   assert.equal(await autoCancelStale(env, NOW + 60, deps), 0);
+});
+
+// ---- Feature 46: the handling clock stops while the seller is away
+
+test("autoCancelStale leaves an away seller's orders alone, and the pause shifts ship-by once they are back", async () => {
+  const { raw, env, deps, add } = setup();
+  add("stale", { checkout: NOW - 20 * DAY });
+  raw.prepare("UPDATE users SET vacation_mode = 1, vacation_until = ?, vacation_started_at = ? WHERE id = 'seller1'").run(NOW + 5 * DAY, NOW - 10 * DAY);
+  assert.equal(await autoCancelStale(env, NOW, deps), 0, "away: nothing cancels itself");
+  raw.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE id = 'seller1'").run();
+  raw.prepare("UPDATE orders SET handling_paused_seconds = ? WHERE id = 'stale'").run(15 * DAY);
+  assert.equal(await autoCancelStale(env, NOW, deps), 0, "15 banked days push the cut-off to checkout + 7d + 15d, two days from now");
+  assert.equal(await autoCancelStale(env, NOW + 3 * DAY, deps), 1, "and it still cancels once the extended time has passed");
+});
+
+test("pausedSecondsOf / shipByOf / cancelState: banked time plus the time so far while away; buyers can't cancel for lateness mid-trip", () => {
+  const o = { status: "pending", shipping_type: "ship", checkout_completed_at: NOW - 6 * DAY, handling_days: 3 };
+  assert.equal(shipByOf(o, NOW), NOW - 6 * DAY + 3 * DAY);
+  assert.equal(cancelState(o, "buyer", NOW).late, true, "plain late order");
+  const banked = { ...o, handling_paused_seconds: 5 * DAY };
+  assert.equal(shipByOf(banked, NOW), NOW - 6 * DAY + 3 * DAY + 5 * DAY);
+  assert.equal(cancelState(banked, "buyer", NOW).late, false, "banked away time means it is not late yet");
+  const away = { ...o, seller_away: true, seller_away_since: NOW - 4 * DAY };
+  assert.equal(pausedSecondsOf(away, NOW), 4 * DAY);
+  assert.equal(shipByOf(away, NOW), NOW - 6 * DAY + 3 * DAY + 4 * DAY);
+  const early = { ...o, checkout_completed_at: NOW - 2 * DAY, seller_away: true, seller_away_since: NOW - 5 * DAY };
+  assert.equal(pausedSecondsOf(early, NOW), 2 * DAY, "the clock only stops from checkout when the order was placed mid-trip");
+  assert.equal(cancelState(early, "buyer", NOW).late, false);
 });
