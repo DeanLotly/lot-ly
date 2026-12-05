@@ -547,7 +547,7 @@ export default function App() {
       .then(r => r.json())
       .then(d => {
         if (d.lot) {
-          setSelected(d.lot)
+          setSelected(d.bid_history ? { ...d.lot, bid_history: d.bid_history } : d.lot)
           setSimilarLots(d.similar || [])
           setMoreFromSeller(d.more_from_seller || [])
           setLikerOffer(d.liker_offer || null)
@@ -856,7 +856,7 @@ export default function App() {
     setToast(data.error || (data.extended ? okMsg + ' · Time extended' : okMsg))
     setTimeout(() => setToast(''), 3200)
     if (!data.error) {
-      apiFetch('/api/lots/' + encodeURIComponent(lotId), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.lot) setSelected(d.lot) }).catch(() => {})
+      apiFetch('/api/lots/' + encodeURIComponent(lotId), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.lot) setSelected(d.bid_history ? { ...d.lot, bid_history: d.bid_history } : d.lot) }).catch(() => {})
       loadLots({ append: false })
     }
   }

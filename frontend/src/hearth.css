@@ -901,8 +901,11 @@
   [data-theme="hearth"] .pwa-hint { left: auto; right: 24px; width: 360px; }
 }
 
-[data-theme="hearth"] .lot-badge.is-winning {
-  background: var(--price) !important;
+[data-theme="hearth"] .lot-badge.is-winning,
+[data-theme="hearth"] .lot-badge.is-outbid {
+  position: static;
+  top: auto;
+  left: auto;
   border-radius: 999px !important;
   clip-path: none;
   text-transform: none;
@@ -910,14 +913,11 @@
   font-size: 10px;
   padding: 4px 10px !important;
 }
-[data-theme="hearth"] .lot-badge.is-outbid {
-  background: var(--accent) !important;
-  border-radius: 999px !important;
-  clip-path: none;
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 10px;
-  padding: 4px 10px !important;
+[data-theme="hearth"] .lot-badge.is-winning { background: var(--price) !important; }
+[data-theme="hearth"] .lot-badge.is-outbid { background: var(--accent) !important; }
+[data-theme="hearth"] .lot-photo .lot-badge.is-winning,
+[data-theme="hearth"] .lot-photo .lot-badge.is-outbid {
+  position: relative;
 }
 [data-theme="hearth"] .reserve-flag { color: var(--muted); font-weight: 600; }
 [data-theme="hearth"] .reserve-flag.is-met { color: var(--price); }

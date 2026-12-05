@@ -781,6 +781,9 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
   const [bidHistory, setBidHistory] = useState([])
   useEffect(() => { setIdx(0); setLiveLot(null); setBidHistory([]); setAmount('') }, [lot && lot.id])
   useEffect(() => {
+    if (lot && Array.isArray(lot.bid_history) && lot.bid_history.length) setBidHistory(lot.bid_history)
+  }, [lot && lot.id, lot && Array.isArray(lot.bid_history) && lot.bid_history.length])
+  useEffect(() => {
     if (!lot || photoCount < 2) return
     const onKey = (e) => {
       const t = e.target && e.target.tagName
@@ -806,7 +809,7 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
         const d = await res.json()
         if (!cancelled && d.lot) {
           setLiveLot(d.lot)
-          if (d.bid_history) setBidHistory(d.bid_history)
+          if (Array.isArray(d.bid_history)) setBidHistory(d.bid_history)
         }
       } catch { /* keep last */ }
       if (!cancelled) {
@@ -852,6 +855,7 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
       {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
       <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
       <button onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
+      {item.my_bid_state ? <div className="lot-photo" style={{ position: 'absolute', top: 14, left: 56 }}><BidStateBadge lot={item} /></div> : null}
       {list.length > 1 && (
         <>
           <button onClick={prev} aria-label="Previous photo" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>‹</button>
