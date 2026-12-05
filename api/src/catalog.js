@@ -140,7 +140,8 @@ export const lotMatchesFilters = (lot, filters) => {
   }
 
   const sizes = splitFilter(f.size);
-  if (sizes.length && !sizes.some((s) => eqInsensitive(lot.size, s))) return false;
+  // Feature 41: a listing with a Size variation matches any size it still has in stock (lot.variant_sizes).
+  if (sizes.length && !sizes.some((s) => eqInsensitive(lot.size, s) || (Array.isArray(lot.variant_sizes) && lot.variant_sizes.some((v) => eqInsensitive(v, s))))) return false;
 
   const colors = splitFilter(f.color);
   if (colors.length && !colors.some((s) => eqInsensitive(lot.color, s))) return false;

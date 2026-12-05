@@ -39,16 +39,25 @@ export function offerThreadBody(action, { amount, title, previousAmount, itemCou
   return `Offer update on ${item}: ${price}.`;
 }
 
+/** Feature 41: " Item: Size: M · Colour: Blue × 2." for orders out of a stocked listing; "" otherwise. */
+export function orderLineText(order = {}) {
+  const qty = Number(order.quantity) || 1;
+  const label = order.variant_label || "";
+  if (!label && qty <= 1) return "";
+  const line = label ? (qty > 1 ? `${label} × ${qty}` : label) : `Quantity ${qty}`;
+  return ` Item: ${line}.`;
+}
+
 export function orderThreadBody(event, order = {}) {
   const tracking = [order.carrier, order.tracking_number].filter(Boolean).join(" ");
   switch (event) {
     case "paid":
-      return "Order paid. The seller can ship now.";
+      return "Order paid. The seller can ship now." + orderLineText(order);
     case "placed": {
       const bundle = Number(order.item_count) > 1 ? ` This is a bundle of ${order.item_count} items.` : "";
       return (order.status === "pending"
         ? "Order paid. The seller can ship now."
-        : "Order placed. Complete checkout so the seller can ship.") + bundle;
+        : "Order placed. Complete checkout so the seller can ship.") + bundle + (Number(order.item_count) > 1 ? "" : orderLineText(order));
     }
     case "shipped":
       return tracking ? `The seller shipped this order (${tracking}).` : "The seller shipped this order.";
@@ -146,6 +155,13 @@ export async function postOfferThreadMessage(env, now, {
 export async function postOrderThreadEvent(env, now, order, event) {
   if (!order || !order.buyer_id || !order.seller_id) return false;
   const lotId = order.lot_id;
+  if ((event === "paid" || event === "placed") && order.variant_label === undefined && order.quantity === undefined && order.id && Number(order.item_count || 1) <= 1) {
+    // Feature 41: callers that only have the order row (e.g. the payment webhook) still get the variant and quantity.
+    try {
+      const line = await env.DB.prepare("SELECT variant_label, quantity FROM order_items WHERE order_id = ? AND stock_line = 1 LIMIT 1").bind(order.id).first();
+      if (line) order = { ...order, variant_label: line.variant_label, quantity: line.quantity };
+    } catch (_e) { /* columns arrive with migration 0039 */ }
+  }
   const body = orderThreadBody(event, order);
   // Actor is implied by the event; the other party is the recipient.
   const sellerActs = ["shipped", "picked_up", "return_accepted", "return_declined", "return_refunded", "cancel_declined"];

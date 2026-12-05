@@ -149,6 +149,14 @@ export const publicizeLot = (lot, viewerId, nowSecs) => {
     out.my_bid_state = null;
   }
   if (out.my_max == null || !viewerId) delete out.my_max;
+  // Feature 41: stocked listings (quantity / variations).
+  if (typeof out.variant_dims === "string") {
+    try { const d = JSON.parse(out.variant_dims); out.variant_dims = Array.isArray(d) && d.length ? d : null; } catch (_e) { out.variant_dims = null; }
+  }
+  if (out.quantity !== undefined) {
+    out.stocked = out.quantity != null;
+    out.sold_out = out.quantity != null && out.status === "sold";
+  }
   if (isAuction) {
     out.min_bid = minNextBid({ ...lot, has_bids: (Number(lot.bid_count) || 0) > 0 || !!lot.leading_bidder_id });
     out.bid_increment = bidIncrement(Number(out.current_bid) || Number(out.starting_bid) || 0);

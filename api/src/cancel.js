@@ -46,6 +46,8 @@ export const announceCancellation = async (env, now, order, { by, reason, note, 
   const what = order.title || "An order";
   const why = reason ? cancelReasonLabel(reason) : "";
   const withNote = (s) => (note ? `${s} Note: ${cleanCancelNote(note)}` : s);
+  // Feature 41: a stocked order is restocked automatically (migration 0039 trigger), so there is nothing to relist.
+  const after = order.stock_line ? "The stock was put back on your listing." : "You can relist the item.";
   const refundWhere = order.payment_method === "stripe" ? "to your card" : "to your balance";
   const base = { type: "order_cancelled", link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_cancelled:${order.id}` };
   if (by !== "buyer") {
@@ -60,8 +62,8 @@ export const announceCancellation = async (env, now, order, { by, reason, note, 
       ...base, userId: order.seller_id, actorId,
       title: "An order was cancelled",
       body: withNote(by === "system"
-        ? `${what} was cancelled because it wasn't shipped in time. The buyer was refunded. You can relist the item.`
-        : `The buyer cancelled ${what}${why ? ` (${why})` : ""}. You can relist the item.`),
+        ? `${what} was cancelled because it wasn't shipped in time. The buyer was refunded. ${after}`
+        : `The buyer cancelled ${what}${why ? ` (${why})` : ""}. ${after}`),
     });
   }
   await deps.postOrderThreadEvent(env, now, { ...order, cancel_by: by }, "cancelled");
