@@ -1015,14 +1015,15 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   }
   if (err) return <div style={{ padding: 24, color: '#888' }}>{err}</div>
   if (!data || !seller) return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px' }} aria-busy="true" aria-label="Loading shop">
+    <div key="shop-loading" style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px' }} aria-busy="true" aria-label="Loading shop">
       <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
         <div className="shop-header-main" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flex: '1 1 280px', minWidth: 0 }}>
           <div style={{ width: 88, height: 88, borderRadius: '50%', background: '#efe6d0', flexShrink: 0 }} />
           <div style={{ flex: '1 1 auto', minWidth: 0 }}>
-            <div style={{ height: 28, width: '40%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
-            <div style={{ height: 16, width: '24%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
-            <div style={{ height: 16, width: '70%', background: '#f0ebe6', borderRadius: 8 }} />
+            {/* Row heights mirror the loaded header (name 31px, handle 19px, meta 40px) so the text does not move when data arrives. */}
+            <div style={{ height: 31.2 }}><div style={{ height: 24, width: '40%', background: '#f0ebe6', borderRadius: 8 }} /></div>
+            <div style={{ height: 19, marginTop: 2 }}><div style={{ height: 14, width: '24%', background: '#f0ebe6', borderRadius: 7 }} /></div>
+            <div style={{ height: 40, marginTop: 8 }}><div style={{ height: 14, width: '70%', background: '#f0ebe6', borderRadius: 7 }} /></div>
           </div>
         </div>
         <div className="shop-header-actions" style={{ flex: '1 1 100%', height: 44 }} />
@@ -1073,7 +1074,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
     seller.response_time ? 'Replies ' + seller.response_time : null,
   ].filter(Boolean)
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px', marginBottom: inBundleMode ? 200 : undefined }}>
+    <div key="shop-loaded" style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px', marginBottom: inBundleMode ? 200 : undefined }}>
       <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
         <div className="shop-header-main" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flex: '1 1 280px', minWidth: 0 }}>
         <div style={{ width: 88, height: 88, borderRadius: '50%', overflow: 'hidden', background: '#efe6d0', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, fontWeight: 700, color: '#6b4f2a' }}>
