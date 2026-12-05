@@ -33,7 +33,7 @@ test('auction: proxy bid, outbid and quick-bid', { quick: true }, async (t) => {
   // Wait for the quick-bid buttons to reflect the refreshed minimum before tapping the third step.
   const fresh = await getLot(lotId, b.token)
   const want = '$' + ((fresh.min_bid + 2 * (fresh.bid_increment || 100)) / 100).toFixed(2)
-  await pb.locator('.bid-quick-btn').nth(2).filter({ hasText: want }).waitFor({ timeout: 15000 })
+  await pb.locator('.bid-quick-btn').nth(2).filter({ hasText: want }).waitFor({ timeout: 15000 }).catch(async (e) => { throw new Error(`quick buttons never showed ${want} (min_bid ${fresh.min_bid}, increment ${fresh.bid_increment}); buttons: ${JSON.stringify(await pb.locator('.bid-quick-btn').allInnerTexts())}`) })
   await pb.locator('.bid-quick-btn').nth(2).click()
   await until(() => getLot(lotId, b.token), (l) => l.my_bid_state === 'winning', { what: 'B winning after quick bid' })
   lot = await getLot(lotId, a.token)

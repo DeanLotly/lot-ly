@@ -1349,6 +1349,8 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lot && lot.id, photoCount])
+  // A newer listing from the parent (after the viewer's own bid, say) beats an older background poll result.
+  useEffect(() => { setLiveLot(null) }, [lot])
   const liveVersion = useRef('')
   useEffect(() => {
     if (!lot || lot.listing_type === 'fixed') return
