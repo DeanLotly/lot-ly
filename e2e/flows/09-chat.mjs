@@ -30,7 +30,8 @@ test('chat with a photo and the safety banner', { quick: true, quickMobile: true
   await box.fill('Just venmo me at @qa-person or text 503-555-0142 and skip the site fees')
   await bp.getByText(/Please keep payment and contact on Lot-ly/).waitFor({ timeout: 15000 })
   await bp.getByRole('button', { name: 'Send', exact: true }).last().click()
-  await bp.locator('.msg-bubble', { hasText: 'venmo me' }).waitFor({ timeout: 20000 })
+  await bp.locator('.msg-bubble', { hasText: 'venmo me' }).first().waitFor({ timeout: 20000 })
+  eq(await bp.locator('.msg-bubble', { hasText: 'venmo me' }).count(), 1, 'off-platform warning message appears once, not twice')
 
   const convs = await until(() => call('/api/conversations', { token: seller.token }).then((r) => r.data.conversations || []), (c) => c.length > 0, { what: 'conversation for seller' })
   ok(convs.length >= 1)

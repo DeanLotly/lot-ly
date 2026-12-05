@@ -1499,7 +1499,12 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
       if (d.error) setError(d.error)
       else {
         if (preset == null) setText('')
-        setData(prev => prev ? { ...prev, messages: [...prev.messages, d.message] } : prev)
+        // A poll can return the new message before this append runs; skip if it's already in the list.
+        setData(prev => {
+          if (!prev || !d.message) return prev
+          if (d.message.id && prev.messages.some((m) => m.id === d.message.id)) return prev
+          return { ...prev, messages: [...prev.messages, d.message] }
+        })
         onChanged && onChanged()
       }
     } catch { setError('Could not send message') }
