@@ -34,6 +34,8 @@ export function offerThreadBody(action, { amount, title, previousAmount, itemCou
     return `Counter-offer of ${price} on ${item}${prev}.`;
   }
   if (action === "auto_declined") return `Offer of ${price} on ${item} was below the seller's minimum and was declined.`;
+  if (action === "auto_accepted") return `Offer of ${price} on ${item} was accepted automatically.`;
+  if (action === "auto_declined_rule") return `Offer of ${price} on ${item} was declined automatically. The seller can't accept that price right now.`;
   return `Offer update on ${item}: ${price}.`;
 }
 

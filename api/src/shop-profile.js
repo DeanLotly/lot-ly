@@ -1,5 +1,6 @@
 import { lastActiveLabel, responseTimeLabel, median, cityOnly, memberSinceLabel } from "../../shared/shop.js";
 import { itemPath, shopPath } from "../../shared/seo.js";
+import { cancelRateSummary, SELLER_FAULT_SQL, CANCEL_RATE_DAYS } from "../../shared/cancel.js";
 
 export { lastActiveLabel, responseTimeLabel, median, cityOnly, memberSinceLabel };
 
@@ -38,16 +39,35 @@ export const sellerResponseMedian = async (env, sellerId, now) => {
   }
 };
 
+/**
+ * Feature 39: seller-fault cancellations over the last 90 days, as a share of the orders that were checked out in that
+ * window. One indexed read (orders by seller, newest first). Shown only from 5 orders (see cancelRateSummary).
+ */
+export const sellerCancelRate = async (env, sellerId, now) => {
+  try {
+    const since = now - CANCEL_RATE_DAYS * 86400;
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN ${SELLER_FAULT_SQL} THEN 1 ELSE 0 END), 0) AS c
+         FROM orders WHERE seller_id = ? AND created_at >= ? AND status NOT IN ('awaiting_checkout', 'awaiting_payment')`
+    ).bind(sellerId, since).first();
+    return cancelRateSummary(row && row.n, row && row.c);
+  } catch (_e) {
+    return cancelRateSummary(0, 0);
+  }
+};
+
 export const shopStats = async (env, sellerId, now) => {
-  const [lastAt, medianSecs] = await Promise.all([
+  const [lastAt, medianSecs, cancellation] = await Promise.all([
     sellerLastActiveAt(env, sellerId),
     sellerResponseMedian(env, sellerId, now),
+    sellerCancelRate(env, sellerId, now),
   ]);
   return {
     last_active_at: lastAt,
     last_active: lastActiveLabel(lastAt, now),
     response_seconds: medianSecs,
     response_time: responseTimeLabel(medianSecs),
+    cancellation,
     member_since_label: null, // filled by caller with created_at
   };
 };

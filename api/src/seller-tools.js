@@ -1,4 +1,5 @@
 import { saveLotPackage } from "./shipping.js";
+import { parseBuyNow, parseOfferRules } from "../../shared/negotiate.js";
 
 export const BULK_LIMIT = 50;
 export const MAX_AUTO_RELIST = 10;
@@ -230,6 +231,20 @@ export const insertListingCopy = async (env, now, lot, opts = {}) => {
     }
   } catch (_e) { /* dims are optional */ }
   try { await saveLotPackage(env, id, lot); } catch (_e) { /* package columns may not exist yet */ }
+  // Feature 39: a copy or relist keeps the Buy It Now price / private offer thresholds that still fit its price.
+  try {
+    let buyNow = null; let accept = null; let decline = null;
+    if (listingType === "fixed") {
+      const r = parseOfferRules(lot.auto_accept_cents, lot.auto_decline_cents, starting);
+      if (!r.error) { accept = r.accept; decline = r.decline; }
+    } else if (lot.buy_now_cents) {
+      const r = parseBuyNow(lot.buy_now_cents, { startingBid: starting, reserve });
+      if (!r.error) buyNow = r.value;
+    }
+    if (buyNow || accept || decline) {
+      await env.DB.prepare("UPDATE lots SET buy_now_cents = ?, auto_accept_cents = ?, auto_decline_cents = ? WHERE id = ?").bind(buyNow, accept, decline, id).run();
+    }
+  } catch (_e) { /* columns may not exist yet during rollout */ }
   return id;
 };
 

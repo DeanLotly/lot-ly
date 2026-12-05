@@ -1,6 +1,8 @@
 // Feature 24: eBay-style proxy bidding, increments, anti-snipe, and public auction views.
 // Amounts are integer cents. Max bids stay in auction_maxes and are never written to public bid history.
 
+import { buyNowAvailable } from "../../shared/negotiate.js";
+
 export const SNIPE_WINDOW_SECS = 120;
 export const SNIPE_EXTEND_SECS = 120;
 export const SNIPE_CAP_SECS = 30 * 60;
@@ -105,7 +107,7 @@ export const snipeExtension = ({ now, endsAt, originalEndsAt, extensionSeconds }
   return { endsAt: next, extensionSeconds: next - original };
 };
 
-export const publicizeLot = (lot, viewerId) => {
+export const publicizeLot = (lot, viewerId, nowSecs) => {
   if (!lot) return lot;
   const out = { ...lot };
   const isAuction = out.listing_type !== "fixed";
@@ -122,10 +124,22 @@ export const publicizeLot = (lot, viewerId) => {
   } else {
     out.reserve_met = null;
   }
+  if (isAuction) {
+    // Feature 39: Buy It Now is public while it is on offer; the seller always sees what they set.
+    const nowT = nowSecs != null ? nowSecs : Math.floor(Date.now() / 1000);
+    out.buy_now_available = buyNowAvailable({ ...lot, listing_type: lot.listing_type || "auction" }, nowT);
+    if (!out.buy_now_available && !isSeller) out.buy_now_cents = null;
+  } else {
+    out.buy_now_cents = null;
+    out.buy_now_available = false;
+  }
   if (!isSeller) {
     delete out.reserve_price;
     delete out.auto_relist_max;
     delete out.auto_relist_count;
+    // Offer thresholds are private to the seller.
+    delete out.auto_accept_cents;
+    delete out.auto_decline_cents;
   }
   const leader = out.leading_bidder_id || null;
   delete out.leading_bidder_id;
