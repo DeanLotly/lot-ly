@@ -1141,7 +1141,7 @@ export default function App() {
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
         <div className="page-main">
-        {isInfoRoute(route.name) && <Suspense fallback={<Fallback />}><HelpPages page={route.name} path={(loc.split('?')[0] || '/')} onGo={go} user={user} /></Suspense>}
+        {isInfoRoute(route.name) && <Suspense fallback={<div style={{ minHeight: 920 }}><Fallback /></div>}><div style={{ minHeight: 920 }}><HelpPages page={route.name} path={(loc.split('?')[0] || '/')} onGo={go} user={user} /></div></Suspense>}
         {user && !!user.suspended && (
           <div style={{ margin: '0 0 12px', padding: '12px 14px', background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
             This account is suspended{user.suspend_reason ? ': ' + user.suspend_reason : '.'}
