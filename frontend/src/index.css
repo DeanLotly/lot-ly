@@ -1,23 +1,42 @@
 *, *::before, *::after { box-sizing: border-box; }
+
+/* Page backgrounds are full-bleed, including the scrollbar gutter.
+   Only .page-shell constrains inner content to ~1240px. */
 html {
   -webkit-text-size-adjust: 100%;
-  scrollbar-gutter: stable;
+  background: #faf9f7;
 }
-html, body, #root { max-width: 100%; overflow-x: hidden; }
+html, body, #root {
+  max-width: 100%;
+  overflow-x: hidden;
+  background: #faf9f7;
+}
 body {
   margin: 0;
-  background: #fafafa;
   color: #111;
 }
 input, select, textarea { font-size: 16px; }
 button, input, select, textarea { max-width: 100%; }
 
-/* Centered ~1240px shell with CSS gutters so the first paint does not wait on JS. */
-:root { --page-max: 1240px; --page-gutter: 12px; --chrome-top: 212px; }
+:root { --page-max: 1240px; --page-gutter: 12px; --chrome-top: 212px; --page-bg: #faf9f7; --header-bg: #0f0f0f; }
 @media (min-width: 768px) { :root { --page-gutter: 16px; } }
 @media (min-width: 1024px) {
   :root { --page-gutter: 24px; --chrome-top: 220px; }
 }
+
+.app-root {
+  min-height: 100vh;
+  background: var(--page-bg);
+  color: #1a1a1a;
+  font-family: system-ui, sans-serif;
+  max-width: 100%;
+}
+
+/* Full-bleed color bands. No side radius, no inset panel. */
+.bleed { width: 100%; }
+.bleed-dark { background: var(--header-bg); }
+.bleed-cream { background: var(--page-bg); }
+
 .page-shell {
   width: 100%;
   max-width: var(--page-max);

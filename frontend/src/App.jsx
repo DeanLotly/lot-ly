@@ -845,8 +845,8 @@ export default function App() {
     : Array.from({ length: colCount }, () => [])
 
   return (
-    <div style={{ fontFamily: 'system-ui', background: '#faf9f7', minHeight: '100vh', color: '#1a1a1a', overflowX: 'clip', maxWidth: '100%' }}>
-      <header style={{ background: '#0f0f0f', color: '#fff', padding: '16px 0 14px', minHeight: phone ? 148 : 156 }}>
+    <div className="app-root">
+      <header className="bleed bleed-dark" style={{ color: '#fff', padding: '16px 0 14px', minHeight: phone ? 148 : 156 }}>
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
@@ -885,7 +885,7 @@ export default function App() {
         </div>
       </header>
 
-      {tab === 'home' && <div style={{ background: '#0f0f0f' }}>
+      {tab === 'home' && <div className="bleed bleed-dark">
         <div className="page-shell" style={pageShellStyle(gutter, { display: 'flex', gap: 20, overflowX: 'auto', paddingBottom: 16, WebkitOverflowScrolling: 'touch', minHeight: 48 })}>
         {CATS.map(c => (
           <div key={c.id} onClick={() => applyFilters({ ...filters, category: c.id === 'All' ? '' : (c.slugs[0] || '') })} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none', flexShrink: 0 }}>
@@ -895,7 +895,7 @@ export default function App() {
         </div>
       </div>}
 
-      <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '16px 0 40px' }}>
+      <div className="bleed bleed-cream" style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '16px 0 40px' }}>
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
         <div className="page-main">
