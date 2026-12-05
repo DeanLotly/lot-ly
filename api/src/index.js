@@ -885,6 +885,32 @@ export default {
     if (path === "/api/config" && request.method === "GET") {
       return json({ show_demo: showDemo(env) });
     }
+    if (path === "/api/sitemap" && request.method === "GET") {
+      try {
+        const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
+        const { results: lots } = await env.DB.prepare(
+          `SELECT l.id, l.seller_id, l.created_at AS updated_at
+           FROM lots l JOIN users u ON u.id = l.seller_id
+           WHERE l.status = 'active' ${demoSql} AND NOT (${awaySql("u")})
+           ORDER BY l.created_at DESC LIMIT 5000`
+        ).all();
+        const seen = new Set();
+        const sellers = [];
+        for (const l of lots || []) {
+          if (seen.has(l.seller_id)) continue;
+          seen.add(l.seller_id);
+          sellers.push({ id: l.seller_id, updated_at: l.updated_at });
+        }
+        return json({
+          show_demo: showDemo(env),
+          generated_at: now,
+          lots: (lots || []).map((l) => ({ id: l.id, seller_id: l.seller_id, updated_at: l.updated_at })),
+          sellers,
+        });
+      } catch (e) {
+        return json({ error: e.message }, 500);
+      }
+    }
     if (path === "/api/register" && request.method === "POST") {
       try {
         const { email, password, name } = await request.json();
