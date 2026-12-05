@@ -979,7 +979,15 @@
   border-color: var(--chip-active-border);
 }
 
+[data-theme="hearth"] .shop-header-main {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  flex: 1 1 280px;
+  min-width: 0;
+}
 @media (max-width: 559px) {
+  [data-theme="hearth"] .shop-header-main,
   [data-theme="hearth"] .shop-header-actions {
     flex: 1 1 100% !important;
   }

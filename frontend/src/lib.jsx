@@ -975,12 +975,15 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   if (!data || !seller) return (
     <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px' }} aria-busy="true" aria-label="Loading shop">
       <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
-        <div style={{ width: 88, height: 88, borderRadius: '50%', background: '#efe6d0', flexShrink: 0 }} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ height: 28, width: '40%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
-          <div style={{ height: 16, width: '24%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
-          <div style={{ height: 16, width: '70%', background: '#f0ebe6', borderRadius: 8 }} />
+        <div className="shop-header-main" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flex: '1 1 280px', minWidth: 0 }}>
+          <div style={{ width: 88, height: 88, borderRadius: '50%', background: '#efe6d0', flexShrink: 0 }} />
+          <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+            <div style={{ height: 28, width: '40%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
+            <div style={{ height: 16, width: '24%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
+            <div style={{ height: 16, width: '70%', background: '#f0ebe6', borderRadius: 8 }} />
+          </div>
         </div>
+        <div className="shop-header-actions" style={{ flex: '1 1 100%', height: 44 }} />
       </div>
       <div style={{ height: 44, margin: '16px 0' }} />
       <div style={{ minHeight: 520 }} aria-hidden="true" />
@@ -1030,10 +1033,11 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px', marginBottom: inBundleMode ? 200 : undefined }}>
       <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
+        <div className="shop-header-main" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flex: '1 1 280px', minWidth: 0 }}>
         <div style={{ width: 88, height: 88, borderRadius: '50%', overflow: 'hidden', background: '#efe6d0', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, fontWeight: 700, color: '#6b4f2a' }}>
           {avatarSrc ? <img src={avatarSrc} alt="" width={88} height={88} style={{ width: 88, height: 88, objectFit: 'cover', display: 'block' }} /> : initial}
         </div>
-        <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+        <div style={{ flex: '1 1 auto', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700, lineHeight: 1.2 }}>{name}</h1>
             {seller.is_demo ? <DemoBadge /> : null}
@@ -1063,6 +1067,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             </div>
           ) : null}
           {canBundle && !inBundleMode && tab === 'listings' ? <div style={{ marginTop: 10 }}><button type="button" onClick={startBundle} style={{ padding: '10px 16px', minHeight: 44, borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Shop bundle</button></div> : null}
+        </div>
         </div>
         <div className="shop-header-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start', flex: narrow ? '1 1 100%' : '0 0 auto' }}>
           <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} />
