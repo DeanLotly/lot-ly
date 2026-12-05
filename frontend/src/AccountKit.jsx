@@ -12,8 +12,83 @@ import {
 } from './lib.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
-export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onCreate }) {
+export function RelistModal({ lot, onClose, onConfirm }) {
+  const origHours = (() => {
+    const created = Number(lot.created_at) || 0
+    const orig = Number(lot.original_ends_at || lot.ends_at) || 0
+    if (created && orig > created) {
+      const h = Math.round((orig - created) / 3600)
+      if (h >= 1 && h <= 90 * 24) return String(h)
+    }
+    return lot.listing_type === 'fixed' ? '2160' : '24'
+  })()
+  const [listingType, setListingType] = useState(lot.listing_type === 'fixed' ? 'fixed' : 'auction')
+  const [hours, setHours] = useState(origHours)
+  const [price, setPrice] = useState(String(((lot.starting_bid || lot.current_bid || 0) / 100)))
+  const [autoRelist, setAutoRelist] = useState(lot.auto_relist_max ? String(lot.auto_relist_max) : '0')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const submit = async () => {
+    setBusy(true); setErr('')
+    const body = { listing_type: listingType, hours: parseInt(hours, 10) || undefined, starting_bid: Math.round(parseFloat(price) * 100) }
+    if (listingType === 'auction') body.auto_relist_max = parseInt(autoRelist, 10) || 0
+    try {
+      const d = await onConfirm(lot, body)
+      if (d && d.error) setErr(d.error)
+      else onClose()
+    } catch { setErr('Could not relist') }
+    setBusy(false)
+  }
+  const field = { padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', width: '100%', boxSizing: 'border-box' }
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 80, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: '16px 16px 0 0', padding: 20, width: '100%', maxWidth: 480, maxHeight: '90vh', overflow: 'auto' }}>
+        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 6 }}>Relist</div>
+        <div style={{ fontSize: 13, color: '#666', marginBottom: 14 }}>{lot.title || 'This listing'} — same details, a fresh listing.</div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <button type="button" onClick={() => setListingType('auction')} style={{ flex: 1, padding: '10px 12px', borderRadius: 10, border: '1px solid #ddd', background: listingType === 'auction' ? '#111' : '#fff', color: listingType === 'auction' ? '#fff' : '#111', fontWeight: 600, cursor: 'pointer' }}>Auction</button>
+          <button type="button" onClick={() => setListingType('fixed')} style={{ flex: 1, padding: '10px 12px', borderRadius: 10, border: '1px solid #ddd', background: listingType === 'fixed' ? '#111' : '#fff', color: listingType === 'fixed' ? '#fff' : '#111', fontWeight: 600, cursor: 'pointer' }}>Buy now</button>
+        </div>
+        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>{listingType === 'fixed' ? 'Price' : 'Starting bid'}
+          <input type="number" step="0.01" min="0.01" value={price} onChange={e => setPrice(e.target.value)} style={{ ...field, marginTop: 6 }} />
+        </label>
+        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, margin: '12px 0 6px' }}>Duration
+          <select value={hours} onChange={e => setHours(e.target.value)} style={{ ...field, marginTop: 6 }}>
+            <option value="24">24 hours</option>
+            <option value="72">3 days</option>
+            <option value="120">5 days</option>
+            <option value="168">7 days</option>
+            <option value="240">10 days</option>
+            {listingType === 'fixed' ? <option value="2160">90 days</option> : null}
+            {origHours && !['24','72','120','168','240','2160'].includes(origHours) ? <option value={origHours}>Same as before</option> : null}
+          </select>
+        </label>
+        {listingType === 'auction' && (
+          <label style={{ display: 'block', fontSize: 13, fontWeight: 600, margin: '12px 0 6px' }}>Auto-relist if it ends unsold
+            <select value={autoRelist} onChange={e => setAutoRelist(e.target.value)} style={{ ...field, marginTop: 6 }}>
+              <option value="0">Off</option>
+              {[1,2,3,4,5,6,7,8,9,10].map(n => <option key={n} value={n}>Up to {n} time{n === 1 ? '' : 's'}</option>)}
+            </select>
+          </label>
+        )}
+        {err && <div style={{ color: '#a11', fontSize: 13, marginTop: 8 }}>{err}</div>}
+        <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+          <button type="button" onClick={onClose} style={{ flex: 1, padding: '12px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+          <button type="button" disabled={busy} onClick={submit} style={{ flex: 1, padding: '12px', borderRadius: 12, border: 'none', background: '#111', color: '#fff', fontWeight: 600, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>{busy ? 'Relisting…' : 'Relist'}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onUnpublish, onRelist, onCreate, onBulk, onExport }) {
   const [tab, setTab] = useState('active')
+  const [selected, setSelected] = useState(() => new Set())
+  const [priceOpen, setPriceOpen] = useState(false)
+  const [priceMode, setPriceMode] = useState('set')
+  const [priceVal, setPriceVal] = useState('')
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
   const groups = {
     active: (lots || []).filter(l => l.status === 'active'),
     drafts: (lots || []).filter(l => l.status === 'draft'),
@@ -27,29 +102,101 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
     ['ended', 'Ended', groups.ended.length],
   ]
   const list = groups[tab] || []
+  const allIds = list.map(l => l.id)
+  const selectedList = list.filter(l => selected.has(l.id))
+  const toggle = (id) => setSelected(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
+  const toggleAll = () => setSelected(prev => {
+    const allOn = allIds.every(id => prev.has(id))
+    return allOn ? new Set() : new Set(allIds)
+  })
+  const clearSel = () => setSelected(new Set())
+  const runBulk = async (action, extra) => {
+    if (!selectedList.length || !onBulk) return
+    setBusy(action); setErr('')
+    const d = await onBulk({ action, ids: selectedList.map(l => l.id), ...extra })
+    setBusy('')
+    if (d && d.error) { setErr(d.error); return }
+    if (d && d.errors && d.errors.length) setErr(d.errors.map(e => e.error).join(' · '))
+    else setPriceOpen(false)
+    clearSel()
+  }
+  const preview = priceOpen && priceVal !== '' && selectedList.length ? selectedList.map(l => {
+    const oldP = Number(l.current_bid) || 0
+    const newP = priceMode === 'percent' ? Math.max(1, Math.round(oldP * (100 - Number(priceVal)) / 100)) : Math.round(parseFloat(priceVal) * 100)
+    return { ...l, oldP, newP }
+  }) : []
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 18, fontWeight: 700 }}>My listings</div>
-        {onCreate && <button type="button" onClick={onCreate} style={{ padding: '8px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>List an item</button>}
+        <div style={{ display: 'flex', gap: 8 }}>
+          {onExport && <button type="button" onClick={onExport} style={miniBtn}>Export CSV</button>}
+          {onCreate && <button type="button" onClick={onCreate} style={{ padding: '8px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>List an item</button>}
+        </div>
       </div>
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, overflowX: 'auto' }}>
         {tabs.map(([id, label, n]) => (
-          <button key={id} type="button" onClick={() => setTab(id)} style={{ padding: '8px 12px', borderRadius: 16, border: '1px solid #eee', background: tab === id ? '#111' : '#fff', color: tab === id ? '#fff' : '#333', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{label} {n}</button>
+          <button key={id} type="button" onClick={() => { setTab(id); clearSel(); setPriceOpen(false); setErr('') }} style={{ padding: '8px 12px', borderRadius: 16, border: '1px solid #eee', background: tab === id ? '#111' : '#fff', color: tab === id ? '#fff' : '#333', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{label} {n}</button>
         ))}
       </div>
+      {!!list.length && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
+          <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input type="checkbox" checked={allIds.length > 0 && allIds.every(id => selected.has(id))} onChange={toggleAll} />
+            {selectedList.length ? `${selectedList.length} selected` : 'Select'}
+          </label>
+          {selectedList.length > 0 && (
+            <>
+              {(tab === 'active' || tab === 'drafts') && <button type="button" disabled={!!busy} onClick={() => { setPriceOpen(v => !v); setErr('') }} style={miniBtn}>Change price</button>}
+              {tab === 'active' && <button type="button" disabled={!!busy} onClick={() => { if (window.confirm('Mark ' + selectedList.length + ' listing' + (selectedList.length === 1 ? '' : 's') + ' as sold elsewhere?')) runBulk('sold_elsewhere') }} style={miniBtn}>Sold elsewhere</button>}
+              {tab === 'active' && <button type="button" disabled={!!busy} onClick={() => runBulk('draft')} style={miniBtn}>Move to drafts</button>}
+              <button type="button" disabled={!!busy} onClick={() => { if (window.confirm('Delete ' + selectedList.length + ' listing' + (selectedList.length === 1 ? '' : 's') + '? This cannot be undone.')) runBulk('delete') }} style={{ ...miniBtn, color: '#a11' }}>Delete</button>
+            </>
+          )}
+        </div>
+      )}
+      {priceOpen && selectedList.length > 0 && (
+        <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>Change price</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+            <label style={{ fontSize: 13 }}><input type="radio" checked={priceMode === 'set'} onChange={() => setPriceMode('set')} /> Set to $</label>
+            <label style={{ fontSize: 13 }}><input type="radio" checked={priceMode === 'percent'} onChange={() => setPriceMode('percent')} /> Decrease by %</label>
+            <input type="number" min="0" step={priceMode === 'set' ? '0.01' : '1'} value={priceVal} onChange={e => setPriceVal(e.target.value)} placeholder={priceMode === 'set' ? '12.00' : '10'} style={{ padding: '8px 10px', border: '1px solid #e5e5e5', borderRadius: 8, width: 100 }} />
+            <button type="button" disabled={!!busy || !preview.length || preview.some(x => !x.newP)} onClick={() => runBulk('price', { price: priceMode === 'percent' ? { mode: 'percent', percent: Number(priceVal) } : { mode: 'set', amount: Number(priceVal) } })} style={miniBtnDark}>{busy === 'price' ? 'Saving…' : 'Apply'}</button>
+          </div>
+          {preview.length > 0 && (
+            <div style={{ fontSize: 12, color: '#555' }}>
+              {preview.slice(0, 8).map(x => (
+                <div key={x.id}>{x.title}: {money(x.oldP)} → {Number.isFinite(x.newP) ? money(x.newP) : '—'}</div>
+              ))}
+              {preview.length > 8 ? <div>and {preview.length - 8} more…</div> : null}
+            </div>
+          )}
+        </div>
+      )}
+      {err && <div style={{ color: '#a11', fontSize: 13, marginBottom: 10 }}>{err}</div>}
       {!list.length && <div style={{ padding: 28, textAlign: 'center', color: '#888', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>}
       {list.map(lot => (
         <div key={lot.id} style={{ display: 'flex', gap: 12, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, border: '1px solid #eee', minWidth: 0 }}>
+          <input type="checkbox" checked={selected.has(lot.id)} onChange={() => toggle(lot.id)} aria-label={'Select ' + (lot.title || 'listing')} style={{ marginTop: 28, flexShrink: 0 }} />
           <img src={lotThumb(lot.image_keys)} alt="" onClick={() => onOpen(lot)} style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 8, background: '#f0ebe6', cursor: 'pointer', flexShrink: 0 }} loading="lazy" decoding="async" />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div onClick={() => onOpen(lot)} style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
-            <div style={{ fontSize: 13, color: '#555', margin: '2px 0 6px' }}>{money(lot.current_bid)} · {lot.listing_type === 'fixed' ? 'Fixed' : 'Auction'}{lot.closed_reason === 'sold_elsewhere' ? ' · sold elsewhere' : ''}</div>
+            <div style={{ fontSize: 13, color: '#555', margin: '2px 0 6px' }}>{money(lot.current_bid)} · {lot.listing_type === 'fixed' ? 'Fixed' : 'Auction'}{lot.closed_reason === 'sold_elsewhere' ? ' · sold elsewhere' : ''}{lot.auto_relist_max > 0 && lot.status === 'active' ? ` · auto-relist ${lot.auto_relist_count || 0}/${lot.auto_relist_max}` : ''}</div>
             <div style={{ fontSize: 12, color: '#888' }}>{lot.views || 0} views · {lot.favorite_count || 0} watching{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
+            {lot.health && lot.health.hints && lot.health.hints.length > 0 && lot.status === 'active' && (
+              <div style={{ fontSize: 11, color: '#8a5a10', marginTop: 4 }}>{lot.health.hints.join(' · ')}</div>
+            )}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
               {lot.can_edit && onEdit && <button type="button" onClick={() => onEdit(lot)} style={miniBtn}>Edit</button>}
               {lot.can_publish && onPublish && <button type="button" onClick={() => onPublish(lot)} style={miniBtnDark}>Publish</button>}
+              {lot.can_draft && onUnpublish && <button type="button" onClick={() => onUnpublish(lot)} style={miniBtn}>Move to drafts</button>}
               {onDuplicate && <button type="button" onClick={() => onDuplicate(lot)} style={miniBtn}>Sell similar</button>}
+              {lot.can_relist && onRelist && <button type="button" onClick={() => onRelist(lot)} style={miniBtnDark}>Relist</button>}
               {lot.can_sold_elsewhere && onSoldElsewhere && <button type="button" onClick={() => onSoldElsewhere(lot)} style={miniBtn}>Sold elsewhere</button>}
               {lot.can_delete && onDelete && <button type="button" onClick={() => onDelete(lot)} style={{ ...miniBtn, color: '#a11' }}>Delete</button>}
             </div>
@@ -120,6 +267,7 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const [brand, setBrand] = useState(lot ? (lot.brand || '') : '')
   const [bid, setBid] = useState(lot ? String(((lot.current_bid || 0) / 100)) : '10')
   const [hours, setHours] = useState('24')
+  const [autoRelist, setAutoRelist] = useState(lot && lot.auto_relist_max ? String(lot.auto_relist_max) : '0')
   const [listingType, setListingType] = useState(lot ? (lot.listing_type || 'auction') : 'auction')
   const [reserve, setReserve] = useState('')
   const [description, setDescription] = useState(lot ? (lot.description || '') : '')
@@ -146,7 +294,7 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
-    await onCreate({ title, brand, bid, hours, photos, listingType, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    await onCreate({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
     setUploading(false)
   }
   return (
@@ -252,12 +400,22 @@ export function CreateModal({ onClose, onCreate, lot }) {
                 <option value="1">1h</option>
                 <option value="24">24h</option>
                 <option value="72">3d</option>
+                <option value="120">5d</option>
                 <option value="168">7d</option>
+                <option value="240">10d</option>
               </select>
             )}
           </div>
           {listingType === 'auction' && !editing && (
             <input type="number" step="0.01" placeholder="Reserve (optional)" value={reserve} onChange={e => setReserve(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          )}
+          {listingType === 'auction' && (
+            <label style={{ fontSize: 13, color: '#444' }}>Auto-relist if it ends unsold
+              <select value={autoRelist} onChange={e => setAutoRelist(e.target.value)} style={{ display: 'block', marginTop: 6, width: '100%', padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+                <option value="0">Off</option>
+                {[1,2,3,4,5,6,7,8,9,10].map(n => <option key={n} value={n}>Up to {n} time{n === 1 ? '' : 's'}</option>)}
+              </select>
+            </label>
           )}
           {listingType === 'fixed' && (
             <input type="number" step="0.01" min="0" placeholder="Minimum offer (optional)" value={minOffer} onChange={e => setMinOffer(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
@@ -1619,8 +1777,10 @@ export function SellerSettings({ onToast }) {
   const [customShip, setCustomShip] = useState(false)
   const [shipVal, setShipVal] = useState('')
   const [vac, setVac] = useState(false)
+  const [vacActive, setVacActive] = useState(false)
   const [until, setUntil] = useState('')
   const [reply, setReply] = useState('')
+  const [liveAuctions, setLiveAuctions] = useState({ count: 0, auctions: [] })
   const [maxItems, setMaxItems] = useState(20)
   const [busy, setBusy] = useState('')
   const [avatarKey, setAvatarKey] = useState('')
@@ -1635,6 +1795,7 @@ export function SellerSettings({ onToast }) {
     setCustomShip(st.bundle_shipping_cents != null)
     setShipVal(st.bundle_shipping_cents != null ? String(st.bundle_shipping_cents / 100) : '')
     setVac(!!st.vacation_mode)
+    setVacActive(!!st.vacation_active)
     setUntil(st.vacation_until && st.vacation_until * 1000 > Date.now() ? new Date(st.vacation_until * 1000).toLocaleDateString('en-CA') : '')
     setReply(st.vacation_message || '')
     if (st.max_bundle_items) setMaxItems(st.max_bundle_items)
@@ -1647,7 +1808,7 @@ export function SellerSettings({ onToast }) {
   }
   useEffect(() => {
     apiFetch('/api/seller-settings', { headers: authHeaders() }).then(r => r.json()).then(d => {
-      if (d.error) setErr(d.error); else { apply(d.settings); setLoaded(true) }
+      if (d.error) setErr(d.error); else { apply(d.settings); if (d.live_auctions) setLiveAuctions(d.live_auctions); setLoaded(true) }
     }).catch(() => setErr('Could not load settings'))
   }, [])
   const save = async (which, body) => {
@@ -1656,7 +1817,7 @@ export function SellerSettings({ onToast }) {
       const res = await apiFetch('/api/seller-settings', { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) })
       const d = await res.json()
       if (d.error) setErr(d.error)
-      else { apply(d.settings); onToast && onToast(which === 'bundles' ? 'Bundle discounts saved' : which === 'shop' ? 'Shop profile saved' : (d.settings.vacation_mode ? 'Vacation mode is on' : 'Vacation mode is off')) }
+      else { apply(d.settings); if (d.live_auctions) setLiveAuctions(d.live_auctions); onToast && onToast(which === 'bundles' ? 'Bundle discounts saved' : which === 'shop' ? 'Shop profile saved' : (d.settings.vacation_mode ? 'Vacation mode is on' : 'Vacation mode is off')) }
     } catch { setErr('Could not save') }
     setBusy('')
   }
@@ -1671,7 +1832,14 @@ export function SellerSettings({ onToast }) {
       if (!Number.isFinite(t)) { setErr('Enter a valid return date'); return }
       untilSecs = Math.floor(t / 1000)
     }
-    save('vacation', { vacation_mode: vac, vacation_until: untilSecs, vacation_message: reply })
+    const body = { vacation_mode: vac, vacation_until: untilSecs, vacation_message: reply }
+    if (vac && !vacActive && liveAuctions.count > 0) {
+      const n = liveAuctions.count
+      const ok = window.confirm(`You have ${n} live auction${n === 1 ? '' : 's'}. They will keep running, but buyers can't bid, buy, or offer while you're away. Turn vacation mode on anyway?`)
+      if (!ok) return
+      body.confirm_live_auctions = true
+    }
+    save('vacation', body)
   }
   const card = { background: '#fff', borderRadius: 12, padding: 16, border: '1px solid #eee', marginBottom: 12 }
   const field = { padding: '9px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' }
@@ -1742,7 +1910,12 @@ export function SellerSettings({ onToast }) {
       </div>
       <div style={card}>
         <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>🏝 Vacation mode</div>
-        <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>While you're away your listings are hidden from browse and search. People with a direct link see a "Seller is away" notice and can't buy, bid, or make offers. Messages still arrive and get your automatic reply.</div>
+        <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>While you're away your listings are hidden from browse and search (and the sitemap). People with a direct link see an "Away until" banner and can't buy, bid, or make offers. Running auctions are not cancelled — they keep counting down. Messages still arrive and get your automatic reply, and vacation mode turns itself off on your return date.</div>
+        {liveAuctions.count > 0 && (
+          <div style={{ fontSize: 12, color: '#8a5a10', background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 8, padding: '8px 10px', marginBottom: 10, lineHeight: 1.45 }}>
+            You have {liveAuctions.count} live auction{liveAuctions.count === 1 ? '' : 's'}. They will keep running while you're away, but buyers won't be able to bid until you're back.
+          </div>
+        )}
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, fontWeight: 600, marginBottom: 10 }}><input type="checkbox" checked={vac} onChange={e => setVac(e.target.checked)} /> I'm on vacation</label>
         {vac && (
           <>
@@ -1789,6 +1962,20 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
         {stats.bundle_orders > 0 && <StatTile label="Bundle orders" value={stats.bundle_orders} sub={`${stats.items_sold || 0} items sold · ${money(stats.bundle_discounts)} in discounts`} />}
       </div>
       <SalesChart daily={stats.daily || []} />
+      {myLots && myLots.some(l => l.status === 'active' && l.health && l.health.hints && l.health.hints.length) && (
+        <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Listing health</div>
+          {myLots.filter(l => l.status === 'active' && l.health && l.health.hints && l.health.hints.length).slice(0, 8).map(l => (
+            <div key={l.id} onClick={() => onOpenLot(l.id)} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3', cursor: 'pointer' }}>
+              <img src={lotThumb(l.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title}</div>
+                <div style={{ fontSize: 11, color: '#8a5a10' }}>{l.health.hints.join(' · ')}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Top listings</div>
         {(stats.top_listings || []).length === 0 && <div style={{ fontSize: 13, color: '#999' }}>List something to see how it performs.</div>}

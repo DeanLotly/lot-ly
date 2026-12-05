@@ -163,9 +163,13 @@ export function fmtAway(until) {
   return until ? new Date(until * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''
 }
 export function AwayNotice({ until, own }) {
+  const untilLabel = until ? fmtAway(until) : ''
+  const headline = own
+    ? (untilLabel ? `Away until ${untilLabel}.` : 'Vacation mode is on.')
+    : (untilLabel ? `Away until ${untilLabel}.` : 'Seller is away.')
   return (
     <div style={{ fontSize: 13, color: '#5b4a8a', marginBottom: 10, padding: '10px 12px', background: '#f3effb', border: '1px solid #d9cff0', borderRadius: 10, lineHeight: 1.45 }}>
-      <b>{own ? 'Vacation mode is on.' : 'Seller is away.'}</b> {own ? 'Your listings are hidden from browse and search, and buyers can\u2019t buy, bid, or offer.' : `Buying, bidding, and offers are paused${until ? ` until ${fmtAway(until)}` : ''}. You can still message them and they\u2019ll reply when back.`}
+      <b>{headline}</b> {own ? 'Your listings are hidden from browse and search, and buyers can\u2019t buy, bid, or offer. Running auctions keep counting down.' : 'Buying, bidding, and offers are paused. You can still message them and they\u2019ll reply when back.'}
     </div>
   )
 }

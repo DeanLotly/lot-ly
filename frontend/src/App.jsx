@@ -26,6 +26,7 @@ const PayoutsPage = lazy(() => import('./PayoutsPages.jsx').then((m) => ({ defau
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
 const SellerDashboard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerDashboard })))
 const MyListings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.MyListings })))
+const RelistModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.RelistModal })))
 const ReturnsPage = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ReturnsPage })))
 const OrderCard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.OrderCard })))
 const AddressBook = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AddressBook })))
@@ -126,6 +127,7 @@ export default function App() {
   const showChips = (tab === 'home' || tab === 'following' || tab === 'watchlist') && (filtersActive(filters) || !showTiles || pastTiles)
   const chipsFloating = showTiles && pastTiles
   const [showCreate, setShowCreate] = useState(false)
+  const [relistTarget, setRelistTarget] = useState(null)
   const [editLot, setEditLot] = useState(null)
   const [savedSearches, setSavedSearches] = useState([])
   const [user, setUser] = useState(null)
@@ -569,23 +571,18 @@ export default function App() {
     }
   }
 
-  const relistLot = async (lot) => {
-    const token = localStorage.getItem('lotly-token')
-    if (!token) return
-    try {
-      const res = await apiFetch('/api/lots/' + lot.id + '/relist', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({}) })
-      const data = await res.json()
-      if (data.error) { setToast(data.error); setTimeout(() => setToast(''), 2500); return }
-      setToast('Relisted')
-      setTimeout(() => setToast(''), 2500)
-      loadMyLots()
-      loadStats()
-      loadLots({ append: false })
-      if (data.id) openLot(data.id)
-    } catch {
-      setToast('Could not relist')
-      setTimeout(() => setToast(''), 2500)
-    }
+  const openRelist = (lot) => setRelistTarget(lot)
+  const confirmRelist = async (lot, body) => {
+    const res = await apiFetch('/api/lots/' + lot.id + '/relist', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body || {}) })
+    const data = await res.json().catch(() => ({ error: 'Could not relist' }))
+    if (data.error) return data
+    setRelistTarget(null)
+    toastMsg('Relisted')
+    loadMyLots()
+    loadStats()
+    loadLots({ append: false })
+    if (data.id) openLot(data.id)
+    return data
   }
 
   const toastMsg = (m) => { setToast(m); setTimeout(() => setToast(''), 2500) }
@@ -617,6 +614,40 @@ export default function App() {
     loadMyLots()
     loadLots({ append: false })
     if (res.lot && selected && selected.id === lot.id) setSelected(res.lot)
+  }
+
+  const unpublishLot = async (lot) => {
+    const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id) + '/unpublish', { method: 'POST', headers: authHeaders(true) }).then(r => r.json()).catch(() => ({ error: 'Could not move to drafts' }))
+    if (res.error) return toastMsg(res.error)
+    toastMsg('Moved to drafts')
+    loadMyLots()
+    loadLots({ append: false })
+  }
+
+  const bulkLots = async (payload) => {
+    const res = await apiFetch('/api/my-lots/bulk', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) }).then(r => r.json()).catch(() => ({ error: 'Could not update listings' }))
+    if (res.error) toastMsg(res.error)
+    else if (res.errors && res.errors.length && (!res.updated || !res.updated.length)) toastMsg(res.errors[0].error)
+    else toastMsg((res.updated && res.updated.length ? res.updated.length + ' updated' : 'Updated') + (res.price_dropped ? ' · price-drop alerts sent' : ''))
+    loadMyLots()
+    loadLots({ append: false })
+    return res
+  }
+
+  const exportLots = async () => {
+    try {
+      const res = await apiFetch('/api/my-lots.csv', { headers: authHeaders() })
+      if (!res.ok) { toastMsg('Could not export'); return }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'lot-ly-listings.csv'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch { toastMsg('Could not export') }
   }
 
   const publishLot = async (lot) => {
@@ -1264,10 +1295,14 @@ export default function App() {
             onDelete={deleteLot}
             onSoldElsewhere={markSoldElsewhere}
             onPublish={publishLot}
+            onUnpublish={unpublishLot}
+            onRelist={openRelist}
+            onBulk={bulkLots}
+            onExport={exportLots}
           />
         )}
         {tab === 'account' && user && accountSection === 'dashboard' && (
-          <SellerDashboard stats={stats} myLots={myLots} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={relistLot} onOpenLot={(id) => openLot(id)} />
+          <SellerDashboard stats={stats} myLots={myLots} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} />
         )}
         {tab === 'account' && user && accountSection === 'returns' && (
           <ReturnsPage />
@@ -1331,7 +1366,7 @@ export default function App() {
             ) : (
               <LotGrid cols={packMasonry(recentLots, colCount, { width, gutter })}>
                 {(lot) => (
-                  <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={relistLot} />
+                  <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={openRelist} />
                 )}
               </LotGrid>
             )}
@@ -1400,7 +1435,7 @@ export default function App() {
           />
         )}
         {tab === 'seller' && route.id && (
-          <SellerPage sellerId={route.id} shopTab={route.shopTab} onShopTab={(next) => { const path = window.location.pathname; go(path + (next && next !== 'listings' ? '?tab=' + next : ''), true) }} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} onMessage={(seller, lot) => { if (lot && lot.id) sendMessage({ ...lot, seller_id: seller.id }); else { setToast('This shop has no active listings to message about yet.'); setTimeout(() => setToast(''), 2500) } }} onResolved={(seller) => { const want = shopPath(seller); const q = (route.shopTab && route.shopTab !== 'listings') ? '?tab=' + route.shopTab : ''; if (window.location.pathname + window.location.search !== want + q) go(want + q, true) }} />
+          <SellerPage sellerId={route.id} shopTab={route.shopTab} onShopTab={(next) => { const path = window.location.pathname; go(path + (next && next !== 'listings' ? '?tab=' + next : ''), true) }} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={openRelist} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} onMessage={(seller, lot) => { if (lot && lot.id) sendMessage({ ...lot, seller_id: seller.id }); else { setToast('This shop has no active listings to message about yet.'); setTimeout(() => setToast(''), 2500) } }} onResolved={(seller) => { const want = shopPath(seller); const q = (route.shopTab && route.shopTab !== 'listings') ? '?tab=' + route.shopTab : ''; if (window.location.pathname + window.location.search !== want + q) go(want + q, true) }} />
         )}
         {(tab === 'home') && (
           <div style={{ minHeight: 88 }}>
@@ -1472,7 +1507,7 @@ export default function App() {
         {(tab === 'home' || tab === 'watchlist' || (tab === 'following' && user && browseLots.length > 0)) && (
         <LotGrid cols={cols}>
               {(lot) => (
-                <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={relistLot} priority={tab === 'home' && filtersActive(filters) && browseLots[0] && browseLots[0].id === lot.id} />
+                <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={openRelist} priority={tab === 'home' && filtersActive(filters) && browseLots[0] && browseLots[0].id === lot.id} />
               )}
         </LotGrid>
         )}
@@ -1525,7 +1560,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -1555,7 +1590,8 @@ export default function App() {
           </div>
         </div>
       )}
-      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ title, brand, bid, hours, photos, listingType, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
+      {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
+      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
         const keys = []
         for (const ph of photos || []) {
           if (ph.key) { keys.push(ph.key); continue }
@@ -1571,6 +1607,8 @@ export default function App() {
         if (edit && lotId) {
           const body = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100), hours: parseInt(hours, 10) || undefined }
           if (listingType === 'fixed') body.min_offer_cents = Number.isFinite(minOfferVal) ? minOfferVal : null
+          if (listingType === 'auction') body.auto_relist_max = parseInt(autoRelist, 10) || 0
+          else body.auto_relist_max = 0
           if (keys.length) body.image_keys = keys.join(',')
           if (publish) body.publish = true
           const updated = await apiFetch('/api/lots/' + encodeURIComponent(lotId), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) }).then(r => r.json())
@@ -1586,6 +1624,7 @@ export default function App() {
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
         const payload = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100) || 100, ends_at: draft ? null : (listingType === 'fixed' ? null : ends_at), image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents, draft: !!draft }
         if (listingType === 'fixed' && Number.isFinite(minOfferVal) && minOfferVal > 0) payload.min_offer_cents = minOfferVal
+        if (listingType === 'auction') payload.auto_relist_max = parseInt(autoRelist, 10) || 0
         const created = await apiFetch('/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) }).then(r => r.json())
         setShowCreate(false)
         setToast(created.error || (draft ? 'Draft saved' : 'Lot listed'))
