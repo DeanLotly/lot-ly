@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings } from './AuthPages.jsx'
 import { HelpPages, SiteFooter, PAGE_META, isInfoRoute } from './HelpPages.jsx'
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
@@ -118,11 +119,11 @@ function AwayNotice({ until, own }) {
 
 const LIMIT = 24
 const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', type: '', sort: 'newest' }
-const ACCOUNT_SECTIONS = ['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', 'admin']
+const ACCOUNT_SECTIONS = ['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', 'email', 'admin']
 const ACCOUNT_LABELS = {
   overview: 'Overview', dashboard: 'Dashboard', orders: 'Orders', claims: 'Claims',
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites',
-  addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', admin: 'Admin',
+  addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', admin: 'Admin',
 }
 function useMedia() {
   const read = () => {
@@ -212,6 +213,9 @@ function parsePath(pathname, search) {
     return { name: 'account', section, convId }
   }
   if (path === '/search') return { name: 'search' }
+  if (path === '/reset-password') return { name: 'reset-password', token: new URLSearchParams(search || '').get('token') || '' }
+  if (path === '/verify-email') return { name: 'verify-email', token: new URLSearchParams(search || '').get('token') || '' }
+  if (path === '/unsubscribe') { const q = new URLSearchParams(search || ''); return { name: 'unsubscribe', u: q.get('u') || '', t: q.get('t') || 'all', s: q.get('s') || '' } }
   if (path === '/help' || path === '/buyer-protection' || path === '/terms' || path === '/privacy') return { name: path.slice(1) }
   return { name: 'home' }
 }
@@ -2120,6 +2124,10 @@ export default function App() {
   }, [route.name])
 
   useEffect(() => {
+    if (route.name === 'home' && loc.includes('forgot=1')) { setAuthMode('forgot'); setShowAuth(true); go('/', true) }
+  }, [loc])
+
+  useEffect(() => {
     const t = setTimeout(() => {
       if ((searchInput || '') === (filters.q || '')) return
       if (route.name === 'account' || route.name === 'watchlist' || route.name === 'seller') {
@@ -2446,6 +2454,19 @@ export default function App() {
     return () => io.disconnect()
   }, [lotHasMore, lotsLoading, lotsLoadingMore, lots.length, tab])
 
+  const [forgotSent, setForgotSent] = useState(false)
+  const [forgotBusy, setForgotBusy] = useState(false)
+  const doForgot = async () => {
+    setAuthError('')
+    if (!authEmail.trim()) { setAuthError('Enter your email'); return }
+    setForgotBusy(true)
+    try {
+      await apiFetch('/api/auth/forgot', { method: 'POST', auth: false, json: true, body: JSON.stringify({ email: authEmail.trim() }) })
+      setForgotSent(true)
+    } catch { setAuthError('Network error. Try again.') }
+    setForgotBusy(false)
+  }
+
   const doAuth = async () => {
     setAuthError('')
     const endpoint = authMode === 'login' ? '/api/login' : '/api/register'
@@ -2669,10 +2690,14 @@ export default function App() {
 
       <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: '16px 12px calc(88px + env(safe-area-inset-bottom, 0px))' }}>
         {isInfoRoute(route.name) && <HelpPages page={route.name} onGo={go} />}
+        {user && !user.email_verified && route.name !== 'verify-email' && route.name !== 'reset-password' && <VerifyBanner user={user} api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
+        {route.name === 'reset-password' && <ResetPasswordPage token={route.token} api={apiFetch} onGo={go} onDone={(d) => { localStorage.setItem('lotly-token', d.token); setUser(d.user); migrateAndLoadFavorites(d.token); setToast('Password updated — you are signed in'); setTimeout(() => setToast(''), 3000); go('/account') }} />}
+        {route.name === 'verify-email' && <VerifyEmailPage token={route.token} api={apiFetch} onGo={go} onVerified={() => setUser(u => u ? { ...u, email_verified: true } : u)} />}
+        {route.name === 'unsubscribe' && <UnsubscribePage params={route} api={apiFetch} onGo={go} />}
         {tab === 'account' && user && (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', maxWidth: '100%', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
-              {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', ...(user.is_admin ? ['admin'] : [])].map(s => (
+              {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', 'email', ...(user.is_admin ? ['admin'] : [])].map(s => (
                 <div key={s} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '10px 14px', minHeight: 40, borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}{s === 'notifications' && unreadNotifs > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadNotifs}</span> : null}</div>
               ))}
             </div>
@@ -2879,6 +2904,7 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'notifications' && (
           <NotificationsPage items={notifItems} loaded={notifLoaded} hasMore={notifHasMore} loadingMore={notifLoadingMore} onOpen={openNotification} onLoadMore={() => loadNotifs(true)} onMarkAll={markAllNotifs} unread={unreadNotifs} />
         )}
+        {tab === 'account' && user && accountSection === 'email' && <EmailSettings user={user} api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
         {tab === 'account' && !user && (
           <div style={{ textAlign: 'center', padding: 40, color: '#888' }}>
             <div style={{ marginBottom: 12 }}>Sign in to see your account</div>
@@ -2977,19 +3003,21 @@ export default function App() {
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
           <div style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
-            <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
+            <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
+            <div style={{ fontSize: 14, color: '#888', marginBottom: 20 }}>{authMode === 'forgot' ? "Enter your email and we'll send a reset link." : authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
             {authMode === 'register' && (
               <input placeholder="Name" value={authName} onChange={e => setAuthName(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
             )}
             <input type="email" placeholder="Email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
-            <input type="password" placeholder="Password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 16, fontSize: 15 }} />
+            {authMode !== 'forgot' && <input type="password" placeholder="Password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: authMode === 'login' ? 6 : 16, fontSize: 15 }} />}
+            {authMode === 'login' && <div style={{ textAlign: 'right', marginBottom: 14 }}><span onClick={() => { setAuthError(''); setForgotSent(false); setAuthMode('forgot') }} style={{ fontSize: 13, color: '#555', cursor: 'pointer', textDecoration: 'underline' }}>Forgot password?</span></div>}
+            {authMode === 'forgot' && forgotSent && <div style={{ background: '#e6f6ea', color: '#1a7a36', borderRadius: 10, padding: '10px 12px', fontSize: 13, marginBottom: 12 }}>If that email has a Lot-ly account, a reset link is on its way. It expires in 1 hour.</div>}
             {authError && <div style={{ color: '#c00', fontSize: 13, marginBottom: 12 }}>{authError}</div>}
-            <button onClick={doAuth} style={{ width: '100%', padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, marginBottom: 12 }}>{authMode === 'login' ? 'Sign in' : 'Create account'}</button>
-            <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}>
+            <button onClick={authMode === 'forgot' ? doForgot : doAuth} disabled={authMode === 'forgot' && forgotBusy} style={{ width: '100%', padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, marginBottom: 12, opacity: forgotBusy ? 0.6 : 1 }}>{authMode === 'forgot' ? (forgotBusy ? 'Sending…' : forgotSent ? 'Send again' : 'Send reset link') : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
+            {authMode === 'forgot' ? <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}><span onClick={() => setAuthMode('login')} style={{ color: '#111', fontWeight: 600, cursor: 'pointer' }}>Back to sign in</span></div> : <div style={{ textAlign: 'center', fontSize: 13, color: '#888' }}>
               {authMode === 'login' ? "Don't have an account? " : 'Already have an account? '}
               <span onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')} style={{ color: '#111', fontWeight: 600, cursor: 'pointer' }}>{authMode === 'login' ? 'Sign up' : 'Sign in'}</span>
-            </div>
+            </div>}
           </div>
         </div>
       )}

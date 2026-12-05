@@ -109,6 +109,9 @@ export default {
         "Allow: /",
         "Disallow: /account",
         "Disallow: /account/",
+        "Disallow: /reset-password",
+        "Disallow: /verify-email",
+        "Disallow: /unsubscribe",
         `Sitemap: ${self}/sitemap.xml`,
         "",
       ].join("\n");
@@ -183,6 +186,14 @@ export default {
         const shareUrl = `${self}/search${url.search || ""}`;
         html = injectMeta(html, { title, description, url: shareUrl, image: DEFAULT_IMAGE });
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+      }
+      if (path === "/reset-password" || path === "/verify-email" || path === "/unsubscribe") {
+        // Link-with-token pages: never indexed, never cached, never leak the token via Referer.
+        let html = await htmlIndex(env, url);
+        const titles = { "/reset-password": "Reset password — Lot-ly", "/verify-email": "Verify email — Lot-ly", "/unsubscribe": "Unsubscribe — Lot-ly" };
+        html = injectMeta(html, { title: titles[path], description: DEFAULT_DESC, url: self + path, image: DEFAULT_IMAGE });
+        html = html.replace("</head>", '<meta name="robots" content="noindex, nofollow" />\n<meta name="referrer" content="no-referrer" />\n</head>');
+        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
       }
       const page = STATIC_META[path] || (path.startsWith("/account") ? STATIC_META["/account"] : path === "/" ? STATIC_META["/"] : null);
       if (page) {
