@@ -10,7 +10,7 @@ import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel
 import { parseStoredPrefs, applyPrefPatch, channelEnabled, isLockedType, NOTIFY_CATEGORIES, CHANNELS, normalizeImageAlts } from "../../shared/notify-prefs.js";
 import { normalizeCondition, normalizeColor, normalizeMaterial, extractStructuredSize, parseMultiParam, conditionAliases, lotMatchesFilters } from "./catalog.js";
 import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, imageSize, MIN_PASSWORD } from "./auth.js";
-import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS, saveLotPackage, parsePackageFields, isUspsCarrier } from "./shipping.js";
+import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS, saveLotPackage, parsePackageFields, isUspsCarrier, PACKAGE_PRESETS } from "./shipping.js";
 import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
 import { labelsEnabled, createLabelProvider } from "./labels.js";
 import {
@@ -40,9 +40,13 @@ import {
   listingHealth, parseAutoRelistMax, shouldAutoRelist, parseRelistOptions,
   parseBulkBody, nextBulkPrice, listingsCsv, insertListingCopy, liveAuctionsOf, BULK_LIMIT,
 } from "./seller-tools.js";
-import { buyerGate, strikeCount, requirementsOf, parseRequirements, voidUnpaidOrder, sweepUnpaidOrders, SELLER_CANCEL_AFTER_SEC, CHECKOUT_WINDOW_SEC, STRIKE_LIMIT } from "./protections.js";
+import { buyerGate, bidNotice, strikeCount, requirementsOf, parseRequirements, voidUnpaidOrder, sweepUnpaidOrders, SELLER_CANCEL_AFTER_SEC, CHECKOUT_WINDOW_SEC, STRIKE_LIMIT } from "./protections.js";
 import { eligibility as secondChanceEligibility, createSecondChance, acceptSecondChance, closeSecondChance, sweepSecondChances, offersForViewer, activeOffer as activeSecondChance } from "./second-chance.js";
 import { parseSalesRange, salesCsvStream } from "./sales-csv.js";
+import { validateAddress, MAX_SAVED_ADDRESSES } from "../../shared/address.js";
+import { parsePresetBody, presetPublic, applyPresetToLot, detachPreset, presetBlockReason, MAX_PRESETS, SIZE_CLASSES, PLACEHOLDER_CENTS } from "./shipping-presets.js";
+import { attachBuyerRecords } from "./buyer-record.js";
+import { shipToFor, sellerMaySeeShipTo } from "./ship-to.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes } from "./e2e-admin.js";
 import { servePublic, isD1Failure } from "./snapshot.js";
@@ -187,23 +191,8 @@ const blockedPair = async (env, a, b) => {
 const BLOCK_MSG = "You can\u2019t do that because one of you has blocked the other.";
 
 
-const parseAddress = (raw) => {
-  if (!raw || typeof raw !== "object") return { error: "A shipping address is required" };
-  const trim = (k, max, required) => {
-    const v = typeof raw[k] === "string" ? raw[k].trim().slice(0, max) : "";
-    if (required && !v) return null;
-    return v;
-  };
-  const name = trim("name", 80, true);
-  const line1 = trim("line1", 120, true);
-  const line2 = trim("line2", 120, false) || "";
-  const city = trim("city", 80, true);
-  const state = trim("state", 40, true);
-  const zip = trim("zip", 20, true);
-  const country = (trim("country", 40, false) || "US").toUpperCase();
-  if (![name, line1, city, state, zip].every(Boolean)) return { error: "Name, address, city, state, and ZIP are required" };
-  return { address: { name, line1, line2, city, state, zip, country } };
-};
+// Feature 44: US addresses need a real state and a ZIP (shared/address.js); `label` is an optional nickname.
+const parseAddress = (raw) => validateAddress(raw);
 
 const loadAddress = async (env, userId, body) => {
   if (body && body.address_id) {
@@ -215,15 +204,46 @@ const loadAddress = async (env, userId, body) => {
 };
 
 const saveAddressForUser = async (env, userId, address, now, makeDefault) => {
+  // The same address saved twice is one address: reuse it (and honour a request to make it the default).
+  const dupe = await env.DB.prepare(
+    "SELECT id FROM addresses WHERE user_id = ? AND LOWER(name) = LOWER(?) AND LOWER(line1) = LOWER(?) AND LOWER(COALESCE(line2, '')) = LOWER(?) AND LOWER(city) = LOWER(?) AND UPPER(state) = UPPER(?) AND zip = ? AND country = ?"
+  ).bind(userId, address.name, address.line1, address.line2 || "", address.city, address.state, address.zip, address.country || "US").first();
+  if (dupe) {
+    if (makeDefault) {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId),
+        env.DB.prepare("UPDATE addresses SET is_default = 1, updated_at = ? WHERE id = ?").bind(now, dupe.id),
+      ]);
+    }
+    return dupe.id;
+  }
   const id = crypto.randomUUID();
   const others = await env.DB.prepare("SELECT COUNT(*) AS n FROM addresses WHERE user_id = ?").bind(userId).first();
+  if (others && Number(others.n) >= MAX_SAVED_ADDRESSES) return null; // full: checkout still works, it just isn't saved
   const isDefault = makeDefault || !others || !others.n ? 1 : 0;
-  if (isDefault) await env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId).run();
-  await env.DB.prepare(
-    "INSERT INTO addresses (id, user_id, name, line1, line2, city, state, zip, country, is_default, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-  ).bind(id, userId, address.name, address.line1, address.line2 || "", address.city, address.state, address.zip, address.country || "US", isDefault, now, now).run();
+  const stmts = [];
+  if (isDefault) stmts.push(env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId));
+  stmts.push(env.DB.prepare(
+    "INSERT INTO addresses (id, user_id, name, line1, line2, city, state, zip, country, is_default, created_at, updated_at, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(id, userId, address.name, address.line1, address.line2 || "", address.city, address.state, address.zip, address.country || "US", isDefault, now, now, address.label || null));
+  await env.DB.batch(stmts);
   return id;
 };
+
+// Feature 44: apply a shipping preset to a set of the seller's listings. Returns { updated: [ids], errors: [{ id, error }] }.
+const applyPresetToLots = async (env, preset, lots, sellerId) => {
+  const updated = [], errors = [];
+  for (const lot of lots) {
+    const hasBids = lot.listing_type !== "fixed" && ["active", "scheduled", "draft"].includes(lot.status) ? (await lotHasBids(env, lot.id)) > 0 : false;
+    const why = presetBlockReason(lot, hasBids);
+    if (why) { errors.push({ id: lot.id, error: why }); continue; }
+    if (await applyPresetToLot(env, preset, lot.id, sellerId)) updated.push(lot.id);
+    else errors.push({ id: lot.id, error: "Listing could not be updated" });
+  }
+  return { updated, errors };
+};
+
+const loadOwnPreset = (env, userId, id) => env.DB.prepare("SELECT * FROM shipping_presets WHERE id = ? AND user_id = ?").bind(String(id || ""), userId).first();
 
 const createOrder = async (env, now, { lot, buyerId, amount, source, id, status, address, card }) => {
   const orderId = id || crypto.randomUUID();
@@ -1827,7 +1847,7 @@ const handleRequest = async (request, env, ctx) => {
         pay_by: o.status === "awaiting_checkout" ? (Number(o.checkout_due_at) || (Number(o.created_at) + CHECKOUT_WINDOW_SEC)) : null,
         can_cancel_unpaid: role === "seller" && o.status === "awaiting_checkout" && now - Number(o.created_at) >= SELLER_CANCEL_AFTER_SEC,
         can_cancel_unpaid_at: role === "seller" && o.status === "awaiting_checkout" ? Number(o.created_at) + SELLER_CANCEL_AFTER_SEC : null,
-        ship_address: o.ship_line1 ? { name: o.ship_name, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, country: o.ship_country } : null,
+        ...shipToFor(o, role),
         tracking_url: trackingUrl(o.carrier, o.tracking_number),
         return_tracking_url: trackingUrl(o.return_carrier, o.return_tracking_number),
         cancel: cancelState(o, role, now, { claimActive }),
@@ -2398,6 +2418,7 @@ const handleRequest = async (request, env, ctx) => {
            WHERE b.lot_id = ? ORDER BY b.created_at DESC, b.rowid DESC LIMIT 100`
         ).bind(lot.id).all();
         bid_history = shapeBidHistory(bidRows, { viewerId: viewer, sellerId: lot.seller_id });
+        if (viewer && viewer === lot.seller_id) await attachBuyerRecords(env, bid_history, (b) => b.bidder_id);
       } catch (_e) { bid_history = []; }
       let variantRows = [];
       if (parseDims(lot.variant_dims)) {
@@ -2498,6 +2519,15 @@ const handleRequest = async (request, env, ctx) => {
           const pack = parsePackageFields(body);
           sets.push("package_preset = ?", "package_length_in = ?", "package_width_in = ?", "package_height_in = ?", "package_weight_oz = ?");
           binds.push(pack.package_preset, pack.package_length_in, pack.package_width_in, pack.package_height_in, pack.package_weight_oz);
+        }
+        // Feature 44: a preset id applies the preset after the other fields are saved; an empty one unlinks it.
+        let editPreset = null, detachEdit = false;
+        if (Object.prototype.hasOwnProperty.call(body, "shipping_preset_id")) {
+          if (body.shipping_preset_id) {
+            editPreset = await loadOwnPreset(env, userId, body.shipping_preset_id);
+            if (!editPreset) return json({ error: "That shipping preset no longer exists. Pick another or enter shipping by hand." }, 400);
+            if (!sets.length) sets.push("id = id");
+          } else { detachEdit = true; if (!sets.length) sets.push("id = id"); }
         }
         if (Object.prototype.hasOwnProperty.call(body, "min_offer") || Object.prototype.hasOwnProperty.call(body, "min_offer_cents")) {
           if (lot.listing_type !== "fixed") return json({ error: "A minimum offer can only be set on buy-now listings" }, 400);
@@ -2624,6 +2654,11 @@ const handleRequest = async (request, env, ctx) => {
         }
         const updated = await env.DB.prepare("UPDATE lots SET " + sets.join(", ") + ` WHERE id = ? AND seller_id = ? AND (status IN ('active', 'draft', 'scheduled')${soldOutStock ? " OR (status = 'sold' AND quantity IS NOT NULL)" : ""})`).bind(...binds, lot.id, userId).run();
         if (!updated.meta.changes) return json({ error: "Listing could not be updated" }, 409);
+        {
+          const finalType = String(body.shipping_type || body.shipping_method || lot.shipping_type || "").toLowerCase();
+          if (editPreset && finalType !== "pickup") await applyPresetToLot(env, editPreset, lot.id, userId);
+          else if (detachEdit || (editPreset && finalType === "pickup")) await detachPreset(env, lot.id, userId);
+        }
         if (stockEdit) await env.DB.batch(stockWriteStatements(env, lot.id, stockEdit, await loadVariants(env, lot.id), now));
         if (body.image_key != null || body.image_keys != null) {
           const imgs = normalizeImageKeys(body.image_keys != null ? body.image_keys : body.image_key);
@@ -2736,6 +2771,11 @@ const handleRequest = async (request, env, ctx) => {
         const handling = parseHandlingDays(body.handling_days != null ? body.handling_days : body.handling);
         if (handling && handling.error) return json({ error: handling.error }, 400);
         const returnPolicy = parseReturnPolicy(body.return_policy);
+        let shipPreset = null;
+        if (body.shipping_preset_id) {
+          shipPreset = await loadOwnPreset(env, sellerId, body.shipping_preset_id);
+          if (!shipPreset) return json({ error: "That shipping preset no longer exists. Pick another or enter shipping by hand." }, 400);
+        }
         const minOffer = listingType === "fixed" ? parseMinOffer(body) : null;
         const imgs = normalizeImageKeys(body.image_key != null ? body.image_key : body.image_keys);
         if (imgs.error) return json({ error: imgs.error }, 400);
@@ -2767,6 +2807,7 @@ const handleRequest = async (request, env, ctx) => {
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         if (stockIn.touched && (stockIn.stock.dims || stockIn.stock.quantity != null)) await env.DB.batch(stockWriteStatements(env, id, stockIn.stock, [], now));
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
+        if (shipPreset && shippingType !== "pickup") await applyPresetToLot(env, shipPreset, id, sellerId);
         if (lotRules.touched) {
           await env.DB.prepare("UPDATE lots SET buy_now_cents = ?, auto_accept_cents = ?, auto_decline_cents = ? WHERE id = ?")
             .bind(lotRules.kind === "auction" ? lotRules.buyNow : null, lotRules.kind === "fixed" ? lotRules.accept : null, lotRules.kind === "fixed" ? lotRules.decline : null, id).run();
@@ -3165,6 +3206,15 @@ const handleRequest = async (request, env, ctx) => {
         const updated = [];
         const errors = [];
         let priceDroppedN = 0;
+        // Feature 44: one preset, many listings.
+        if (parsed.action === "shipping_preset") {
+          const preset = await loadOwnPreset(env, userId, parsed.presetId);
+          if (!preset) return json({ error: "Shipping preset not found" }, 404);
+          const mine = parsed.ids.filter((id) => byId[id] && byId[id].status !== "deleted");
+          const res = await applyPresetToLots(env, preset, mine.map((id) => byId[id]), userId);
+          for (const id of parsed.ids) if (!byId[id] || byId[id].status === "deleted") res.errors.push({ id, error: "Listing not found" });
+          return json({ ok: res.errors.length === 0, updated: res.updated.map((id) => ({ id, status: byId[id].status })), errors: res.errors, price_dropped: 0 });
+        }
         for (const id of parsed.ids) {
           const lot = byId[id];
           if (!lot) { errors.push({ id, error: "Listing not found" }); continue; }
@@ -3287,7 +3337,9 @@ const handleRequest = async (request, env, ctx) => {
          FROM bids b LEFT JOIN users u ON u.id = b.bidder_id
          WHERE b.lot_id = ? ORDER BY b.created_at DESC, b.rowid DESC LIMIT 100`
       ).bind(lotId).all();
-      return json({ bids: shapeBidHistory(results, { viewerId: viewer, sellerId: lot.seller_id }) });
+      const shaped = shapeBidHistory(results, { viewerId: viewer, sellerId: lot.seller_id });
+      if (viewer && viewer === lot.seller_id) await attachBuyerRecords(env, shaped, (b) => b.bidder_id);
+      return json({ bids: shaped });
     }
     {
       const vm = path.match(/^\/api\/lots\/([^/]+)\/view$/);
@@ -3590,6 +3642,8 @@ const handleRequest = async (request, env, ctx) => {
         ORDER BY o.created_at DESC
       `).bind(...binds).all();
       const attached = await attachOfferItems(env, results || []);
+      // Feature 44: sellers see a buyer track-record chip on offers made to them (never on offers they made).
+      await attachBuyerRecords(env, attached.filter((o) => o.seller_id === userId), (o) => o.buyer_id);
       return json({ offers: attached.map((o) => shapeOffer(o, userId, now)), max_rounds: OFFER_MAX_ROUNDS, ttl_seconds: OFFER_TTL });
     }
     {
@@ -4090,6 +4144,9 @@ const handleRequest = async (request, env, ctx) => {
         const order = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(lm[1]).first();
         if (!order) return json({ error: "Order not found" }, 404);
         if (order.seller_id !== userId) return json({ error: "Only the seller can print a label" }, 403);
+        if (!sellerMaySeeShipTo(order)) {
+          return json({ error: "A label can be printed once the buyer has checked out and paid." }, 409);
+        }
         const provider = createLabelProvider(env);
         const result = await provider.createLabel(order);
         const status = result.disabled ? 409 : (result.error ? 400 : 200);
@@ -4839,20 +4896,21 @@ const handleRequest = async (request, env, ctx) => {
     }
 
 
-    // ---- Addresses ----
+    // ---- Addresses (Feature 44: validated, labelled, capped, one default) ----
     if (path === "/api/addresses" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
       const { results } = await env.DB.prepare("SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC").bind(userId).all();
-      return json({ addresses: results });
+      return json({ addresses: results, max: MAX_SAVED_ADDRESSES });
     }
     if (path === "/api/addresses" && request.method === "POST") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
-      const body = await request.json();
-      const parsed = parseAddress(body.address || body);
-      if (parsed.error) return json({ error: parsed.error }, 400);
+      const body = await request.json().catch(() => ({}));
+      const parsed = parseAddress({ ...(body.address || body) });
+      if (parsed.error) return json({ error: parsed.error, field: parsed.field }, 400);
       const id = await saveAddressForUser(env, userId, parsed.address, now, !!body.is_default);
+      if (!id) return json({ error: `You can save up to ${MAX_SAVED_ADDRESSES} addresses. Delete one to add another.`, code: "address_limit" }, 409);
       const row = await env.DB.prepare("SELECT * FROM addresses WHERE id = ?").bind(id).first();
       return json({ address: row }, 201);
     }
@@ -4864,27 +4922,135 @@ const handleRequest = async (request, env, ctx) => {
         const addr = await env.DB.prepare("SELECT * FROM addresses WHERE id = ? AND user_id = ?").bind(am[1], userId).first();
         if (!addr) return json({ error: "Address not found" }, 404);
         if (am[2] === "default" && request.method === "POST") {
-          await env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId).run();
-          await env.DB.prepare("UPDATE addresses SET is_default = 1, updated_at = ? WHERE id = ?").bind(now, addr.id).run();
+          await env.DB.batch([
+            env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId),
+            env.DB.prepare("UPDATE addresses SET is_default = 1, updated_at = ? WHERE id = ?").bind(now, addr.id),
+          ]);
           return json({ status: "default" });
         }
         if (request.method === "PUT" || request.method === "PATCH") {
-          const body = await request.json();
+          const body = await request.json().catch(() => ({}));
           const parsed = parseAddress({ ...addr, ...body, ...(body.address || {}) });
-          if (parsed.error) return json({ error: parsed.error }, 400);
+          if (parsed.error) return json({ error: parsed.error, field: parsed.field }, 400);
           const a = parsed.address;
-          await env.DB.prepare("UPDATE addresses SET name = ?, line1 = ?, line2 = ?, city = ?, state = ?, zip = ?, country = ?, updated_at = ? WHERE id = ?").bind(a.name, a.line1, a.line2 || "", a.city, a.state, a.zip, a.country, now, addr.id).run();
+          const stmts = [env.DB.prepare("UPDATE addresses SET name = ?, line1 = ?, line2 = ?, city = ?, state = ?, zip = ?, country = ?, label = ?, updated_at = ? WHERE id = ?").bind(a.name, a.line1, a.line2 || "", a.city, a.state, a.zip, a.country, a.label || null, now, addr.id)];
           if (body.is_default) {
-            await env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId).run();
-            await env.DB.prepare("UPDATE addresses SET is_default = 1 WHERE id = ?").bind(addr.id).run();
+            stmts.unshift(env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(userId));
+            stmts.push(env.DB.prepare("UPDATE addresses SET is_default = 1 WHERE id = ?").bind(addr.id));
           }
+          await env.DB.batch(stmts);
           const row = await env.DB.prepare("SELECT * FROM addresses WHERE id = ?").bind(addr.id).first();
           return json({ address: row });
         }
         if (request.method === "DELETE") {
           await env.DB.prepare("DELETE FROM addresses WHERE id = ? AND user_id = ?").bind(addr.id, userId).run();
-          return json({ status: "deleted" });
+          // Deleting the default hands the role to the newest remaining address, so checkout always has one to pre-fill.
+          let promoted = null;
+          if (Number(addr.is_default) === 1) {
+            const next = await env.DB.prepare("SELECT id FROM addresses WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(userId).first();
+            if (next) { await env.DB.prepare("UPDATE addresses SET is_default = 1, updated_at = ? WHERE id = ?").bind(now, next.id).run(); promoted = next.id; }
+          }
+          return json({ status: "deleted", default_id: promoted });
         }
+      }
+    }
+
+    // ---- Feature 44: seller shipping presets ----
+    {
+      const pm = path.match(/^\/api\/shipping-presets(?:\/([^/]+)(?:\/(apply))?)?$/);
+      if (pm) {
+        try {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          const presetId = pm[1] ? decodeURIComponent(pm[1]) : null;
+          if (!presetId) {
+            if (request.method === "GET") {
+              const { results } = await env.DB.prepare(
+                "SELECT p.*, (SELECT COUNT(*) FROM lots l WHERE l.shipping_preset_id = p.id AND l.status IN ('active', 'draft', 'scheduled')) AS listings FROM shipping_presets p WHERE p.user_id = ? ORDER BY p.created_at, p.rowid"
+              ).bind(userId).all();
+              return json({
+                presets: (results || []).map((r) => presetPublic(r, Number(r.listings) || 0)),
+                size_classes: SIZE_CLASSES.map((k) => ({ ...PACKAGE_PRESETS[k], placeholder_cents: PLACEHOLDER_CENTS[k] })),
+                max: MAX_PRESETS,
+              });
+            }
+            if (request.method === "POST") {
+              const body = await request.json().catch(() => ({}));
+              const parsed = parsePresetBody(body);
+              if (parsed.error) return json({ error: parsed.error }, 400);
+              const have = await env.DB.prepare("SELECT COUNT(*) AS n FROM shipping_presets WHERE user_id = ?").bind(userId).first();
+              if (have && Number(have.n) >= MAX_PRESETS) return json({ error: `You can have up to ${MAX_PRESETS} shipping presets. Delete one to add another.` }, 409);
+              const p = parsed.preset;
+              const id = crypto.randomUUID();
+              try {
+                await env.DB.prepare("INSERT INTO shipping_presets (id, user_id, name, size_class, length_in, width_in, height_in, weight_oz, handling_days, ship_from_zip, price_mode, price_cents, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                  .bind(id, userId, p.name, p.size_class, p.length_in, p.width_in, p.height_in, p.weight_oz, p.handling_days, p.ship_from_zip, p.price_mode, p.price_cents, now, now).run();
+              } catch (e) {
+                if (/UNIQUE|constraint/i.test(String(e.message))) return json({ error: "You already have a preset with that name" }, 409);
+                throw e;
+              }
+              const row = await loadOwnPreset(env, userId, id);
+              return json({ preset: presetPublic(row, 0) }, 201);
+            }
+            return json({ error: "Method not allowed" }, 405);
+          }
+          const row = await loadOwnPreset(env, userId, presetId);
+          if (!row) return json({ error: "Shipping preset not found" }, 404);
+          if (pm[2] === "apply") {
+            if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+            const body = await request.json().catch(() => ({}));
+            const ids = Array.isArray(body.lot_ids) ? [...new Set(body.lot_ids.map((x) => String(x || "").trim()).filter(Boolean))] : [];
+            if (!ids.length) return json({ error: "Select at least one listing" }, 400);
+            if (ids.length > BULK_LIMIT) return json({ error: `You can update at most ${BULK_LIMIT} listings at a time` }, 400);
+            const { results } = await env.DB.prepare(`SELECT * FROM lots WHERE seller_id = ? AND status != 'deleted' AND id IN (${ids.map(() => "?").join(",")})`).bind(userId, ...ids).all();
+            const found = new Set((results || []).map((l) => l.id));
+            const res = await applyPresetToLots(env, row, results || [], userId);
+            for (const id of ids) if (!found.has(id)) res.errors.push({ id, error: "Listing not found" });
+            return json({ ok: res.errors.length === 0, ...res });
+          }
+          if (request.method === "GET") return json({ preset: presetPublic(row) });
+          if (request.method === "PUT" || request.method === "PATCH") {
+            const body = await request.json().catch(() => ({}));
+            const parsed = parsePresetBody(body, row);
+            if (parsed.error) return json({ error: parsed.error }, 400);
+            const p = parsed.preset;
+            try {
+              await env.DB.prepare("UPDATE shipping_presets SET name = ?, size_class = ?, length_in = ?, width_in = ?, height_in = ?, weight_oz = ?, handling_days = ?, ship_from_zip = ?, price_mode = ?, price_cents = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+                .bind(p.name, p.size_class, p.length_in, p.width_in, p.height_in, p.weight_oz, p.handling_days, p.ship_from_zip, p.price_mode, p.price_cents, now, row.id, userId).run();
+            } catch (e) {
+              if (/UNIQUE|constraint/i.test(String(e.message))) return json({ error: "You already have a preset with that name" }, 409);
+              throw e;
+            }
+            const fresh = await loadOwnPreset(env, userId, row.id);
+            let applied = null;
+            if (body.apply_to_linked) {
+              const { results } = await env.DB.prepare("SELECT * FROM lots WHERE seller_id = ? AND shipping_preset_id = ? AND status IN ('active', 'draft', 'scheduled') LIMIT ?").bind(userId, row.id, BULK_LIMIT * 4).all();
+              applied = await applyPresetToLots(env, fresh, results || [], userId);
+            }
+            return json({ preset: presetPublic(fresh), ...(applied ? { updated: applied.updated, errors: applied.errors } : {}) });
+          }
+          if (request.method === "DELETE") {
+            // Listings keep the values they copied; they just stop being linked.
+            const r = await env.DB.prepare("UPDATE lots SET shipping_preset_id = NULL WHERE shipping_preset_id = ? AND seller_id = ?").bind(row.id, userId).run();
+            await env.DB.prepare("DELETE FROM shipping_presets WHERE id = ? AND user_id = ?").bind(row.id, userId).run();
+            return json({ status: "deleted", unlinked: (r.meta && r.meta.changes) || 0 });
+          }
+          return json({ error: "Method not allowed" }, 405);
+        } catch (e) {
+          return json({ error: e.message }, 400);
+        }
+      }
+    }
+
+    // ---- Feature 44: gentle heads-up on an auction when the seller's verified-email / purchase rule would stop this viewer ----
+    {
+      const bn = path.match(/^\/api\/lots\/([^/]+)\/bid-notice$/);
+      if (bn && request.method === "GET") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ notice: null });
+        const lot = await env.DB.prepare("SELECT id, seller_id, listing_type, status FROM lots WHERE id = ?").bind(decodeURIComponent(bn[1])).first();
+        if (!lot) return json({ notice: null });
+        return json({ notice: await bidNotice(env, now, { viewerId: userId, lot }) });
       }
     }
 
