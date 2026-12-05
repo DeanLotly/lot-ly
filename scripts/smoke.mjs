@@ -125,8 +125,9 @@ async function browse(chromium, lots, viewport, label) {
   const page = await ctx.newPage()
   const consoleErrors = []
   const exceptions = []
-  // Stock photos on Unsplash/Pexels are blocked by this box's egress rules; same allow-list as e2e/lib/config.mjs.
-  const ignoredNet = /favicon|apple-touch-icon|manifest\.webmanifest|robots\.txt|\/sw\.js|static\.cloudflareinsights\.com|beacon\.min\.js|unsplash|pexels/i
+  const thirdPartyImages = []
+  // Listings no longer use third-party image hosts; any request to Unsplash/Pexels fails the smoke check.
+  const ignoredNet = /favicon|apple-touch-icon|manifest\.webmanifest|robots\.txt|\/sw\.js|static\.cloudflareinsights\.com|beacon\.min\.js/i
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return
     const loc = msg.location() && msg.location().url || ''
@@ -134,6 +135,7 @@ async function browse(chromium, lots, viewport, label) {
     if (ignoredNet.test(loc) || ignoredNet.test(text)) return
     consoleErrors.push(text + (loc ? ' @' + loc : ''))
   })
+  page.on('request', (req) => { if (/unsplash\.com|pexels\.com/i.test(req.url())) thirdPartyImages.push(req.url().slice(0, 100)) })
   page.on('pageerror', (err) => {
     exceptions.push(String(err && err.message ? err.message : err))
   })
@@ -201,6 +203,8 @@ async function browse(chromium, lots, viewport, label) {
     if (!hasAction) fail(`${label} listing page missing expected content for “${title}”`)
     else ok(`${label} opened listing “${title}”`)
 
+    if (thirdPartyImages.length) fail(`${label} loaded third-party images: ${thirdPartyImages.slice(0, 3).join(' | ')}`)
+    else ok(`${label} no third-party image requests`)
     if (exceptions.length) fail(`${label} uncaught exception: ${exceptions.join(' | ')}`)
     if (consoleErrors.length) fail(`${label} console error: ${consoleErrors.join(' | ')}`)
     if (!exceptions.length && !consoleErrors.length) ok(`${label} no console errors or uncaught exceptions`)

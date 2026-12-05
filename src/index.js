@@ -15,7 +15,7 @@ const IMG_ORIGIN = "https://img.lot-ly.com"; // uploaded photos: R2 public domai
 const apiFetch = (env, pathAndQuery, init = {}) => (env && env.API && typeof env.API.fetch === "function"
   ? env.API.fetch(new Request(PROD + pathAndQuery, init))
   : fetch(API + pathAndQuery, init));
-const DEFAULT_IMAGE = "https://images.unsplash.com/photo-1618220179428-22790b461013?auto=format&fit=crop&w=1200&q=80";
+const DEFAULT_IMAGE = `${IMG_ORIGIN}/b176bb2f-ad69-424f-a532-d1ea04abea8c.jpg`;
 const DEFAULT_DESC = "Buy and sell secondhand clothes, home goods, electronics and more on Lot-ly.";
 
 const esc = (s) => String(s ?? "")
@@ -30,7 +30,6 @@ const firstImage = (keys, width = 1200) => {
   const k = (keys || "").split(",").map((x) => x.trim()).filter(Boolean)[0];
   if (!k) return DEFAULT_IMAGE;
   if (/^https?:\/\//i.test(k)) {
-    if (width && /images\.unsplash\.com/.test(k)) return k.replace(/w=\d+/, "w=" + width);
     return k;
   }
   return `${IMG_ORIGIN}/${encodeURIComponent(k)}`;
@@ -72,7 +71,7 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",
-  "Content-Security-Policy": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://img.lot-ly.com https://lot-ly-api.dean-holdings-fcc.workers.dev https://images.unsplash.com https://images.pexels.com; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://img.lot-ly.com https://lot-ly-api.dean-holdings-fcc.workers.dev; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "Cross-Origin-Opener-Policy": "same-origin",
 };

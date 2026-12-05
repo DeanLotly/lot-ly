@@ -138,22 +138,18 @@ export const CATS = [
   { id: 'Art', slugs: ['art'] },
   { id: 'Watches', slugs: ['watches'] },
 ]
+// Shown when a listing has no photo. Hosted on R2 like every other listing image.
 export const PLACEHOLDERS = [
-  'https://images.unsplash.com/photo-1618220179428-22790b461013?auto=format&fit=crop&w=800&q=80',
-  'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=800&q=80',
+  `${IMG_ORIGIN}/b176bb2f-ad69-424f-a532-d1ea04abea8c.jpg`,
 ]
 export function lotImageSrc(keys, i = 0, opts) {
   const k = (keys || '').split(',').map(s => s.trim()).filter(Boolean)[i]
   if (!k) {
-    const ph = PLACEHOLDERS[0]
-    const w = opts && opts.w
-    return w ? ph.replace(/w=\d+/, 'w=' + w) : ph
+    return PLACEHOLDERS[0]
   }
   if (/^https?:\/\//i.test(k)) {
     const legacy = LEGACY_IMG.exec(k)
     if (legacy) return `${IMG_ORIGIN}/${legacy[1]}`
-    const w = opts && opts.w
-    if (w && /images\.unsplash\.com/.test(k)) return k.replace(/w=\d+/, 'w=' + w)
     return k
   }
   return `${IMG_ORIGIN}/${encodeURIComponent(k)}`
