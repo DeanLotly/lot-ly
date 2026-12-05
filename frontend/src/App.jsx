@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
-import { HelpPages, SiteFooter, PAGE_META, isInfoRoute } from './HelpPages.jsx'
+import { SiteFooter } from './SiteFooter.jsx'
+import { PAGE_META, isInfoRoute } from './page-meta.js'
+
+const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m.HelpPages })))
+const Fallback = () => <div style={{ padding: 24, color: '#888', fontSize: 14 }}>Loading…</div>
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 function authHeaders(json) {
@@ -743,7 +747,8 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
   const [idx, setIdx] = useState(0)
   const [relisting, setRelisting] = useState(false)
   const touchX = useRef(null)
-  const { narrow } = useMedia()
+  const { narrow, width } = useMedia()
+  const desktop = width >= 900
   const photoCount = lot ? lotImageList(lot.image_keys).length : 0
   useLockBody(!!lot)
   useEffect(() => { setIdx(0) }, [lot && lot.id])
@@ -764,131 +769,211 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
   const prev = () => setIdx(i => (i - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1))
   const next = () => setIdx(i => (i + 1) % Math.max(list.length, 1))
   const imgSrc = list.length > 0 ? lotImageSrc(lot.image_keys, idx) : PLACEHOLDERS[0]
+  const ship = shippingInfo(lot)
+  const pretty = (v) => String(v || '').replace(/-/g, ' ')
+  const detailRows = [
+    lot.condition ? ['Condition', pretty(lot.condition)] : null,
+    lot.size ? ['Size', lot.size] : null,
+    lot.brand ? ['Brand', lot.brand] : null,
+    lot.category ? ['Category', pretty(lot.category)] : null,
+    ['Shipping', ship.label],
+    (lot.handling_days && ship.type !== 'pickup') ? ['Handling', 'Ships within ' + lot.handling_days + ' day' + (Number(lot.handling_days) === 1 ? '' : 's')] : null,
+    ['Returns', returnPolicyLabel(lot.return_policy)],
+  ].filter(Boolean)
+
+  const photoStage = (
+    <div style={{ position: 'relative', background: '#f5f5f5', width: '100%', height: desktop ? 'min(64vh, 640px)' : (narrow ? 320 : 280), minHeight: desktop ? 360 : undefined, borderRadius: desktop ? 16 : 0, overflow: 'hidden', touchAction: 'pan-y' }}
+      onTouchStart={e => { touchX.current = e.touches[0].clientX }}
+      onTouchEnd={e => {
+        if (touchX.current == null || list.length < 2) return
+        const dx = e.changedTouches[0].clientX - touchX.current
+        touchX.current = null
+        if (Math.abs(dx) > 40) { if (dx < 0) next(); else prev() }
+      }}>
+      <img src={imgSrc} alt={lot.title || ''} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
+      <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
+      <button onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
+      {list.length > 1 && (
+        <>
+          <button onClick={prev} aria-label="Previous photo" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>‹</button>
+          <button onClick={next} aria-label="Next photo" style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>›</button>
+        </>
+      )}
+    </div>
+  )
+
+  const thumbs = list.length > 1 ? (
+    <div style={{ display: 'flex', gap: 8, padding: desktop ? '10px 0 0' : '8px 12px', overflowX: 'auto' }}>
+      {list.map((k, i) => (
+        <img key={k + i} src={lotImageSrc(lot.image_keys, i, { w: 200 })} alt={`Photo ${i + 1}`} loading="lazy" decoding="async" onClick={() => setIdx(i)} style={{ width: desktop ? 64 : 48, height: desktop ? 64 : 48, flexShrink: 0, objectFit: 'cover', borderRadius: 8, cursor: 'pointer', border: i === idx ? '2px solid #111' : '2px solid transparent', opacity: i === idx ? 1 : 0.7 }} />
+      ))}
+    </div>
+  ) : null
+
+  const titleBlock = (
+    <div>
+      <div style={{ fontSize: desktop ? 26 : 22, fontWeight: 700, lineHeight: 1.25, marginBottom: 6 }}>{lot.title}{lot.seller_is_demo ? <span style={{ marginLeft: 8 }}><DemoBadge /></span> : null}</div>
+      {lot.status && lot.status !== 'active' && (
+        <div style={{ fontSize: 13, color: '#888', marginBottom: 8, textTransform: 'capitalize' }}>
+          {lot.closed_reason === 'no_bids' ? 'Ended — no bids' : lot.closed_reason === 'reserve_not_met' ? 'Ended — reserve not met' : lot.status === 'sold' && lot.order_status === 'refunded' ? 'Sold, then refunded' : lot.status === 'sold' ? 'Sold' : 'Ended'}
+          {lot.relisted_to ? ' · Relisted' : ''}
+        </div>
+      )}
+    </div>
+  )
+
+  const priceBlock = (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '8px 0 12px' }}>
+      <div>
+        <div style={{ fontSize: 12, color: '#999' }}>{lot.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
+        <PriceView lot={lot} />
+      </div>
+      {lot.listing_type !== 'fixed' && active && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>}
+    </div>
+  )
+
+  const descriptionBlock = (
+    <section style={{ margin: '8px 0 16px' }} aria-labelledby="lot-description-heading">
+      <div id="lot-description-heading" style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Description</div>
+      {lot.description && String(lot.description).trim()
+        ? <div style={{ fontSize: 15, color: '#333', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{lot.description}</div>
+        : <div style={{ fontSize: 14, color: '#888' }}>The seller didn’t add a description.</div>}
+    </section>
+  )
+
+  const detailsBlock = (
+    <section style={{ margin: '0 0 16px' }} aria-labelledby="lot-details-heading">
+      <div id="lot-details-heading" style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Item details</div>
+      <div style={{ border: '1px solid #eee', borderRadius: 12, overflow: 'hidden' }}>
+        {detailRows.map(([k, v], i) => (
+          <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, padding: '10px 12px', fontSize: 14, borderTop: i ? '1px solid #f0f0f0' : 'none', background: i % 2 ? '#fafafa' : '#fff' }}>
+            <span style={{ color: '#888', flexShrink: 0 }}>{k}</span>
+            <span style={{ color: '#111', textAlign: 'right', textTransform: (k === 'Condition' || k === 'Category') ? 'capitalize' : 'none' }}>{v}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+
+  const sellerCard = (
+    <section style={{ margin: '0 0 16px', padding: '12px 14px', border: '1px solid #eee', borderRadius: 12, background: '#fff' }}>
+      <div style={{ fontSize: 12, color: '#888', marginBottom: 4 }}>Seller</div>
+      <div onClick={() => onSeller && lot.seller_id && onSeller(lot)} style={{ fontWeight: 700, fontSize: 15, cursor: onSeller && lot.seller_id ? 'pointer' : 'default', textDecoration: onSeller && lot.seller_id ? 'underline' : 'none' }}>
+        {lot.seller_name || (lot.seller_id === 'demo' ? 'Lot-ly' : 'Seller')}
+        {lot.seller_is_demo ? <span> <DemoBadge /></span> : null}
+      </div>
+      {lot.seller_rating_count > 0 ? <div style={{ marginTop: 4 }}><RatingLabel avg={lot.seller_rating_avg} count={lot.seller_rating_count} /></div> : null}
+    </section>
+  )
+
+  const protectionBox = lot.listing_type === 'fixed' && !lot.seller_is_demo ? (
+    <div style={{ fontSize: 13, color: '#666', marginBottom: 12, padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10 }}>
+      <div style={{ fontWeight: 700, color: '#1b6b45', marginBottom: 4 }}>🛡 Buyer Protection</div>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Item</span><span>{money(lot.current_bid)}</span></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee (5% + $0.70)</span><span>{money(Math.round(lot.current_bid * 0.05) + 70)}</span></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Shipping</span><span>{ship.type === 'pickup' ? 'Pickup' : ship.cents ? money(ship.cents) : 'Free'}</span></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#111', borderTop: '1px solid #cfe9db', marginTop: 4, paddingTop: 4 }}><span>You pay</span><span>{money(lot.current_bid + Math.round(lot.current_bid * 0.05) + 70 + ship.cents)}</span></div>
+      <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>{ship.type === 'pickup' ? 'No shipping address is needed for local pickup. ' : "You'll confirm a shipping address at checkout. "}The seller is only paid once you confirm your item arrived. If it doesn't arrive, or isn't as described, open a claim within 2 days of delivery for a full refund. <a href="/buyer-protection" style={{ color: '#1b6b45' }}>How Buyer Protection works</a></div>
+    </div>
+  ) : (lot.listing_type !== 'fixed' && !lot.seller_is_demo ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 10 }}>🛡 Buyer Protection applies to every order</div> : null)
+
+  const actions = (
+    <div>
+      {!!lot.seller_away && <AwayNotice until={lot.seller_away_until} own={!!(user && user.id === lot.seller_id)} />}
+      {!!lot.seller_is_demo && (
+        <div style={{ fontSize: 13, color: '#6a5416', marginBottom: 10, padding: '10px 12px', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 10 }}>
+          <b>Demo listing — not for sale.</b> This sample item is here so you can browse the catalog. You can message the demo seller, but you can't buy, bid, or make an offer.
+        </div>
+      )}
+      {lot.reserve_price > 0 && lot.listing_type !== 'fixed' && (
+        <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>
+          {lot.closed_reason === 'reserve_not_met' ? 'Ended: reserve not met' : (lot.current_bid >= lot.reserve_price && (lot.bid_count > 0 || lot.status === 'sold') ? 'Reserve met' : 'Reserve not yet met')}
+        </div>
+      )}
+      {protectionBox}
+      {canRelist && (
+        <button disabled={relisting} onClick={async () => { setRelisting(true); await onRelist(lot); setRelisting(false) }} style={{ width: '100%', padding: '14px 16px', marginBottom: 12, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{relisting ? 'Relisting…' : 'Relist this item'}</button>
+      )}
+      {user && lot.seller_id === user.id && (
+        <div style={{ fontSize: 13, color: '#555', background: '#f6f4f1', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
+          {lot.views || 0} views · {lot.favorite_count || 0} watching
+          {lot.status === 'draft' ? ' · Draft' : ''}
+        </div>
+      )}
+      {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft') && !(Number(lot.bid_count) > 0) && onEdit && (
+        <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : 'Edit listing'}</button>
+      )}
+      {lot.listing_type === 'fixed' && lot.min_offer_cents > 0 && lot.status === 'active' && !lot.seller_is_demo && (
+        <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Minimum offer {money(lot.min_offer_cents)}</div>
+      )}
+      {active && lot.listing_type === 'fixed' && !lot.seller_is_demo && !lot.seller_away && !(user && user.id === lot.seller_id) && onShopBundle && (
+        <button type="button" onClick={() => onShopBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 10, background: '#f8f4ec', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
+          🧺 Shop bundle from {lot.seller_name || 'this seller'}
+          {parseTiers(lot.seller_bundle_tiers).length > 0 && <div style={{ fontSize: 12, fontWeight: 400, color: '#7a6a3a', marginTop: 2 }}>{tierText(parseTiers(lot.seller_bundle_tiers))} · one shipping charge</div>}
+        </button>
+      )}
+      {active && !lot.seller_is_demo && !lot.seller_away && (lot.listing_type === 'fixed' ? (
+        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          <button onClick={() => onPurchase && onPurchase(lot)} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Buy</button>
+          <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
+        </div>
+      ) : active && !lot.seller_is_demo && !lot.seller_away ? (
+        <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ width: '100%', marginBottom: 8, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
+      ) : null)}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {active && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
+        <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
+        {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
+      </div>
+    </div>
+  )
+
+  const rails = (
+    <div style={{ marginTop: desktop ? 28 : 20, paddingTop: 8, borderTop: '1px solid #eee' }}>
+      <LotRail title="Similar items" lots={(similar || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
+      <LotRail title="More from this seller" lots={(moreFromSeller || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
+    </div>
+  )
+
+  const infoColumn = desktop ? (
+    <div style={{ flex: '1 1 46%', minWidth: 0, padding: '4px 4px 24px 8px' }}>
+      {titleBlock}
+      {priceBlock}
+      {descriptionBlock}
+      {detailsBlock}
+      {sellerCard}
+      {actions}
+    </div>
+  ) : (
+    <div style={{ padding: '16px 16px calc(24px + env(safe-area-inset-bottom, 0px))' }}>
+      {titleBlock}
+      {priceBlock}
+      {actions}
+      {descriptionBlock}
+      {detailsBlock}
+      {sellerCard}
+    </div>
+  )
+
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'center', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }} onClick={onClose} onWheel={e => { if (e.target === e.currentTarget) e.preventDefault() }}>
-      <div style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: 440, width: '100%', maxHeight: narrow ? '100dvh' : 'min(90vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : undefined, display: 'flex', flexDirection: 'column', overflow: 'hidden', overscrollBehavior: 'contain' }} onClick={e => e.stopPropagation()}>
-        <div style={{ height: narrow ? 260 : 220, flexShrink: 0, background: '#f5f5f5', position: 'relative', touchAction: 'pan-y' }}
-          onTouchStart={e => { touchX.current = e.touches[0].clientX }}
-          onTouchEnd={e => {
-            if (touchX.current == null || list.length < 2) return
-            const dx = e.changedTouches[0].clientX - touchX.current
-            touchX.current = null
-            if (Math.abs(dx) > 40) { if (dx < 0) next(); else prev() }
-          }}>
-          <img src={imgSrc} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-          {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
-          <button onClick={onClose} style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 18, cursor: 'pointer' }}>×</button>
-          <button onClick={() => onWatch && onWatch(lot.id)} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
-          {list.length > 1 && (
-            <>
-              <button onClick={prev} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 18, cursor: 'pointer' }}>‹</button>
-              <button onClick={next} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 18, cursor: 'pointer' }}>›</button>
-            </>
-          )}
-        </div>
-        {list.length > 1 && (
-          <div style={{ display: 'flex', gap: 6, padding: '8px 12px', overflowX: 'auto', flexShrink: 0, background: '#fafafa', borderBottom: '1px solid #eee' }}>
-            {list.map((k, i) => (
-              <img key={k + i} src={lotImageSrc(lot.image_keys, i, { w: 200 })} alt={`Photo ${i + 1}`} loading="lazy" decoding="async" onClick={() => setIdx(i)} style={{ width: 48, height: 48, flexShrink: 0, objectFit: 'cover', borderRadius: 8, cursor: 'pointer', border: i === idx ? '2px solid #111' : '2px solid transparent', opacity: i === idx ? 1 : 0.7 }} />
-            ))}
+      <div style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desktop ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : undefined, display: 'flex', flexDirection: 'column', overflow: 'hidden', overscrollBehavior: 'contain' }} onClick={e => e.stopPropagation()}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+          <div style={{ display: 'flex', flexDirection: desktop ? 'row' : 'column', alignItems: 'flex-start', gap: desktop ? 28 : 0, padding: desktop ? 24 : 0 }}>
+            <div style={{ flex: desktop ? '1 1 48%' : 'none', width: desktop ? '48%' : '100%', position: desktop ? 'sticky' : 'static', top: 0 }}>
+              {photoStage}
+              {thumbs}
+            </div>
+            {infoColumn}
           </div>
-        )}
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20, overscrollBehavior: 'contain' }}>
-          <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 4 }}>{lot.title}{lot.seller_is_demo ? <span style={{ marginLeft: 8 }}><DemoBadge /></span> : null}</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10, fontSize: 12 }}>
-            {lot.brand && <span style={{ color: '#555' }}>{lot.brand}</span>}
-            {lot.condition && <span style={{ color: '#a67c52', textTransform: 'capitalize' }}>{lot.condition.replace(/-/g, ' ')}</span>}
-            {lot.size && <span style={{ color: '#666' }}>Size: {lot.size}</span>}
-            {lot.category && <span style={{ color: '#888', textTransform: 'capitalize' }}>{lot.category}</span>}
-          </div>
-          {lot.description && <div style={{ fontSize: 14, color: '#555', marginBottom: 12, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{lot.description}</div>}
-          {!!lot.seller_away && <AwayNotice until={lot.seller_away_until} own={!!(user && user.id === lot.seller_id)} />}
-          {!!lot.seller_is_demo && (
-            <div style={{ fontSize: 13, color: '#6a5416', marginBottom: 10, padding: '10px 12px', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 10 }}>
-              <b>Demo listing — not for sale.</b> This sample item is here so you can browse the catalog. You can message the demo seller, but you can't buy, bid, or make an offer.
-            </div>
-          )}
-          <div style={{ fontSize: 13, color: '#666', marginBottom: 8, padding: '10px 12px', background: '#f8f8f8', borderRadius: 8, lineHeight: 1.45 }}>
-            <div style={{ fontWeight: 600, marginBottom: 2 }}>Shipping</div>
-            {shippingInfo(lot).label}
-            {lot.handling_days && shippingInfo(lot).type !== 'pickup' ? <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>Ships within {lot.handling_days} day{Number(lot.handling_days) === 1 ? '' : 's'}</div> : null}
-            <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{returnPolicyLabel(lot.return_policy)}</div>
-          </div>
-          <div style={{ fontSize: 13, color: '#444', marginBottom: 16 }}>Sold by <span onClick={() => onSeller && lot.seller_id && onSeller(lot)} style={{ fontWeight: 600, cursor: onSeller && lot.seller_id ? 'pointer' : 'default', textDecoration: onSeller && lot.seller_id ? 'underline' : 'none' }}>{lot.seller_name || (lot.seller_id === 'demo' ? 'Lot-ly' : 'Seller')}</span>{lot.seller_is_demo ? <span> <DemoBadge /></span> : null}{lot.seller_rating_count > 0 ? <span> <RatingLabel avg={lot.seller_rating_avg} count={lot.seller_rating_count} /></span> : null}</div>
-          {lot.reserve_price > 0 && lot.listing_type !== 'fixed' && (
-            <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>
-              {lot.closed_reason === 'reserve_not_met' ? 'Ended: reserve not met' : (lot.current_bid >= lot.reserve_price && (lot.bid_count > 0 || lot.status === 'sold') ? 'Reserve met' : 'Reserve not yet met')}
-            </div>
-          )}
-          {lot.status && lot.status !== 'active' && (
-            <div style={{ fontSize: 13, color: '#888', marginBottom: 10, textTransform: 'capitalize' }}>
-              {lot.closed_reason === 'no_bids' ? 'Ended — no bids' : lot.closed_reason === 'reserve_not_met' ? 'Ended — reserve not met' : lot.status === 'sold' && lot.order_status === 'refunded' ? 'Sold, then refunded' : lot.status === 'sold' ? 'Sold' : 'Ended'}
-              {lot.relisted_to ? ' · Relisted' : ''}
-            </div>
-          )}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10, marginTop: 8 }}>
-            <div>
-              <div style={{ fontSize: 12, color: '#999' }}>{lot.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
-              <PriceView lot={lot} />
-            </div>
-            {lot.listing_type !== 'fixed' && active && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>}
-          </div>
-          {lot.listing_type === 'fixed' && !lot.seller_is_demo && (
-            <div style={{ fontSize: 13, color: '#666', marginBottom: 12, padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10 }}>
-              <div style={{ fontWeight: 700, color: '#1b6b45', marginBottom: 4 }}>🛡 Buyer Protection</div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Item</span><span>{money(lot.current_bid)}</span></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee (5% + $0.70)</span><span>{money(Math.round(lot.current_bid * 0.05) + 70)}</span></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Shipping</span><span>{shippingInfo(lot).type === 'pickup' ? 'Pickup' : shippingInfo(lot).cents ? money(shippingInfo(lot).cents) : 'Free'}</span></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#111', borderTop: '1px solid #cfe9db', marginTop: 4, paddingTop: 4 }}><span>You pay</span><span>{money(lot.current_bid + Math.round(lot.current_bid * 0.05) + 70 + shippingInfo(lot).cents)}</span></div>
-              <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>You'll confirm a shipping address at checkout. The seller is only paid once you confirm your item arrived. If it doesn't arrive, or isn't as described, open a claim within 2 days of delivery for a full refund. <a href="/buyer-protection" style={{ color: '#1b6b45' }}>How Buyer Protection works</a></div>
-            </div>
-          )}
-          {lot.listing_type !== 'fixed' && !lot.seller_is_demo && <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 10 }}>🛡 Buyer Protection applies to every order</div>}
-          {canRelist && (
-            <button disabled={relisting} onClick={async () => { setRelisting(true); await onRelist(lot); setRelisting(false) }} style={{ width: '100%', padding: '14px 16px', marginBottom: 12, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{relisting ? 'Relisting…' : 'Relist this item'}</button>
-          )}
-          {user && lot.seller_id === user.id && (
-            <div style={{ fontSize: 13, color: '#555', background: '#f6f4f1', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
-              {lot.views || 0} views · {lot.favorite_count || 0} watching
-              {lot.status === 'draft' ? ' · Draft' : ''}
-            </div>
-          )}
-          {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft') && !(Number(lot.bid_count) > 0) && onEdit && (
-            <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : 'Edit listing'}</button>
-          )}
-          {lot.listing_type === 'fixed' && lot.min_offer_cents > 0 && lot.status === 'active' && !lot.seller_is_demo && (
-            <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Minimum offer {money(lot.min_offer_cents)}</div>
-          )}
-          {active && lot.listing_type === 'fixed' && !lot.seller_is_demo && !lot.seller_away && !(user && user.id === lot.seller_id) && onShopBundle && (
-            <button type="button" onClick={() => onShopBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 10, background: '#f8f4ec', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
-              🧺 Shop bundle from {lot.seller_name || 'this seller'}
-              {parseTiers(lot.seller_bundle_tiers).length > 0 && <div style={{ fontSize: 12, fontWeight: 400, color: '#7a6a3a', marginTop: 2 }}>{tierText(parseTiers(lot.seller_bundle_tiers))} · one shipping charge</div>}
-            </button>
-          )}
-          <div style={{ marginTop: 20 }}>
-            <LotRail title="Similar items" lots={(similar || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
-            <LotRail title="More from this seller" lots={(moreFromSeller || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
-          </div>
-        </div>
-        <div style={{ flexShrink: 0, padding: '10px 16px calc(12px + env(safe-area-inset-bottom, 0px))', borderTop: '1px solid #eee', background: '#fff' }}>
-          {active && !lot.seller_is_demo && !lot.seller_away && (lot.listing_type === 'fixed' ? (
-            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-              <button onClick={() => onPurchase && onPurchase(lot)} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Buy</button>
-              <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
-            </div>
-          ) : active && !lot.seller_is_demo && !lot.seller_away ? (
-            <button onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ width: '100%', marginBottom: 8, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Bid</button>
-          ) : null)}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {active && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
-            <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
-            {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
-          </div>
+          <div style={{ padding: desktop ? '0 24px 28px' : '0 16px 28px' }}>{rails}</div>
         </div>
       </div>
     </div>
   )
 }
+
 
 function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, pick }) {
   const h = 110 + (lot.id.charCodeAt(lot.id.length - 1) % 100)
@@ -3322,7 +3407,7 @@ export default function App() {
       </div>}
 
       <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: phone ? '16px 12px calc(88px + env(safe-area-inset-bottom, 0px))' : '16px 12px 40px' }}>
-        {isInfoRoute(route.name) && <HelpPages page={route.name} onGo={go} />}
+        {isInfoRoute(route.name) && <Suspense fallback={<Fallback />}><HelpPages page={route.name} onGo={go} /></Suspense>}
         {user && user.suspended && (
           <div style={{ margin: '0 0 12px', padding: '12px 14px', background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
             This account is suspended{user.suspend_reason ? ': ' + user.suspend_reason : '.'}

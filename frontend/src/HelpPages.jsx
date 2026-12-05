@@ -1,3 +1,5 @@
+import { INFO_ROUTES, isInfoRoute, PAGE_META } from './page-meta.js'
+export { INFO_ROUTES, isInfoRoute, PAGE_META }
 const wrap = { maxWidth: 640, margin: '0 auto 24px', background: '#fff', border: '1px solid #eee', borderRadius: 16, padding: '22px 20px 28px', lineHeight: 1.55, color: '#222', fontSize: 15 }
 const h1 = { fontSize: 26, fontWeight: 800, letterSpacing: '-0.4px', margin: '0 0 8px' }
 const h2 = { fontSize: 18, fontWeight: 700, margin: '22px 0 8px' }
@@ -5,37 +7,6 @@ const p = { margin: '0 0 12px' }
 const ul = { margin: '0 0 12px', paddingLeft: 20 }
 const draft = { background: '#fff6db', border: '1px solid #ead889', color: '#5c4b10', borderRadius: 10, padding: '10px 12px', fontSize: 13, margin: '0 0 16px', lineHeight: 1.45 }
 const muted = { color: '#666', fontSize: 13, margin: '16px 0 0' }
-
-export const INFO_ROUTES = ['help', 'buyer-protection', 'terms', 'privacy']
-
-export function isInfoRoute(name) {
-  return INFO_ROUTES.includes(name)
-}
-
-export const PAGE_META = {
-  help: { title: 'Help — How Lot-ly works', description: 'How buying, selling, offers, bundles, shipping and payouts work on Lot-ly.' },
-  'buyer-protection': { title: 'Buyer Protection — Lot-ly', description: 'How Lot-ly Buyer Protection works: the 5% + $0.70 fee, the 2-day claim window, refunds and when sellers are paid.' },
-  terms: { title: 'Terms of use (draft) — Lot-ly', description: 'Draft terms of use for Lot-ly. This is a placeholder for review and is not legal advice.' },
-  privacy: { title: 'Privacy (draft) — Lot-ly', description: 'Draft privacy policy for Lot-ly. This is a placeholder for review and is not legal advice.' },
-  home: { title: 'Lot-ly — Buy and sell secondhand', description: 'Buy and sell secondhand clothes, home goods, electronics and more on Lot-ly.' },
-  search: { title: 'Search | Lot-ly', description: 'Search secondhand listings on Lot-ly.' },
-}
-
-export function SiteFooter({ onGo }) {
-  const go = (path) => (e) => { e.preventDefault(); onGo(path) }
-  const a = { color: '#555', textDecoration: 'none', fontSize: 13 }
-  return (
-    <footer style={{ marginTop: 28, padding: '18px 4px 8px', borderTop: '1px solid #eee', color: '#888', fontSize: 12, lineHeight: 1.6 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', marginBottom: 8 }}>
-        <a href="/help" onClick={go('/help')} style={a}>Help</a>
-        <a href="/buyer-protection" onClick={go('/buyer-protection')} style={a}>Buyer Protection</a>
-        <a href="/terms" onClick={go('/terms')} style={a}>Terms</a>
-        <a href="/privacy" onClick={go('/privacy')} style={a}>Privacy</a>
-      </div>
-      <div>Lot-ly is a secondhand marketplace. Checkout today records orders on a ledger; card payments are not charged yet.</div>
-    </footer>
-  )
-}
 
 export function HelpPages({ page, onGo }) {
   const go = (path) => (e) => { e.preventDefault(); onGo(path) }
