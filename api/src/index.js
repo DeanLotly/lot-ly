@@ -1418,11 +1418,35 @@ const handleRequest = async (request, env) => {
       }
     }
     if (path.startsWith("/api/image/")) {
-      const key = path.replace("/api/image/", "");
+      const key = decodeURIComponent(path.replace("/api/image/", ""));
+      if (!key || key.includes("..")) return new Response("Not found", { status: 404, headers: cors });
+      const wantW = Math.min(1600, Math.max(0, parseInt(url.searchParams.get("w") || "0", 10) || 0));
+      const imgHeaders = (ctype) => ({ ...cors, "Content-Type": ctype, "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'none'; sandbox" });
+      // Serve a cached resized variant when the client asked for a thumbnail width.
+      const thumbKey = wantW ? `${key}__w${wantW}` : null;
+      if (thumbKey) {
+        const cached = await env.IMAGES.get(thumbKey);
+        if (cached) return new Response(cached.body, { headers: imgHeaders(cached.httpMetadata?.contentType || "image/jpeg") });
+      }
       const obj = await env.IMAGES.get(key);
       if (!obj) return new Response("Not found", { status: 404, headers: cors });
       const ctype = obj.httpMetadata?.contentType || "image/jpeg";
-      return new Response(obj.body, { headers: { ...cors, "Content-Type": ctype, "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'none'; sandbox" } });
+      if (!wantW || url.searchParams.get("orig") === "1") {
+        return new Response(obj.body, { headers: imgHeaders(ctype) });
+      }
+      // Try Cloudflare Image Resizing when it is enabled on the account; otherwise fall back to the original.
+      try {
+        const origin = new URL(request.url);
+        origin.search = "orig=1";
+        const resized = await fetch(origin.toString(), { cf: { image: { width: wantW, height: wantW, fit: "scale-down", quality: 70, format: "auto" } } });
+        if (resized.ok && (resized.headers.get("content-type") || "").startsWith("image/")) {
+          const buf = await resized.arrayBuffer();
+          const outType = resized.headers.get("content-type") || "image/jpeg";
+          try { await env.IMAGES.put(thumbKey, buf, { httpMetadata: { contentType: outType } }); } catch (_e) { /* cache is best-effort */ }
+          return new Response(buf, { headers: imgHeaders(outType) });
+        }
+      } catch (_e) { /* Image Resizing may not be enabled */ }
+      return new Response(obj.body, { headers: imgHeaders(ctype) });
     }
     if (path === "/api/my-bids" && request.method === "GET") {
       const userId = await userIdFromRequest();
