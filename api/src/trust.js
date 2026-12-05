@@ -189,7 +189,10 @@ const includesPhrase = (hay, phrase) => {
   const p = foldLeet(phrase).toLowerCase();
   if (!p) return false;
   if (hay.includes(p)) return true;
-  if (hay.replace(/[^a-z0-9]+/g, "").includes(p.replace(/[^a-z0-9]+/g, ""))) return true;
+  // Catch spaced-out evasions like "re plica", but only for phrases with letters and enough length:
+  // squashing "1:1" down to "11" matched any listing containing 11 (iPhone 11, size 11, 2011...).
+  const squashed = p.replace(/[^a-z0-9]+/g, "");
+  if (squashed.length >= 5 && /[a-z]/.test(squashed) && hay.replace(/[^a-z0-9]+/g, "").includes(squashed)) return true;
   return false;
 };
 

@@ -163,3 +163,12 @@ test('new-account caps lift only when the account is old enough and has a sale',
   assert.match(limitError('listing', 10, 10), /10 active/)
   assert.match(limitError('chat', 8, 8), /8 new conversations/)
 })
+
+test("numbers like 11 never trip the 1:1 replica rule, but real replicas still do", () => {
+  for (const title of ["iPhone 11 case", "Size 11 Nike shoes", "Vintage 2011 lamp", "Air Jordan 11 Retro"]) {
+    assert.equal(scanListing({ title, description: "Good condition, pickup only." }).hard, null, title);
+  }
+  for (const title of ["Nike Dunk 1:1 replica", "Nike Dunk 1:1", "re plica handbag", "knock-off bag"]) {
+    assert.equal(scanListing({ title, description: "Great price." }).hard.category, "counterfeit", title);
+  }
+});
