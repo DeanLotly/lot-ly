@@ -229,15 +229,13 @@ function memoryAuction() {
             lot.auction_rev = rev + 1
             return { meta: { changes: 1 } }
           }
-          if (/RAISE\(ABORT/.test(s)) {
+          if (/INSERT INTO lots/.test(s) && /SELECT \* FROM lots/.test(s)) {
             const [id, expectRev, currentBid, leader, ends] = args
             const lot = lots.get(id)
             if (lot && Number(lot.auction_rev) === Number(expectRev) && lot.current_bid === currentBid && lot.leading_bidder_id === leader && lot.ends_at === ends) {
-              return { row: 1, meta: { changes: 0 } }
+              return { meta: { changes: 0 } }
             }
-            const e = new Error('bid conflict')
-            e.message = 'bid conflict'
-            throw e
+            throw new Error('UNIQUE constraint failed: lots.id')
           }
           throw new Error('unexpected sql ' + s)
         })

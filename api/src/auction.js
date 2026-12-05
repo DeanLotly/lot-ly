@@ -250,11 +250,18 @@ export const placeProxyBid = async (env, { lot, bidderId, maxAmount, now, notify
       originalEnds,
       lotId, now, rev, previousPrice, fresh.ends_at
     ));
-    // D1 batch commits a 0-change UPDATE. Abort so the max/bid writes roll back.
+    // D1 batch commits a 0-change UPDATE. Duplicate-PK INSERT aborts the tx so max/bid writes roll back.
+    // (RAISE() is trigger-only in SQLite/D1.)
     stmts.push(env.DB.prepare(
-      `SELECT CASE WHEN EXISTS (
-         SELECT 1 FROM lots WHERE id = ? AND COALESCE(auction_rev, 0) = ? AND current_bid = ? AND leading_bidder_id = ? AND ends_at = ?
-       ) THEN 1 ELSE RAISE(ABORT, 'bid conflict') END`
+      `INSERT INTO lots
+       SELECT * FROM lots
+       WHERE id = ?
+         AND NOT (
+           COALESCE(auction_rev, 0) = ?
+           AND current_bid = ?
+           AND leading_bidder_id = ?
+           AND ends_at = ?
+         )`
     ).bind(lotId, rev + 1, settled.currentBid, settled.leaderId, newEnds));
 
     let results;
