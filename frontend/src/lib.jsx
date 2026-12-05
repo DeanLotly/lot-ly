@@ -177,11 +177,11 @@ export function AwayNotice({ until, own }) {
 
 export const LIMIT = 24
 export const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', color: '', material: '', type: '', sort: 'newest' }
-export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'settings', 'notifications', 'email', 'security', 'support', 'admin']
+export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'preferences', 'settings', 'notifications', 'email', 'security', 'support', 'admin']
 export const ACCOUNT_LABELS = {
   overview: 'Overview', wallet: 'Wallet', dashboard: 'Dashboard', listings: 'My listings', orders: 'Orders', returns: 'Returns', claims: 'Claims',
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites', following: 'Following', recent: 'Recently viewed',
-  addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', support: 'Support', admin: 'Admin',
+  addresses: 'Addresses', searches: 'Saved searches', preferences: 'Preferences', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', support: 'Support', admin: 'Admin',
 }
 export const PAGE_MAX = 1240
 export function pageGutter(width) {
@@ -1687,6 +1687,9 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         </div>
         <div className="lot-seller" style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
         {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <div className="lot-bundle-flag" style={{ fontSize: 11, color: '#7a6a3a', marginTop: 3 }}>Bundle discount available</div> : null}
+        {lot.feed_explain && lot.feed_explain.reasons && lot.feed_explain.reasons.length > 0 && (
+          <div className="feed-explain">{lot.feed_explain.reasons.join(' · ')}</div>
+        )}
         {canRelist && (
           <button onClick={e => { e.stopPropagation(); onRelist && onRelist(lot) }} style={{ marginTop: 8, width: '100%', padding: '8px 10px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Relist</button>
         )}

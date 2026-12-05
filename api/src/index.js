@@ -20,6 +20,9 @@ import {
   insertFlag, writeAudit, recordMessageSafety, queueListingIfSoft, listingFieldsOf,
   maybeQueueNewAccountAnomaly, loadTrustSignals, listModerationFlags, enrichFlag, SIGNAL_LABEL,
 } from "./trust.js";
+import {
+  loadFeedPrefs, saveFeedPrefs, serveForYouFeed, bustFeedCache,
+} from "./feed.js";
 
 import {
   listingHealth, parseAutoRelistMax, shouldAutoRelist, parseRelistOptions,
@@ -1647,7 +1650,7 @@ const handleRequest = async (request, env, ctx) => {
         await env.DB.prepare("INSERT INTO users (id, email, password_hash, name, username) VALUES (?, ?, ?, ?, ?)").bind(id, email, await hashPassword(password), name, username).run();
         const created = await createSession(env, now, id, request);
         track(sendVerification(env, now, { id, email, name, is_demo: 0 }));
-        return json({ token: created.token, user: { id, email, name, email_verified: false } });
+        return json({ token: created.token, user: { id, email, name, email_verified: false, feed_prefs: { categories: [], sizes: [], brands: [], min_price: null, max_price: null, onboarded: false } } });
       } catch (e) {
         return json({ error: (e.message || "").includes("UNIQUE") ? "Email already registered" : e.message }, 400);
       }
@@ -1687,7 +1690,8 @@ const handleRequest = async (request, env, ctx) => {
           catch (e) { console.error("rehash failed:", e && e.message ? e.message : "error"); }
         }
         const created = await createSession(env, now, user.id, request);
-        return json({ token: created.token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at } });
+        const loginPrefs = await loadFeedPrefs(env, user.id);
+        return json({ token: created.token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at, feed_prefs: loginPrefs } });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -1749,8 +1753,20 @@ const handleRequest = async (request, env, ctx) => {
           const lim = await loadAccountLimits(env, user.id, now);
           user.limits = limitsPublic(lim);
         } catch (_e) { user.limits = { new_account: false }; }
+        try { user.feed_prefs = await loadFeedPrefs(env, user.id); }
+        catch (_e) { user.feed_prefs = { categories: [], sizes: [], brands: [], min_price: null, max_price: null, onboarded: false }; }
       }
       return json({ user });
+    }
+    if (path === "/api/me/feed-prefs" && (request.method === "GET" || request.method === "PUT" || request.method === "POST")) {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      if (request.method === "GET") return json({ prefs: await loadFeedPrefs(env, userId) });
+      const body = await request.json().catch(() => ({}));
+      const complete = !!(body.done || body.skipped || body.onboarded);
+      const prefs = await saveFeedPrefs(env, userId, now, body, { complete });
+      try { await bustFeedCache(userId); } catch (_e) {}
+      return json({ prefs });
     }
     if (path === "/api/me/limits" && request.method === "GET") {
       const userId = await userIdFromRequest();
@@ -1804,6 +1820,17 @@ const handleRequest = async (request, env, ctx) => {
         }
       }
       return json(out, 200, { "Cache-Control": "private, no-store" });
+    }
+    if (path === "/api/feed" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in to see your feed" }, 401);
+      const explainWanted = url.searchParams.get("explain") === "1";
+      const explain = explainWanted && !!(await isAdmin(userId));
+      const payload = await serveForYouFeed(env, {
+        userId, now, url, explain, includeDemo: showDemo(env),
+        decodeCursor: b64urlDec, encodeCursor: b64urlEnc,
+      });
+      return json(payload, 200, { "Cache-Control": "private, no-store" });
     }
     if (path === "/api/lots" && request.method === "GET") {
       try {
