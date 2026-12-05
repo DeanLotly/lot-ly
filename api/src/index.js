@@ -1,5 +1,5 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail } from "./email.js";
-import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, MIN_PASSWORD } from "./auth.js";
+import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, imageSize, MIN_PASSWORD } from "./auth.js";
 import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS } from "./shipping.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
@@ -408,6 +408,7 @@ const runMaintenance = async (env, now) => {
   await pruneEmailData(env, now).catch(() => {});
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
   try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ }
+  try { await backfillLotImageDims(env, now); } catch (_e) { /* image dims are best-effort */ }
 };
 
 const OFFER_TTL = 48 * 3600;
@@ -709,6 +710,67 @@ const normalizeImageKeys = (raw) => {
   return { keys: joined, count: list.length };
 };
 
+const firstImageKey = (raw) => String(raw == null ? "" : raw).split(",").map((s) => s.trim()).filter(Boolean)[0] || "";
+
+const readImageHead = async (env, key) => {
+  try {
+    if (/^https?:\/\//i.test(key)) {
+      const res = await fetch(key, { headers: { Range: "bytes=0-65535", "User-Agent": "Lot-ly/1.0" } });
+      if (!res.ok && res.status !== 206) return null;
+      const buf = new Uint8Array(await res.arrayBuffer());
+      return buf.byteLength > 65536 ? buf.subarray(0, 65536) : buf;
+    }
+    let obj = null;
+    try { obj = await env.IMAGES.get(key, { range: { offset: 0, length: 65536 } }); } catch (_e) { obj = null; }
+    if (!obj) obj = await env.IMAGES.get(key);
+    if (!obj) return null;
+    const buf = new Uint8Array(await obj.arrayBuffer());
+    return buf.byteLength > 65536 ? buf.subarray(0, 65536) : buf;
+  } catch (_e) {
+    return null;
+  }
+};
+
+const recordImageMeta = async (env, key, dim, now) => {
+  if (!key || !dim) return dim;
+  try {
+    await env.DB.prepare("INSERT OR REPLACE INTO image_meta (key, width, height, created_at) VALUES (?, ?, ?, ?)").bind(key, dim.width, dim.height, now).run();
+  } catch (_e) { /* table may not exist on a stale deploy */ }
+  return dim;
+};
+
+const syncLotImageDims = async (env, lotId, keysStr, now) => {
+  const keys = String(keysStr == null ? "" : keysStr).split(",").map((s) => s.trim()).filter(Boolean);
+  let first = null;
+  for (const key of keys) {
+    let row = null;
+    try { row = await env.DB.prepare("SELECT width, height FROM image_meta WHERE key = ?").bind(key).first(); } catch (_e) { row = null; }
+    if (!row || !row.width || !row.height) {
+      const head = await readImageHead(env, key);
+      const dim = head && imageSize(head);
+      if (dim) {
+        await recordImageMeta(env, key, dim, now);
+        row = dim;
+      }
+    }
+    if (row && row.width && row.height && !first) first = row;
+  }
+  try {
+    await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(first ? first.width : null, first ? first.height : null, lotId).run();
+  } catch (_e) {}
+  return first;
+};
+
+let lastDimsAt = 0;
+const backfillLotImageDims = async (env, now, limit = 15) => {
+  if (now - lastDimsAt < 20) return;
+  lastDimsAt = now;
+  try {
+    const { results } = await env.DB.prepare("SELECT id, image_keys FROM lots WHERE (image_width IS NULL OR image_width = 0) AND image_keys IS NOT NULL AND image_keys != '' LIMIT ?").bind(limit).all();
+    for (const lot of results || []) await syncLotImageDims(env, lot.id, lot.image_keys, now);
+  } catch (_e) { /* best-effort */ }
+};
+
 const parseBundleTiers = (raw) => {
   let arr = raw;
   if (typeof raw === "string") { try { arr = JSON.parse(raw); } catch { return { error: "Invalid bundle discounts" }; } }
@@ -876,7 +938,7 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
           COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
 
-const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.status, l.views, l.created_at, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_width, l.image_height, l.status, l.views, l.created_at, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
@@ -1621,6 +1683,10 @@ const handleRequest = async (request, env, ctx) => {
         if (body.title != null && !String(body.title).trim() && (lot.status !== "draft" || publishing)) return json({ error: "Title is required" }, 400);
         const updated = await env.DB.prepare("UPDATE lots SET " + sets.join(", ") + " WHERE id = ? AND seller_id = ? AND status IN ('active', 'draft')").bind(...binds, lot.id, userId).run();
         if (!updated.meta.changes) return json({ error: "Listing could not be updated" }, 409);
+        if (body.image_key != null || body.image_keys != null) {
+          const imgs = normalizeImageKeys(body.image_keys != null ? body.image_keys : body.image_key);
+          if (imgs.keys) await syncLotImageDims(env, lot.id, imgs.keys, now);
+        }
         const fresh = await env.DB.prepare(`
           SELECT ${LOT_SELECT},
             EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited
@@ -1696,6 +1762,7 @@ const handleRequest = async (request, env, ctx) => {
         const title = String(body.title || "").trim() || (asDraft ? "Untitled draft" : "");
         if (!asDraft && !title) return json({ error: "Title is required" }, 400);
         await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy).run();
+        if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
         if (createdLot && !asDraft) await notifySavedSearchMatches(env, now, createdLot);
         return json({ id, status: asDraft ? "draft" : "created", lot: createdLot });
@@ -1720,6 +1787,11 @@ const handleRequest = async (request, env, ctx) => {
             `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`
           ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none").run();
+          if (lot.image_width && lot.image_height) {
+            await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
+          } else if (lot.image_keys) {
+            await syncLotImageDims(env, id, lot.image_keys, now);
+          }
           const copy = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
           return json({ id, status: "draft", lot: copy });
         }
@@ -1928,6 +2000,11 @@ const handleRequest = async (request, env, ctx) => {
             `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, relisted_from, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
           ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || null, lot.shipping_cents || 0, listingType, starting, starting, reserve, endsAt, lot.image_keys || null, lot.id).run();
+          if (lot.image_width && lot.image_height) {
+            await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
+          } else if (lot.image_keys) {
+            await syncLotImageDims(env, id, lot.image_keys, now);
+          }
           const linked = await env.DB.prepare("UPDATE lots SET relisted_to = ? WHERE id = ? AND relisted_to IS NULL").bind(id, lot.id).run();
           if (!linked.meta.changes) {
             await env.DB.prepare("UPDATE lots SET status = 'ended' WHERE id = ? AND status = 'active' AND relisted_from = ?").bind(id, lot.id).run();
@@ -1972,9 +2049,11 @@ const handleRequest = async (request, env, ctx) => {
         if (buf.byteLength > UPLOAD_MAX_BYTES) return json({ error: "Image must be 8 MB or smaller" }, 400);
         const sniffed = sniffImage(buf.subarray(0, 16));
         if (!sniffed) return json({ error: "Please upload a JPEG, PNG, WebP, or GIF image" }, 400);
+        const dim = imageSize(buf);
         const key = crypto.randomUUID() + "." + sniffed.ext;
         await env.IMAGES.put(key, buf, { httpMetadata: { contentType: sniffed.type } });
-        return json({ key, content_type: sniffed.type });
+        if (dim) await recordImageMeta(env, key, dim, now);
+        return json({ key, content_type: sniffed.type, width: dim && dim.width, height: dim && dim.height });
       } catch (e) {
         return json({ error: e.message }, 400);
       }

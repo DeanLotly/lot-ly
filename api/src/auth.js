@@ -194,3 +194,58 @@ export const sniffImage = (bytes) => {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   return MAGIC.find((m) => m.test(b)) || null;
 };
+
+const u16be = (b, i) => (b[i] << 8) | b[i + 1];
+const u32be = (b, i) => (b[i] * 0x1000000) + ((b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]);
+const u16le = (b, i) => b[i] | (b[i + 1] << 8);
+const u24le = (b, i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+const validSize = (w, h) => (w > 0 && h > 0 && w <= 20000 && h <= 20000 ? { width: w, height: h } : null);
+
+const jpegSize = (b) => {
+  let i = 2;
+  while (i + 8 < b.length) {
+    if (b[i] !== 0xff) return null;
+    while (i < b.length && b[i] === 0xff) i++;
+    if (i >= b.length) return null;
+    const marker = b[i++];
+    if (marker === 0xd8 || marker === 0xd9 || marker === 0x01) continue;
+    if (marker >= 0xd0 && marker <= 0xd7) continue;
+    if (i + 1 >= b.length) return null;
+    const len = u16be(b, i);
+    if (len < 2) return null;
+    const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isSof) return validSize(u16be(b, i + 5), u16be(b, i + 3));
+    i += len;
+  }
+  return null;
+};
+
+const webpSize = (b) => {
+  if (b.length < 30) return null;
+  const tag = String.fromCharCode(b[12], b[13], b[14], b[15]);
+  if (tag === "VP8X") return validSize(u24le(b, 24) + 1, u24le(b, 27) + 1);
+  if (tag === "VP8L") {
+    if (b.length < 25 || b[20] !== 0x2f) return null;
+    const bits = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24);
+    return validSize((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1);
+  }
+  if (tag === "VP8 ") {
+    for (let i = 20; i + 10 < Math.min(b.length, 40); i++) {
+      if (b[i] === 0x9d && b[i + 1] === 0x01 && b[i + 2] === 0x2a) {
+        return validSize(u16le(b, i + 3) & 0x3fff, u16le(b, i + 5) & 0x3fff);
+      }
+    }
+  }
+  return null;
+};
+
+/** Read natural width/height from JPEG, PNG, GIF, or WebP header bytes. */
+export const imageSize = (bytes) => {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (b.length < 10) return null;
+  if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return validSize(u32be(b, 16), u32be(b, 20));
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return validSize(u16le(b, 6), u16le(b, 8));
+  if (b.length >= 30 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return webpSize(b);
+  if (b[0] === 0xff && b[1] === 0xd8) return jpegSize(b);
+  return null;
+};

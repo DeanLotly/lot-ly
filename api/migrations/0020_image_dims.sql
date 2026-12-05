@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS image_meta (
+  key TEXT PRIMARY KEY,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  created_at INTEGER
+);
+ALTER TABLE lots ADD COLUMN image_width INTEGER;
+ALTER TABLE lots ADD COLUMN image_height INTEGER;
