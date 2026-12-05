@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CLAIM_HELP } from '../../shared/help.js'
 import { AdminTickets } from './SupportInbox.jsx'
+import AdminOverview from './AdminOverview.jsx'
 import {
   API, authHeaders, getToken, apiFetch, apiJson,
   StarRating, RatingLabel, CATS, PLACEHOLDERS, lotImageSrc, lotImageList,
@@ -492,7 +493,7 @@ export function ReturnsPage() {
 }
 
 export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) {
-  const [view, setView] = useState('stats')
+  const [view, setView] = useState('overview')
   const [stats, setStats] = useState(null)
   const [qUser, setQUser] = useState('')
   const [qLot, setQLot] = useState('')
@@ -541,6 +542,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
     <div>
       <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Admin</div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        {tab('overview', 'Overview')}
         {tab('stats', 'Stats')}
         {tab('claims', 'Claims', claims && claims.length)}
         {tab('reports', 'Reports', reports && reports.length)}
@@ -576,6 +578,9 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         </div>
       )}
       {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginBottom: 8 }}>{msg}</div>}
+      {view === 'overview' && (
+        <AdminOverview />
+      )}
       {view === 'stats' && stats && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
           {[['Users', stats.users], ['Suspended', stats.users_suspended], ['Active listings', stats.listings_active], ['Orders', stats.orders], ['GMV', moneyish(stats.gmv)], ['Completed GMV', moneyish(stats.gmv_completed)], ['Open claims', stats.claims_open], ['Escalated claims', stats.claims_escalated], ['Escalated returns', stats.returns_escalated], ['Open reports', stats.reports_open], ['Open flags', stats.flags_open]].map(([k, v]) => (
