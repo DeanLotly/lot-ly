@@ -1,4 +1,5 @@
-import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests } from "./email.js";
+import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
+import { parseStoredPrefs, applyPrefPatch, channelEnabled, isLockedType, NOTIFY_CATEGORIES, CHANNELS, normalizeImageAlts } from "../../shared/notify-prefs.js";
 import { normalizeCondition, normalizeColor, normalizeMaterial, extractStructuredSize, parseMultiParam, conditionAliases, lotMatchesFilters } from "./catalog.js";
 import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, imageSize, MIN_PASSWORD } from "./auth.js";
 import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS, saveLotPackage, parsePackageFields, isUspsCarrier } from "./shipping.js";
@@ -84,14 +85,9 @@ const NOTIFY_TYPES = [
 ];
 
 const notifyEnabled = async (env, userId, type) => {
-  const row = await env.DB.prepare("SELECT prefs FROM notification_prefs WHERE user_id = ?").bind(userId).first();
-  if (!row || !row.prefs) return true;
-  try {
-    const prefs = JSON.parse(row.prefs);
-    return prefs[type] !== false;
-  } catch {
-    return true;
-  }
+  if (isLockedType(type)) return true;
+  const prefs = await loadNotifyPrefs(env, userId);
+  return channelEnabled(prefs, type, "in_app");
 };
 
 /** Insert an in-app notification. Idempotent on (user_id, event_key). Never throws to the caller. */
@@ -1115,7 +1111,7 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
           COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
 
-const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_width, l.image_height, l.status, l.views, l.created_at, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
@@ -1324,6 +1320,7 @@ export default {
     const now = Math.floor(Date.now() / 1000);
     try {
       await runMaintenance(env, now);
+      try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
       try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
     } finally { drain(ctx); }
   },
@@ -1966,6 +1963,10 @@ const handleRequest = async (request, env, ctx) => {
           if (!imgs.count) return json({ error: "A listing needs at least one photo" }, 400);
           sets.push("image_keys = ?");
           binds.push(imgs.keys);
+          if (body.image_alts != null) { sets.push("image_alts = ?"); binds.push(normalizeImageAlts(imgs.keys, body.image_alts)); }
+        } else if (body.image_alts != null) {
+          sets.push("image_alts = ?");
+          binds.push(normalizeImageAlts(lot.image_keys, body.image_alts));
         }
         if (body.shipping_type != null || body.shipping_method != null) {
           let shippingType = String(body.shipping_type || body.shipping_method || "flat").toLowerCase();
@@ -2176,13 +2177,14 @@ const handleRequest = async (request, env, ctx) => {
         let size = String(body.size || "").trim().slice(0, 40);
         if (!size && measurements) size = extractStructuredSize(category, measurements) || "";
         const autoRelistMax = listingType === "auction" ? parseAutoRelistMax(body.auto_relist_max) : 0;
+        const imageAlts = normalizeImageAlts(imgs.keys, body.image_alts);
         const listingScan = scanListing({ title, description: body.description, brand: body.brand, category, material });
         if (listingScan.hard) return json({ error: prohibitedBlockMessage(listingScan.hard), help: PROHIBITED_HELP }, 400);
         if (!asDraft) {
           const cap = await assertAccountCap(env, sellerId, now, "listing", { extraActive: 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
         }
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements, auto_relist_max, auto_relist_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null, autoRelistMax, 0).run();
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, image_alts, min_offer_cents, status, pickup_city, handling_days, return_policy, color, material, measurements, auto_relist_max, auto_relist_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", category, condition, size, body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, imageAlts, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy, color, material, measurements || null, autoRelistMax, 0).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
@@ -4665,27 +4667,53 @@ const handleRequest = async (request, env, ctx) => {
         if (prefsPath) {
           if (request.method === "GET") {
             const row = await env.DB.prepare("SELECT prefs, updated_at FROM notification_prefs WHERE user_id = ?").bind(userId).first();
-            let prefs = {};
-            try { prefs = row && row.prefs ? JSON.parse(row.prefs) : {}; } catch { prefs = {}; }
-            const out = {};
-            for (const t of NOTIFY_TYPES) out[t] = prefs[t] !== false;
-            return json({ prefs: out, types: NOTIFY_TYPES, updated_at: row && row.updated_at });
+            const parsed = parseStoredPrefs(row && row.prefs);
+            const legacy = {};
+            for (const typ of NOTIFY_TYPES) legacy[typ] = channelEnabled(parsed, typ, "in_app");
+            return json({
+              prefs: legacy,
+              matrix: parsed.matrix,
+              quiet_hours: parsed.quiet_hours,
+              categories: NOTIFY_CATEGORIES,
+              channels: CHANNELS,
+              types: NOTIFY_TYPES,
+              updated_at: row && row.updated_at,
+            });
           }
           if (request.method === "PUT" || request.method === "POST") {
             const body = await request.json().catch(() => ({}));
-            const incoming = (body && (body.prefs || body)) || {};
             const row = await env.DB.prepare("SELECT prefs FROM notification_prefs WHERE user_id = ?").bind(userId).first();
-            let prefs = {};
-            try { prefs = row && row.prefs ? JSON.parse(row.prefs) : {}; } catch { prefs = {}; }
-            for (const t of NOTIFY_TYPES) {
-              if (Object.prototype.hasOwnProperty.call(incoming, t)) prefs[t] = incoming[t] !== false;
+            const incoming = (body && (body.prefs || body)) || {};
+            let patch = {};
+            if (body && (body.matrix || body.quiet_hours)) {
+              patch = { matrix: body.matrix, quiet_hours: body.quiet_hours };
+            } else {
+              // Legacy: { prefs: { offer_received: false } } turns that category's in-app (and email) off when every type is false.
+              const cur = parseStoredPrefs(row && row.prefs);
+              const byCat = {};
+              for (const typ of NOTIFY_TYPES) {
+                if (!Object.prototype.hasOwnProperty.call(incoming, typ)) continue;
+                const cat = NOTIFY_CATEGORIES.find((c) => c.types.includes(typ));
+                if (!cat) continue;
+                (byCat[cat.id] ||= { types: [], flags: [] });
+                byCat[cat.id].types.push(typ);
+                byCat[cat.id].flags.push(incoming[typ] !== false);
+              }
+              const matrix = {};
+              for (const [cid, rec] of Object.entries(byCat)) {
+                const on = rec.flags.some(Boolean);
+                matrix[cid] = { in_app: on, email_digest: on && cur.matrix[cid].email_digest, email_instant: on && cur.matrix[cid].email_instant };
+              }
+              patch = { matrix };
             }
+            const next = applyPrefPatch(row && row.prefs, patch);
             await env.DB.prepare(
               "INSERT INTO notification_prefs (user_id, prefs, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, updated_at = excluded.updated_at"
-            ).bind(userId, JSON.stringify(prefs), now).run();
-            const out = {};
-            for (const t of NOTIFY_TYPES) out[t] = prefs[t] !== false;
-            return json({ prefs: out });
+            ).bind(userId, JSON.stringify(next), now).run();
+            try { await syncEmailPrefsFromMatrix(env, userId, now, next); } catch (_e) { /* email prefs follow when possible */ }
+            const legacy = {};
+            for (const typ of NOTIFY_TYPES) legacy[typ] = channelEnabled(next, typ, "in_app");
+            return json({ prefs: legacy, matrix: next.matrix, quiet_hours: next.quiet_hours });
           }
           return json({ error: "Method not allowed" }, 405);
         }

@@ -1,6 +1,11 @@
 // Transactional email via Resend: tokens, templates, sending, notification emails, unsubscribe signing.
 // Secrets (RESEND_API_KEY, EMAIL_LINK_SECRET) come from the Worker environment and are never logged.
 
+import {
+  parseStoredPrefs, channelEnabled, inQuietHours, nextQuietEnd,
+  DIGEST_TYPES, isLockedType,
+} from "../../shared/notify-prefs.js";
+
 export const EMAIL_TYPE_LABELS = {
   item_sold: "Your item sells",
   offer_received: "You receive an offer",
@@ -273,11 +278,76 @@ export const emailPrefsFor = async (env, userId) => {
   return { types, unsub_all: !!(row && row.unsub_all) };
 };
 
+
+export const loadNotifyPrefs = async (env, userId) => {
+  const row = await env.DB.prepare("SELECT prefs FROM notification_prefs WHERE user_id = ?").bind(userId).first();
+  return parseStoredPrefs(row && row.prefs);
+};
+
+export const syncEmailPrefsFromMatrix = async (env, userId, now, parsed, unsubAll) => {
+  const stored = {};
+  for (const typ of Object.keys(EMAIL_TYPE_LABELS)) {
+    if (isLockedType(typ)) continue;
+    const ch = DIGEST_TYPES.has(typ) ? "email_digest" : "email_instant";
+    if (!channelEnabled(parsed, typ, ch)) stored[typ] = false;
+  }
+  const cur = await emailPrefsFor(env, userId);
+  const flag = typeof unsubAll === "boolean" ? unsubAll : cur.unsub_all;
+  await env.DB.prepare(
+    "INSERT INTO email_prefs (user_id, prefs, unsub_all, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, unsub_all = excluded.unsub_all, updated_at = excluded.updated_at"
+  ).bind(userId, JSON.stringify(stored), flag ? 1 : 0, now).run();
+};
+
 export const queueNotificationEmail = (env, now, rec) => {
   if (!rec || !EMAIL_TYPE_LABELS[rec.type]) return;
-  // Saved-search matches are emailed as a once-a-day digest from cron, not per listing.
-  if (rec.type === "saved_search_match" || rec.type === "followed_seller_listing") return;
-  track(deliverNotification(env, now, rec));
+  // Digest-only types are emailed from cron, not per event.
+  if (DIGEST_TYPES.has(rec.type)) return;
+  track(deliverOrDefer(env, now, rec));
+};
+
+const deliverOrDefer = async (env, now, rec) => {
+  const nprefs = await loadNotifyPrefs(env, rec.userId);
+  if (!channelEnabled(nprefs, rec.type, "email_instant")) return;
+  if (inQuietHours(now, nprefs.quiet_hours)) {
+    const sendAfter = nextQuietEnd(now, nprefs.quiet_hours);
+    try {
+      await env.DB.prepare(
+        "INSERT INTO email_outbox (id, user_id, type, payload, send_after, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(crypto.randomUUID(), rec.userId, rec.type, JSON.stringify(rec), sendAfter, now).run();
+    } catch (_e) { /* outbox table may lag a migration; skip rather than email during quiet hours */ }
+    return;
+  }
+  return deliverNotification(env, now, rec);
+};
+
+/** Send deferred instant emails whose quiet hours have ended. Cron only. */
+export const flushEmailOutbox = async (env, now) => {
+  let rows = [];
+  try {
+    const r = await env.DB.prepare(
+      "SELECT id, user_id, type, payload, send_after FROM email_outbox WHERE send_after <= ? ORDER BY send_after, created_at LIMIT 40"
+    ).bind(now).all();
+    rows = r.results || [];
+  } catch (_e) { return 0; }
+  let sent = 0;
+  for (const row of rows) {
+    let rec;
+    try { rec = JSON.parse(row.payload); } catch { rec = null; }
+    await env.DB.prepare("DELETE FROM email_outbox WHERE id = ?").bind(row.id).run();
+    if (!rec || !rec.userId) continue;
+    const nprefs = await loadNotifyPrefs(env, rec.userId);
+    if (!channelEnabled(nprefs, rec.type, "email_instant")) continue;
+    if (inQuietHours(now, nprefs.quiet_hours)) {
+      const sendAfter = nextQuietEnd(now, nprefs.quiet_hours);
+      await env.DB.prepare(
+        "INSERT INTO email_outbox (id, user_id, type, payload, send_after, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(crypto.randomUUID(), rec.userId, rec.type, JSON.stringify(rec), sendAfter, now).run();
+      continue;
+    }
+    await deliverNotification(env, now, rec);
+    sent += 1;
+  }
+  return sent;
 };
 
 export const SAVED_SEARCH_DIGEST_SECS = 86400;
@@ -310,10 +380,12 @@ export const sendSavedSearchDigests = async (env, now) => {
     if (!user || user.is_demo || !user.email_verified_at) continue;
     const prefs = await emailPrefsFor(env, user.id);
     if (prefs.unsub_all) continue;
+    const nprefs = await loadNotifyPrefs(env, user.id);
+    if (inQuietHours(now, nprefs.quiet_hours)) continue;
     const searchItems = items.filter((it) => it.type !== "followed_seller_listing");
     const followItems = items.filter((it) => it.type === "followed_seller_listing");
-    const wantSearch = searchItems.length && prefs.types.saved_search_match !== false;
-    const wantFollow = followItems.length && prefs.types.followed_seller_listing !== false;
+    const wantSearch = searchItems.length && prefs.types.saved_search_match !== false && channelEnabled(nprefs, "saved_search_match", "email_digest");
+    const wantFollow = followItems.length && prefs.types.followed_seller_listing !== false && channelEnabled(nprefs, "followed_seller_listing", "email_digest");
     if (!wantSearch && !wantFollow) continue;
     if (undeliverableEmail(user.email) || isReservedTestEmail(user.email)) continue;
     const links = await unsubLinks(env, user.id, wantSearch ? "saved_search_match" : "followed_seller_listing");
@@ -398,4 +470,5 @@ export const pruneEmailData = async (env, now) => {
   await env.DB.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").bind(now - 7 * 86400).run();
   await env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?").bind(now - 2 * 86400).run();
   await env.DB.prepare("DELETE FROM email_log WHERE created_at < ?").bind(now - 90 * 86400).run();
+  try { await env.DB.prepare("DELETE FROM email_outbox WHERE created_at < ?").bind(now - 14 * 86400).run(); } catch (_e) { /* table may not exist yet */ }
 };
