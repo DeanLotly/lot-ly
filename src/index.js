@@ -75,7 +75,8 @@ const injectMeta = (html, tags) => {
 
 const isAsset = (pathname) =>
   /^\/assets\//.test(pathname) ||
-  /\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|json|xml)$/i.test(pathname);
+  /\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|json|xml|html|webmanifest)$/i.test(pathname) ||
+  pathname === "/sw.js" || pathname === "/manifest.json" || pathname === "/offline.html";
 
 const htmlIndex = async (env, url) => {
   const res = await env.ASSETS.fetch(new Request(new URL("/index.html", url.origin), { method: "GET" }));
