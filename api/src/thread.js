@@ -64,6 +64,14 @@ export function orderThreadBody(event, order = {}) {
       return tracking ? `The return is on the way (${tracking}).` : "The return is on the way.";
     case "return_refunded":
       return "The return was received and the buyer was refunded.";
+    case "cancelled":
+      return order.cancel_by === "system"
+        ? "This order was cancelled because it wasn't shipped in time. The buyer was refunded."
+        : order.cancel_by === "seller" ? "The seller cancelled this order. The buyer was refunded." : "The buyer cancelled this order and was refunded.";
+    case "cancel_requested":
+      return "The buyer asked to cancel this order. The seller can approve or decline.";
+    case "cancel_declined":
+      return "The seller declined the cancellation request.";
     default:
       return "Order updated.";
   }
@@ -138,8 +146,8 @@ export async function postOrderThreadEvent(env, now, order, event) {
   const lotId = order.lot_id;
   const body = orderThreadBody(event, order);
   // Actor is implied by the event; the other party is the recipient.
-  const sellerActs = ["shipped", "picked_up", "return_accepted", "return_declined", "return_refunded"];
-  const fromUser = sellerActs.includes(event) ? order.seller_id : order.buyer_id;
+  const sellerActs = ["shipped", "picked_up", "return_accepted", "return_declined", "return_refunded", "cancel_declined"];
+  const fromUser = (sellerActs.includes(event) || (event === "cancelled" && order.cancel_by !== "buyer")) ? order.seller_id : order.buyer_id;
   const toUser = fromUser === order.seller_id ? order.buyer_id : order.seller_id;
   // Paid / placed / delivered can be triggered by either side or the system — notify the other
   // party as to_user, using the seller as from for system consistency when it's a system/cron event.

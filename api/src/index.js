@@ -1,4 +1,6 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
+import { cancelState, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
+import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel.js";
 import { parseStoredPrefs, applyPrefPatch, channelEnabled, isLockedType, NOTIFY_CATEGORIES, CHANNELS, normalizeImageAlts } from "../../shared/notify-prefs.js";
 import { normalizeCondition, normalizeColor, normalizeMaterial, extractStructuredSize, parseMultiParam, conditionAliases, lotMatchesFilters } from "./catalog.js";
 import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, imageSize, MIN_PASSWORD } from "./auth.js";
@@ -83,6 +85,7 @@ const NOTIFY_TYPES = [
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
+  "order_cancelled", "order_cancel_requested", "order_cancel_declined",
   "followed_seller_listing", "support_reply", "safety_warning",
 ];
 
@@ -524,6 +527,7 @@ const runMaintenance = async (env, now, { hourly = true } = {}) => {
   }
   await expireOffers(env, now);
   await remindLateShipments(env, now);
+  try { await autoCancelStale(env, now, cancelDeps); } catch (_e) { /* retried next run; columns may not exist yet during rollout */ }
   if (hourly) await pruneEmailData(env, now).catch(() => {});
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
   if (hourly) { try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ } }
@@ -658,6 +662,7 @@ const declineOtherPendingOffers = async (env, now, lotId, exceptId, lotTitle) =>
 };
 
 const payDeps = { notify, postOrderThreadEvent, declineOtherPendingOffers };
+const cancelDeps = { refundBuyer, walletInsert, notify, postOrderThreadEvent, activeClaimSql: ACTIVE_CLAIM };
 
 const offerRoleOf = (offer, userId) => {
   if (!userId) return null;
@@ -1441,6 +1446,7 @@ const handleRequest = async (request, env, ctx) => {
         ship_address: o.ship_line1 ? { name: o.ship_name, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, country: o.ship_country } : null,
         tracking_url: trackingUrl(o.carrier, o.tracking_number),
         return_tracking_url: trackingUrl(o.return_carrier, o.return_tracking_number),
+        cancel: cancelState(o, role, now, { claimActive }),
         can_return: canReturn,
         return_deadline: returnDeadline,
         return_window_days: policyDays,
@@ -3331,7 +3337,7 @@ const handleRequest = async (request, env, ctx) => {
       return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
-      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm|pickup))?$/);
+      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm|pickup|cancel|cancel-request|cancel-decline))?$/);
       if (m) {
         try {
           const userId = await userIdFromRequest();
@@ -3349,6 +3355,7 @@ const handleRequest = async (request, env, ctx) => {
           }
           if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
           let result;
+          let cancelInfo = null;
           if (action === "ship") {
             if (!isSeller) return json({ error: "Only the seller can mark an order as shipped" }, 403);
             if (order.shipping_type === "pickup") return json({ error: "This is a local pickup order. Mark it picked up instead." }, 409);
@@ -3363,6 +3370,32 @@ const handleRequest = async (request, env, ctx) => {
             if (order.shipping_type !== "pickup") return json({ error: "This order is not a local pickup" }, 409);
             if (order.status !== "pending") return json({ error: `Cannot mark picked up an order that is ${order.status}` }, 409);
             result = await env.DB.prepare("UPDATE orders SET status = 'picked_up', picked_up_at = ?, delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, now, now, order.id).run();
+          } else if (action === "cancel" || action === "cancel-request" || action === "cancel-decline") {
+            const role = isSeller ? "seller" : "buyer";
+            if (order.status === "refunded" && order.cancelled_at) return json({ error: "This order was already cancelled" }, 409);
+            if (order.status !== "pending") return json({ error: order.status === "awaiting_checkout" || order.status === "awaiting_payment" ? "This order isn't paid yet. Ask the other person or let it expire." : `This order has already ${order.status === "refunded" ? "been refunded" : "moved on"} and can't be cancelled here. Use a return or claim instead.` }, 409);
+            const cs = cancelState(order, role, now, { claimActive: ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(order.claim_status) });
+            const body = await request.json().catch(() => ({}));
+            if (action === "cancel-decline") {
+              if (!isSeller) return json({ error: "Only the seller can decline a cancellation request" }, 403);
+              if (!order.cancel_requested_at || order.cancel_request_declined_at) return json({ error: "There's no open cancellation request" }, 409);
+              result = await env.DB.prepare("UPDATE orders SET cancel_request_declined_at = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND cancel_requested_at IS NOT NULL AND cancel_request_declined_at IS NULL").bind(now, now, order.id).run();
+            } else {
+              const reason = String(body.reason || "");
+              if (!isValidCancelReason(role, reason)) return json({ error: "Pick a reason for cancelling" }, 400);
+              if (action === "cancel-request") {
+                if (!isBuyer) return json({ error: "Only the buyer can request a cancellation" }, 403);
+                if (cs.can_cancel) return json({ error: "You can cancel this order right away, no request needed" }, 409);
+                if (!cs.can_request) return json({ error: cs.declined ? "The seller already declined your request. Message them or open a claim if the item never arrives." : cs.requested ? "You already asked the seller to cancel" : "This order can't be cancelled" }, 409);
+                cancelInfo = { by: "buyer", reason, note: cleanCancelNote(body.note) };
+                result = await env.DB.prepare("UPDATE orders SET cancel_requested_at = ?, cancel_request_reason = ?, cancel_request_note = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND cancel_requested_at IS NULL AND cancelled_at IS NULL").bind(now, reason, cleanCancelNote(body.note) || null, now, order.id).run();
+              } else {
+                if (!cs.can_cancel) return json({ error: role === "buyer" ? "The grace period for cancelling yourself has passed. Send the seller a cancellation request instead." : "This order can't be cancelled" }, 409);
+                cancelInfo = { by: role, reason, note: cleanCancelNote(body.note) };
+                const ok = await cancelAndRefund(env, now, order.id, cancelInfo, cancelDeps);
+                result = { meta: { changes: ok ? 1 : 0 } };
+              }
+            }
           } else if (action === "deliver") {
             if (!isSeller && !isBuyer) return json({ error: "Not your order" }, 403);
             if (order.status !== "shipped") return json({ error: `Cannot mark delivered an order that is ${order.status}` }, 409);
@@ -3401,6 +3434,24 @@ const handleRequest = async (request, env, ctx) => {
               link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_delivered:${order.id}`,
             });
             await postOrderThreadEvent(env, now, order, "delivered");
+          } else if (action === "cancel") {
+            await announceCancellation(env, now, order, { ...cancelInfo, actorId: userId }, cancelDeps);
+          } else if (action === "cancel-request") {
+            await notify(env, now, {
+              userId: order.seller_id, actorId: userId, type: "order_cancel_requested",
+              title: "A buyer asked to cancel an order",
+              body: `${order.title || "An order"}: ${cancelReasonLabel(cancelInfo.reason)}.${cancelInfo.note ? ` Note: ${cancelInfo.note}` : ""} Approve it to refund the buyer, or decline if you're shipping.`,
+              link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_cancel_requested:${order.id}`,
+            });
+            await postOrderThreadEvent(env, now, order, "cancel_requested");
+          } else if (action === "cancel-decline") {
+            await notify(env, now, {
+              userId: order.buyer_id, actorId: userId, type: "order_cancel_declined",
+              title: "Your cancellation request was declined",
+              body: `${order.title || "Your order"} is still on its way. Message the seller if you need to talk it through.`,
+              link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_cancel_declined:${order.id}`,
+            });
+            await postOrderThreadEvent(env, now, order, "cancel_declined");
           } else if (action === "confirm") {
             await notify(env, now, {
               userId: order.seller_id, actorId: userId, type: "order_confirmed",
@@ -3434,8 +3485,10 @@ const handleRequest = async (request, env, ctx) => {
             SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS to_ship,
             SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) AS in_transit,
             SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS awaiting_confirmation,
-            SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS completed
-          FROM orders WHERE seller_id = ?`).bind(userId).first(),
+            SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN cancelled_at IS NOT NULL AND cancelled_at >= ? AND (cancel_by = 'system' OR (cancel_by = 'seller' AND COALESCE(cancel_reason, '') != 'buyer_requested')) THEN 1 ELSE 0 END) AS seller_cancelled_90d,
+            SUM(CASE WHEN cancelled_at IS NOT NULL THEN 1 ELSE 0 END) AS cancelled
+          FROM orders WHERE seller_id = ?`).bind(now - 90 * day, userId).first(),
         env.DB.prepare(`SELECT
             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
             SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold,
@@ -3462,7 +3515,7 @@ const handleRequest = async (request, env, ctx) => {
         series.push({ date: d, sales: byDay[d]?.sales || 0, revenue: byDay[d]?.revenue || 0 });
       }
       return json({
-        sales: ord.sales || 0, revenue: ord.revenue, refunded: ord.refunded || 0,
+        sales: ord.sales || 0, revenue: ord.revenue, refunded: ord.refunded || 0, cancelled: ord.cancelled || 0, seller_cancelled_90d: ord.seller_cancelled_90d || 0,
         items_sold: ord.items_sold || 0, bundle_orders: ord.bundle_orders || 0, bundle_discounts: ord.bundle_discounts || 0,
         claims_to_respond: claimAgg.to_respond || 0, claims_active: claimAgg.active || 0,
         payout_completed: ord.payout_completed, payout_pending: ord.payout_pending, buyer_fees: ord.buyer_fees,

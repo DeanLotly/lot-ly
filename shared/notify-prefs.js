@@ -4,7 +4,7 @@
 export const NOTIFY_CATEGORIES = [
   { id: "offers", label: "Offers", types: ["offer_received", "offer_accepted", "offer_declined", "offer_countered", "offer_expired"] },
   { id: "messages", label: "Messages", types: ["new_message"] },
-  { id: "orders", label: "Orders", types: ["item_sold", "order_shipped", "order_delivered", "order_confirmed", "order_picked_up", "late_shipment", "shipping_exception", "checkout_needed", "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated"] },
+  { id: "orders", label: "Orders", types: ["item_sold", "order_shipped", "order_delivered", "order_confirmed", "order_picked_up", "late_shipment", "shipping_exception", "checkout_needed", "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated", "order_cancelled", "order_cancel_requested", "order_cancel_declined"] },
   { id: "auctions", label: "Auctions", types: ["auction_won", "auction_outbid", "auction_ended", "auction_winning", "auction_ending_soon", "auction_lost"] },
   { id: "price_drops", label: "Price drops", types: ["price_drop"] },
   { id: "saved_searches", label: "Saved searches", types: ["saved_search_match"] },
@@ -30,6 +30,7 @@ export const INSTANT_EMAIL_TYPES = new Set([
   "new_message", "late_shipment",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
   "order_picked_up", "price_drop",
+  "order_cancelled", "order_cancel_requested", "order_cancel_declined",
 ])
 
 export const DEFAULT_TZ = "America/Chicago"
