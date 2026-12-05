@@ -51,3 +51,9 @@ wrangler rollback --name lot-ly-api -y -m "smoke failed"
 ```
 
 Then fix and redeploy, running this script again before and after.
+
+
+## Regression suite (`e2e/`)
+
+`smoke.mjs` is the fast post-deploy check. The full UI regression suite lives in [`e2e/`](../e2e/README.md).
+After every deploy run both: `npm run verify:prod` (= `npm run smoke && npm run e2e:prod`; needs `E2E_ADMIN_TOKEN`, see `e2e/README.md`). Roll back on failure as above.

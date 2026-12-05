@@ -4,7 +4,7 @@ import { goto, text, ok, eq, match, bodyText, waitBody } from '../lib/ui.mjs'
 
 test('search and filters keep their state in the URL', { quick: true, quickMobile: true }, async (t) => {
   const seller = await t.user('searcher')
-  const word = 'zqe' + t.run.replace(/[^a-z0-9]/g, '').slice(0, 6) + t.attempt
+  const word = 'zqe' + t.run.replace(/[^a-z0-9]/g, '').slice(0, 6) + t.project[0] + t.attempt
   const cheap = await createLot(seller, { title: `${word} cheap lamp`, starting_bid: 2000 })
   const pricey = await createLot(seller, { title: `${word} pricey lamp`, starting_bid: 8000 })
   const auction = await createLot(seller, { title: `${word} auction lamp`, listing_type: 'auction', starting_bid: 1500, duration_hours: 24 })

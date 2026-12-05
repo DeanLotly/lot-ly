@@ -3,7 +3,12 @@
   "private": true,
   "scripts": {
     "build": "cd frontend && npm install && npm run build",
-    "deploy": "npm run build && npx wrangler deploy"
+    "deploy": "npm run build && npx wrangler deploy",
+    "smoke": "NODE_PATH=$PWD/e2e/node_modules node scripts/smoke.mjs",
+    "e2e": "cd e2e && node run.mjs",
+    "e2e:local": "cd e2e && node run.mjs --base http://127.0.0.1:4190",
+    "e2e:prod": "cd e2e && node run.mjs --quick",
+    "verify:prod": "npm run smoke && npm run e2e:prod"
   },
   "type": "module"
 }
