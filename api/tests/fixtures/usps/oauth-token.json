@@ -1,0 +1,11 @@
+{
+  "access_token": "test-usps-token",
+  "token_type": "Bearer",
+  "issued_at": "1700000000000",
+  "expires_in": "3600",
+  "status": "approved",
+  "scope": "addresses tracking labels prices",
+  "issuer": "https://keyc.usps.com/realms/USPS",
+  "client_id": "test-client",
+  "application_name": "lot-ly-test"
+}
