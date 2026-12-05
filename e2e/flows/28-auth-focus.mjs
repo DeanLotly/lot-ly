@@ -5,6 +5,7 @@ import { goto, ok, eq } from '../lib/ui.mjs'
 // trap used to re-run on every keystroke and jump back to its first field (Email -> Name on sign up).
 const typeKeepingFocus = async (page, label, text) => {
   const field = page.locator(`.auth-modal input[aria-label="${label}"]`)
+  await field.fill('') // the dialog keeps values when switching between sign in and sign up
   await field.click()
   for (const ch of text) {
     await page.keyboard.type(ch, { delay: 15 })
@@ -29,7 +30,6 @@ test('auth forms keep focus while typing (sign up, sign in, reset)', { quick: tr
   await page.getByText('Sign up').click()
   await modal.locator('input[aria-label="Name"]').waitFor({ state: 'visible', timeout: 10000 })
   await typeKeepingFocus(page, 'Name', 'Levi Dean')
-  await modal.locator('input[aria-label="Email"]').fill('')
   await typeKeepingFocus(page, 'Email', 'admin@lot-ly.com')
   await typeKeepingFocus(page, 'Password', 'correct horse battery')
   ok(await modal.locator('input[aria-label="Name"]').inputValue() === 'Levi Dean', 'name untouched')
