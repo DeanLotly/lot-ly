@@ -6,6 +6,55 @@ const orderFee = (itemPrice) => Math.round(itemPrice * 0.05) + 70;
 const moneyText = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : e));
 
+const NOTIFY_TYPES = [
+  "offer_received", "offer_accepted", "offer_declined", "offer_countered",
+  "item_sold", "order_shipped", "order_delivered", "order_confirmed",
+  "auction_won", "auction_outbid", "auction_ended",
+  "new_message", "claim_opened", "claim_updated", "claim_resolved",
+  "review_received", "new_follower", "checkout_needed",
+];
+
+const notifyEnabled = async (env, userId, type) => {
+  const row = await env.DB.prepare("SELECT prefs FROM notification_prefs WHERE user_id = ?").bind(userId).first();
+  if (!row || !row.prefs) return true;
+  try {
+    const prefs = JSON.parse(row.prefs);
+    return prefs[type] !== false;
+  } catch {
+    return true;
+  }
+};
+
+/** Insert an in-app notification. Idempotent on (user_id, event_key). Never throws to the caller. */
+const notify = async (env, now, rec) => {
+  try {
+    const userId = rec && rec.userId;
+    const type = rec && rec.type;
+    if (!userId || !type) return false;
+    if (rec.actorId && rec.actorId === userId) return false;
+    if (!(await notifyEnabled(env, userId, type))) return false;
+    const eventKey = rec.eventKey || `${type}:${rec.entityId || rec.entityType || "x"}`;
+    const id = rec.id || crypto.randomUUID();
+    const r = await env.DB.prepare(
+      `INSERT OR IGNORE INTO notifications (id, user_id, type, title, body, link, entity_type, entity_id, event_key, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      id, userId, type,
+      String(rec.title || "Lot-ly").slice(0, 160),
+      rec.body != null ? String(rec.body).slice(0, 500) : "",
+      rec.link ? String(rec.link).slice(0, 300) : "",
+      rec.entityType || null,
+      rec.entityId || null,
+      String(eventKey).slice(0, 200),
+      now
+    ).run();
+    return !!(r && r.meta && r.meta.changes);
+  } catch (_e) {
+    return false;
+  }
+};
+
+
 const showDemo = (env) => {
   const v = String(env.SHOW_DEMO ?? "true").toLowerCase();
   return v !== "0" && v !== "false" && v !== "off" && v !== "no";
@@ -141,9 +190,15 @@ const refundBuyer = async (env, now, order) => {
 };
 
 const autoConfirmDue = async (env, now) => {
-  const { results } = await env.DB.prepare(`SELECT id, seller_id, amount, shipping FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
+  const { results } = await env.DB.prepare(`SELECT id, buyer_id, seller_id, lot_id, amount, shipping FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
   for (const o of results) {
-    await releaseToSeller(env, now, o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
+    const ok = await releaseToSeller(env, now, o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
+    if (ok) {
+      const title = "Order auto-confirmed";
+      const body = "This order was automatically confirmed after the buyer-protection window, and the seller has been paid.";
+      await notify(env, now, { userId: o.seller_id, type: "order_confirmed", title, body, link: "/account/orders", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
+      await notify(env, now, { userId: o.buyer_id, type: "order_confirmed", title, body, link: "/account/orders", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
+    }
   }
 };
 
@@ -172,6 +227,14 @@ const closeOneAuction = async (env, now, lot) => {
     await env.DB.prepare(
       "UPDATE lots SET status = 'ended', closed_reason = COALESCE(closed_reason, ?) WHERE id = ? AND status IN ('active', 'ended') AND listing_type != 'fixed' AND ends_at <= ?"
     ).bind(reason, lot.id, now).run();
+    const endedBody = reason === "no_bids"
+      ? `${lot.title || "Your listing"} ended with no bids.`
+      : `${lot.title || "Your listing"} ended without meeting the reserve.`;
+    await notify(env, now, {
+      userId: lot.seller_id, type: "auction_ended", title: "Auction ended",
+      body: endedBody, link: "/item/" + encodeURIComponent(lot.id),
+      entityType: "lot", entityId: lot.id, eventKey: `auction_ended:${lot.id}`,
+    });
     return { id: lot.id, outcome: reason };
   }
   const orderId = `ord_au_${lot.id}`;
@@ -185,7 +248,26 @@ const closeOneAuction = async (env, now, lot) => {
   await env.DB.prepare(
     "UPDATE lots SET status = 'sold', closed_reason = 'sold', current_bid = ? WHERE id = ? AND status IN ('active', 'ended')"
   ).bind(bid.amount, lot.id).run();
-  if (order) await notifyAuctionWon(env, now, lot, bid, order);
+  if (order) {
+    await notifyAuctionWon(env, now, lot, bid, order);
+    const price = moneyText(bid.amount);
+    const title = lot.title || "the listing";
+    await notify(env, now, {
+      userId: bid.bidder_id, type: "auction_won", title: "You won the auction",
+      body: `You won ${title} for ${price}. Complete checkout so the seller can ship.`,
+      link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `auction_won:${lot.id}`,
+    });
+    await notify(env, now, {
+      userId: bid.bidder_id, type: "checkout_needed", title: "Complete checkout",
+      body: `Add a shipping address for ${title} (${price}).`,
+      link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `checkout_needed:${order.id}`,
+    });
+    await notify(env, now, {
+      userId: lot.seller_id, type: "item_sold", title: "Your item sold",
+      body: `${title} sold at auction for ${price}. You can ship after the buyer checks out.`,
+      link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
+    });
+  }
   return { id: lot.id, outcome: "sold", order_id: order && order.id };
 };
 
@@ -430,7 +512,7 @@ export default {
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout)/.test(path)) await runMaintenance(env, now);
+    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications)/.test(path)) await runMaintenance(env, now);
 
     if (path === "/api/config" && request.method === "GET") {
       return json({ show_demo: showDemo(env) });
@@ -675,6 +757,11 @@ export default {
         if (amount >= lot.current_bid) return json({ error: "Offer must be below the price" }, 400);
         const id = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO offers (id, lot_id, buyer_id, amount) VALUES (?, ?, ?, ?)").bind(id, body.lot_id, session.user_id, amount).run();
+        await notify(env, now, {
+          userId: lot.seller_id, actorId: session.user_id, type: "offer_received",
+          title: "New offer", body: `Someone offered ${moneyText(amount)} on ${lot.title || "your listing"}.`,
+          link: "/account/offers", entityType: "offer", entityId: id, eventKey: `offer_received:${id}`,
+        });
         return json({ status: "offer sent", id });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -714,9 +801,17 @@ export default {
         }
         if (lot.status !== "active") return json({ error: "Auction has ended" }, 400);
         if (amount <= lot.current_bid) return json({ error: "Bid must be higher than current bid" }, 400);
+        const prev = await highestBid(env, lotId);
         const bidId = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO bids (id, lot_id, bidder_id, amount) VALUES (?, ?, ?, ?)").bind(bidId, lotId, bidderId, amount).run();
         await env.DB.prepare("UPDATE lots SET current_bid = ? WHERE id = ?").bind(amount, lotId).run();
+        if (prev && prev.bidder_id && prev.bidder_id !== bidderId) {
+          await notify(env, now, {
+            userId: prev.bidder_id, actorId: bidderId, type: "auction_outbid",
+            title: "You've been outbid", body: `Someone bid ${moneyText(amount)} on ${lot.title || "a listing"} you were bidding on.`,
+            link: "/item/" + encodeURIComponent(lotId), entityType: "lot", entityId: lotId, eventKey: `auction_outbid:${lotId}:${prev.bidder_id}:${bidId}`,
+          });
+        }
         return json({ status: "bid placed", amount });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -735,6 +830,12 @@ export default {
         if (await blockedPair(env, session.user_id, body.to_user)) return json({ error: BLOCK_MSG }, 403);
         const id = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, body.lot_id || null, session.user_id, body.to_user, text, now).run();
+        await notify(env, now, {
+          userId: body.to_user, actorId: session.user_id, type: "new_message",
+          title: "New message", body: text,
+          link: "/account/messages/" + encodeURIComponent((body.lot_id || "none") + "." + session.user_id),
+          entityType: "message", entityId: id, eventKey: `new_message:${id}`,
+        });
         return json({ status: "sent", id });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -818,6 +919,12 @@ export default {
               }
               const id = crypto.randomUUID();
               await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, conv.lotId, userId, conv.otherId, text, now).run();
+              await notify(env, now, {
+                userId: conv.otherId, actorId: userId, type: "new_message",
+                title: "New message", body: text,
+                link: "/account/messages/" + encodeURIComponent((conv.lotId || "none") + "." + userId),
+                entityType: "message", entityId: id, eventKey: `new_message:${id}`,
+              });
               return json({ message: { id, lot_id: conv.lotId, from_user: userId, to_user: conv.otherId, body: text, created_at: now, read_at: null, mine: true } });
             }
             return json({ error: "Method not allowed" }, 405);
@@ -922,6 +1029,11 @@ export default {
               addClaimMsg(id, userId, "system", "event", `Claim opened: ${reason.replace(/_/g, " ")}. Payout is on hold until it's resolved.`),
               addClaimMsg(id, userId, "buyer", "message", description),
             ]);
+            await notify(env, now, {
+              userId: order.seller_id, actorId: userId, type: "claim_opened",
+              title: "A claim was opened", body: `A buyer opened a claim (${reason.replace(/_/g, " ")}).`,
+              link: "/account/claims", entityType: "claim", entityId: id, eventKey: `claim_opened:${id}`,
+            });
             const c = await env.DB.prepare(`${CLAIM_SELECT} WHERE c.id = ?`).bind(id).first();
             return json({ claim: shapeClaim(c, "buyer") }, 201);
           }
@@ -946,6 +1058,14 @@ export default {
             if (!text) return json({ error: "Message can't be empty" }, 400);
             await addClaimMsg(claimId, userId, role, "message", text).run();
             await env.DB.prepare("UPDATE claims SET updated_at = ? WHERE id = ?").bind(now, claimId).run();
+            const otherId = role === "buyer" ? claim.seller_id : role === "seller" ? claim.buyer_id : null;
+            if (otherId) {
+              await notify(env, now, {
+                userId: otherId, actorId: userId, type: "claim_updated",
+                title: "A claim was updated", body: "There's a new message on a buyer-protection claim.",
+                link: "/account/claims", entityType: "claim", entityId: claimId, eventKey: `claim_updated:${claimId}:msg:${now}`,
+              });
+            }
             return json({ status: "sent" });
           }
 
@@ -999,6 +1119,20 @@ export default {
             }
             await addClaimMsg(claimId, userId, "system", "event", withNote(outcome === "refund" ? `Lot-ly review: refund issued to the buyer ($${(orderRow.total / 100).toFixed(2)}).` : "Lot-ly review: funds released to the seller.")).run();
           } else return json({ error: "Not found" }, 404);
+
+          const actionName = sub === "resolve" ? "resolve" : (body && body.action) || "update";
+          const resolved = sub === "resolve" || actionName === "refund" || actionName === "withdraw";
+          const otherIds = role === "admin" ? [claim.buyer_id, claim.seller_id] : [role === "buyer" ? claim.seller_id : claim.buyer_id];
+          for (const uid of otherIds) {
+            await notify(env, now, {
+              userId: uid, actorId: userId,
+              type: resolved ? "claim_resolved" : "claim_updated",
+              title: resolved ? "A claim was resolved" : "A claim was updated",
+              body: resolved ? "A buyer-protection claim on your order was closed." : "There's an update on a buyer-protection claim.",
+              link: "/account/claims", entityType: "claim", entityId: claimId,
+              eventKey: `${resolved ? "claim_resolved" : "claim_updated"}:${claimId}:${actionName}`,
+            });
+          }
 
           const fresh = await env.DB.prepare(`${CLAIM_SELECT} WHERE c.id = ?`).bind(claimId).first();
           return json({ claim: shapeClaim(fresh, role) });
@@ -1058,6 +1192,26 @@ export default {
             result = { meta: { changes: ok ? 1 : 0 } };
           }
           if (!result.meta.changes) return json({ error: "Order was updated by someone else, refresh and try again" }, 409);
+          if (action === "ship") {
+            await notify(env, now, {
+              userId: order.buyer_id, actorId: userId, type: "order_shipped",
+              title: "Your order has shipped", body: (order.title ? order.title + " is on its way." : "Your order is on its way.") + (/* tracking filled on updated row */ ""),
+              link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_shipped:${order.id}`,
+            });
+          } else if (action === "deliver") {
+            const target = isSeller ? order.buyer_id : order.seller_id;
+            await notify(env, now, {
+              userId: target, actorId: userId, type: "order_delivered",
+              title: "Order delivered", body: order.title ? `${order.title} was marked delivered.` : "An order was marked delivered.",
+              link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_delivered:${order.id}`,
+            });
+          } else if (action === "confirm") {
+            await notify(env, now, {
+              userId: order.seller_id, actorId: userId, type: "order_confirmed",
+              title: "Order confirmed", body: "The buyer confirmed receipt. Payout has been released to your balance.",
+              link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_confirmed:${order.id}`,
+            });
+          }
           const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
           const [one] = await attachReviews(env, now, [updated], userId);
           return json({ order: withRole(one, userId) });
@@ -1141,8 +1295,29 @@ export default {
         if (body.action === "accepted") {
           const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(offer.lot_id).first();
           const order = await createOrder(env, now, { lot, buyerId: offer.buyer_id, amount: offer.amount, source: "offer" });
+          const title = (lot && lot.title) || "the listing";
+          await notify(env, now, {
+            userId: offer.buyer_id, actorId: session.user_id, type: "offer_accepted",
+            title: "Your offer was accepted", body: `Your offer of ${moneyText(offer.amount)} on ${title} was accepted. Complete checkout so the seller can ship.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `offer_accepted:${offer.id}`,
+          });
+          await notify(env, now, {
+            userId: offer.buyer_id, actorId: session.user_id, type: "checkout_needed",
+            title: "Complete checkout", body: `Add a shipping address for ${title}.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `checkout_needed:${order.id}`,
+          });
+          await notify(env, now, {
+            userId: offer.seller_id, actorId: offer.buyer_id, type: "item_sold",
+            title: "Your item sold", body: `${title} sold by accepted offer for ${moneyText(offer.amount)}. You can ship after the buyer checks out.`,
+            link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
+          });
           return json({ status: body.action, order_id: order.id });
         }
+        await notify(env, now, {
+          userId: offer.buyer_id, actorId: session.user_id, type: "offer_declined",
+          title: "Your offer was declined", body: "The seller declined your offer.",
+          link: "/account/offers", entityType: "offer", entityId: offer.id, eventKey: `offer_declined:${offer.id}`,
+        });
         return json({ status: body.action });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -1180,6 +1355,11 @@ export default {
       if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
       const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: "pending", address });
       if (body.save_address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
+      await notify(env, now, {
+        userId: lot.seller_id, actorId: userId, type: "item_sold",
+        title: "Your item sold", body: `${lot.title || "Your listing"} sold for ${moneyText(itemPrice)}.`,
+        link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
+      });
       return json({ status: "purchased", order_id: order.id, itemPrice, ...quote, address });
     };
 
@@ -1256,6 +1436,11 @@ export default {
           throw e;
         }
         const review = { id, order_id: order.id, reviewer_id: userId, reviewee_id: revieweeId, role, rating, body: text, created_at: now };
+        await notify(env, now, {
+          userId: revieweeId, actorId: userId, type: "review_received",
+          title: "You received a review", body: `${rating} star${rating === 1 ? "" : "s"}${text ? ": " + text : "."}`,
+          link: "/account/orders", entityType: "review", entityId: id, eventKey: `review_received:${id}`,
+        });
         return json({ review }, 201);
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -1286,7 +1471,14 @@ export default {
       if (sellerId === userId) return json({ error: "You can't follow yourself" }, 400);
       const seller = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
-      await env.DB.prepare("INSERT OR IGNORE INTO follows (follower_id, seller_id, created_at) VALUES (?, ?, ?)").bind(userId, sellerId, now).run();
+      const followed = await env.DB.prepare("INSERT OR IGNORE INTO follows (follower_id, seller_id, created_at) VALUES (?, ?, ?)").bind(userId, sellerId, now).run();
+      if (followed.meta.changes) {
+        await notify(env, now, {
+          userId: sellerId, actorId: userId, type: "new_follower",
+          title: "New follower", body: "Someone started following you.",
+          link: "/seller/" + encodeURIComponent(userId), entityType: "user", entityId: userId, eventKey: `new_follower:${sellerId}:${userId}`,
+        });
+      }
       const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(sellerId).first();
       return json({ following: true, follower_count: n?.n || 0 });
     }
@@ -1511,6 +1703,82 @@ export default {
       }
     }
 
+
+
+    // ---- Notifications ----
+    {
+      const prefsPath = path === "/api/notifications/prefs";
+      const readAllPath = path === "/api/notifications/read-all";
+      const oneRead = path.match(/^\/api\/notifications\/([^/]+)\/read$/);
+      if (prefsPath || readAllPath || oneRead || (path === "/api/notifications")) {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+
+        if (prefsPath) {
+          if (request.method === "GET") {
+            const row = await env.DB.prepare("SELECT prefs, updated_at FROM notification_prefs WHERE user_id = ?").bind(userId).first();
+            let prefs = {};
+            try { prefs = row && row.prefs ? JSON.parse(row.prefs) : {}; } catch { prefs = {}; }
+            const out = {};
+            for (const t of NOTIFY_TYPES) out[t] = prefs[t] !== false;
+            return json({ prefs: out, types: NOTIFY_TYPES, updated_at: row && row.updated_at });
+          }
+          if (request.method === "PUT" || request.method === "POST") {
+            const body = await request.json().catch(() => ({}));
+            const incoming = (body && (body.prefs || body)) || {};
+            const row = await env.DB.prepare("SELECT prefs FROM notification_prefs WHERE user_id = ?").bind(userId).first();
+            let prefs = {};
+            try { prefs = row && row.prefs ? JSON.parse(row.prefs) : {}; } catch { prefs = {}; }
+            for (const t of NOTIFY_TYPES) {
+              if (Object.prototype.hasOwnProperty.call(incoming, t)) prefs[t] = incoming[t] !== false;
+            }
+            await env.DB.prepare(
+              "INSERT INTO notification_prefs (user_id, prefs, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, updated_at = excluded.updated_at"
+            ).bind(userId, JSON.stringify(prefs), now).run();
+            const out = {};
+            for (const t of NOTIFY_TYPES) out[t] = prefs[t] !== false;
+            return json({ prefs: out });
+          }
+          return json({ error: "Method not allowed" }, 405);
+        }
+
+        if (readAllPath) {
+          if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+          const r = await env.DB.prepare("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL").bind(now, userId).run();
+          return json({ marked: r.meta.changes || 0 });
+        }
+
+        if (oneRead) {
+          if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+          const id = decodeURIComponent(oneRead[1]);
+          const r = await env.DB.prepare("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL").bind(now, id, userId).run();
+          if (!r.meta.changes) {
+            const exists = await env.DB.prepare("SELECT id, read_at FROM notifications WHERE id = ? AND user_id = ?").bind(id, userId).first();
+            if (!exists) return json({ error: "Notification not found" }, 404);
+          }
+          return json({ marked: r.meta.changes || 0 });
+        }
+
+        if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+        const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get("limit") || "20", 10) || 20));
+        const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
+        const unreadOnly = url.searchParams.get("unread") === "1" || url.searchParams.get("unread") === "true";
+        const where = unreadOnly ? "user_id = ? AND read_at IS NULL" : "user_id = ?";
+        const totalRow = await env.DB.prepare(`SELECT COUNT(*) AS n FROM notifications WHERE ${where}`).bind(userId).first();
+        const unreadRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL").bind(userId).first();
+        const total = (totalRow && totalRow.n) || 0;
+        const { results } = await env.DB.prepare(
+          `SELECT id, type, title, body, link, entity_type, entity_id, event_key, read_at, created_at
+           FROM notifications WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+        ).bind(userId, limit, (page - 1) * limit).all();
+        const has_more = page * limit < total;
+        return json({
+          notifications: results || [],
+          unread_count: (unreadRow && unreadRow.n) || 0,
+          total, limit, page, has_more, next_page: has_more ? page + 1 : null,
+        });
+      }
+    }
 
     return new Response("Lot-ly API", { headers: cors });
   }
