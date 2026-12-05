@@ -1,87 +1,182 @@
+import { useEffect, useMemo, useState } from 'react'
 import { INFO_ROUTES, isInfoRoute, PAGE_META } from './page-meta.js'
+import { apiFetch, authHeaders } from './lib.jsx'
+import { ContactSupportForm } from './SupportInbox.jsx'
+import {
+  HELP_ARTICLES, HELP_CATEGORIES, articlesInCategory, helpArticle, helpArticlePath,
+  helpCategory, helpCategoryPath, parseHelpPath, searchHelp,
+} from '../../shared/help.js'
+
 export { INFO_ROUTES, isInfoRoute, PAGE_META }
-const wrap = { maxWidth: 640, margin: '0 auto 24px', background: '#fff', border: '1px solid #eee', borderRadius: 16, padding: '22px 20px 28px', lineHeight: 1.55, color: '#222', fontSize: 15 }
+
+const wrap = { maxWidth: 720, margin: '0 auto 24px', background: '#fff', border: '1px solid #eee', borderRadius: 16, padding: '22px 20px 28px', lineHeight: 1.55, color: '#222', fontSize: 15 }
 const h1 = { fontSize: 26, fontWeight: 800, letterSpacing: '-0.4px', margin: '0 0 8px' }
 const h2 = { fontSize: 18, fontWeight: 700, margin: '22px 0 8px' }
 const p = { margin: '0 0 12px' }
 const ul = { margin: '0 0 12px', paddingLeft: 20 }
 const draft = { background: '#fff6db', border: '1px solid #ead889', color: '#5c4b10', borderRadius: 10, padding: '10px 12px', fontSize: 13, margin: '0 0 16px', lineHeight: 1.45 }
 const muted = { color: '#666', fontSize: 13, margin: '16px 0 0' }
+const linkStyle = { color: '#111', fontWeight: 600 }
+const crumb = { fontSize: 13, color: '#666', margin: '0 0 14px' }
+const searchBox = { width: '100%', boxSizing: 'border-box', padding: '12px 14px', borderRadius: 12, border: '1px solid #e5e5e5', fontSize: 16, margin: '8px 0 16px' }
+const card = { display: 'block', background: '#faf8f5', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px', marginBottom: 8, color: '#111', textDecoration: 'none' }
+const noteStyle = { background: '#f8efe4', border: '1px solid #e6d4be', color: '#7a3b16', borderRadius: 10, padding: '10px 12px', fontSize: 14, margin: '0 0 12px' }
 
-export function HelpPages({ page, onGo }) {
-  const go = (path) => (e) => { e.preventDefault(); onGo(path) }
-  if (page === 'buyer-protection') return <BuyerProtection onGo={onGo} go={go} />
+export function HelpPages({ page, path, onGo, user }) {
+  const go = (to) => (e) => { if (e) e.preventDefault(); onGo(to) }
   if (page === 'terms') return <Terms go={go} />
   if (page === 'privacy') return <Privacy go={go} />
-  return <HelpHome go={go} />
+  const parsed = parseHelpPath(path || (page === 'buyer-protection' ? '/buyer-protection' : '/help')) || { kind: 'hub' }
+  if (parsed.kind === 'article' || parsed.alias === 'buyer-protection') {
+    const article = helpArticle(parsed.category, parsed.slug)
+    if (article) return <HelpArticle article={article} alias={parsed.alias} go={go} user={user} onGo={onGo} />
+  }
+  if (parsed.kind === 'category') {
+    const cat = helpCategory(parsed.category)
+    if (cat) return <HelpCategory cat={cat} go={go} onGo={onGo} user={user} />
+  }
+  if (parsed.kind === 'missing') {
+    return (
+      <article style={wrap}>
+        <h1 style={h1}>Article not found</h1>
+        <p style={p}>That help page isn't here. Try search or go back to the Help Center.</p>
+        <p style={p}><a href="/help" onClick={go('/help')} style={linkStyle}>Help Center</a></p>
+      </article>
+    )
+  }
+  return <HelpHome go={go} onGo={onGo} user={user} />
 }
 
-function HelpHome({ go }) {
+function HelpSearch({ go, autoFocus }) {
+  const [q, setQ] = useState('')
+  const results = useMemo(() => searchHelp(q), [q])
+  return (
+    <div>
+      <label style={{ fontSize: 13, fontWeight: 600 }}>Search help
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Fees, claims, bidding…" autoFocus={autoFocus} style={searchBox} />
+      </label>
+      {q.trim().length >= 2 && results.length === 0 && <div style={{ fontSize: 14, color: '#666', marginBottom: 12 }}>No articles match “{q.trim()}”.</div>}
+      {results.map((a) => (
+        <a key={a.slug} href={helpArticlePath(a)} onClick={go(helpArticlePath(a))} style={card}>
+          <div style={{ fontWeight: 700 }}>{a.title}</div>
+          <div style={{ fontSize: 13, color: '#666', marginTop: 4 }}>{helpCategory(a.category)?.title} · {a.description}</div>
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function HelpHome({ go, onGo, user }) {
   return (
     <article style={wrap}>
-      <h1 style={h1}>How Lot-ly works</h1>
-      <p style={{ ...p, color: '#555' }}>A short guide to buying, selling, offers, bundles, shipping and payouts. This describes how the site works today — it is not legal advice.</p>
-
-      <h2 style={h2}>Buying</h2>
-      <p style={p}>Browse or search listings, open one you like, and buy it at the listed price or make an offer on a buy-now item. Auctions take bids until they end. Demo listings are samples and are not for sale.</p>
-      <p style={p}>At checkout you add a shipping address (or choose local pickup if the seller offers it). You'll see the item price, a Buyer Protection fee, and shipping before you confirm. Lot-ly records the order on your ledger — you are not charged on a card today.</p>
-      <p style={p}>The seller then ships (or meets you for pickup). When the item arrives, confirm you received it. If you don't, the order is confirmed automatically two days after it's marked delivered, unless you have an open claim.</p>
-
-      <h2 style={h2}>Offers and auctions</h2>
-      <ul style={ul}>
-        <li>On a buy-now listing you can send an offer. The seller can accept, decline, or counter. You can also counter back. Some sellers set a minimum offer.</li>
-        <li>On an auction, bid before it ends. If your bid is the highest and meets any reserve, you win and then complete checkout so the seller can ship.</li>
-      </ul>
-
-      <h2 style={h2}>Bundles</h2>
-      <p style={p}>If a seller offers bundle discounts, you can pick several of their buy-now items (from their page or via “Shop bundle” on a listing). The discount is based on how many items you pick (for example 2+ at 10%, 3+ at 15%, 5+ at 20%, if the seller uses those tiers). You can check out the bundle at the discounted total, or send a Request bundle offer on the whole set through Messages (accept, counter, or decline, same as a single-item offer).</p>
-      <p style={p}>A bundle is one order: one combined shipping charge (the seller's flat bundle rate, or the highest shipping among the items), and one Buyer Protection fee on the discounted subtotal. If any item sells or changes price before you confirm, the bundle doesn't go through.</p>
-
-      <h2 style={h2}>Selling</h2>
-      <p style={p}>List an item with up to 10 photos (the first is the cover), a price or auction, condition, and shipping. You can edit an active listing, and relist one that ended unsold or was refunded.</p>
-      <p style={p}>In Account → Seller settings you can set bundle discounts and an optional bundle shipping rate, and turn on vacation mode. While you're away, your listings are hidden from browse and search. People with a direct link will see that you're away and can't buy, bid, or offer. You can add an automatic reply to messages and an optional return date.</p>
-      <p style={p}>When something sells, ship it (add a carrier and tracking if you have them) and wait for the buyer to confirm. Your payout is held until then.</p>
-
-      <h2 style={h2}>Shipping</h2>
-      <p style={p}>Each listing is free shipping, a flat rate you set, or local pickup. For a bundle, buyers pay one shipping charge — either your bundle rate or the highest rate among the items. Pickup-only bundles have no shipping charge. The address the buyer enters is shown on the order so you can ship.</p>
-
-      <h2 style={h2}>Payouts</h2>
-      <p style={p}>When the buyer confirms receipt (or the order auto-confirms), you're credited the item amount plus shipping. On a discounted bundle that's the amount after the discount, plus shipping. Lot-ly keeps the Buyer Protection fee. Refunds return the buyer's full total; you are not credited. Withdrawals and real bank payouts are not available yet — balances live on your Lot-ly account for now.</p>
-
-      <p style={p}>See <a href="/buyer-protection" onClick={go('/buyer-protection')} style={{ color: '#111' }}>Buyer Protection</a> for the fee, the claim window, and how refunds work. <a href="/terms" onClick={go('/terms')} style={{ color: '#111' }}>Terms</a> and <a href="/privacy" onClick={go('/privacy')} style={{ color: '#111' }}>privacy</a> pages are drafts for review.</p>
+      <h1 style={h1}>Help Center</h1>
+      <p style={{ ...p, color: '#555' }}>Guides to how Lot-ly works today — buying, selling, shipping, payments, Buyer Protection, auctions, and bundles. This is not legal advice.</p>
+      <HelpSearch go={go} autoFocus={false} />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10, marginTop: 8 }}>
+        {HELP_CATEGORIES.map((c) => (
+          <a key={c.slug} href={helpCategoryPath(c.slug)} onClick={go(helpCategoryPath(c.slug))} style={{ ...card, marginBottom: 0 }}>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>{c.title}</div>
+            <div style={{ fontSize: 13, color: '#666' }}>{c.blurb}</div>
+          </a>
+        ))}
+      </div>
+      <div style={{ marginTop: 22 }}>
+        <ContactSupportForm user={user} onGo={onGo} />
+      </div>
+      <p style={muted}><a href="/terms" onClick={go('/terms')} style={{ color: '#555' }}>Terms</a> and <a href="/privacy" onClick={go('/privacy')} style={{ color: '#555' }}>privacy</a> pages are drafts for review. <a href="/account/support" onClick={go('/account/support')} style={{ color: '#555' }}>Your support messages</a></p>
     </article>
   )
 }
 
-function BuyerProtection({ go }) {
+function HelpCategory({ cat, go, onGo, user }) {
+  const articles = articlesInCategory(cat.slug)
   return (
     <article style={wrap}>
-      <h1 style={h1}>Buyer Protection</h1>
-      <p style={{ ...p, color: '#555' }}>This is a plain-language description of how Buyer Protection works on Lot-ly today. It is not a legal contract and is not legal advice.</p>
+      <div style={crumb}><a href="/help" onClick={go('/help')} style={linkStyle}>Help</a> / {cat.title}</div>
+      <h1 style={h1}>{cat.title}</h1>
+      <p style={{ ...p, color: '#555' }}>{cat.blurb}</p>
+      <HelpSearch go={go} />
+      {articles.map((a) => (
+        <a key={a.slug} href={helpArticlePath(a)} onClick={go(helpArticlePath(a))} style={card}>
+          <div style={{ fontWeight: 700 }}>{a.title}</div>
+          <div style={{ fontSize: 13, color: '#666', marginTop: 4 }}>{a.description}</div>
+        </a>
+      ))}
+      <p style={muted}><a href="/help" onClick={go('/help')} style={{ color: '#555' }}>All categories</a> · <a href="/help#contact" onClick={go('/help')} style={{ color: '#555' }}>Contact support</a></p>
+    </article>
+  )
+}
 
-      <h2 style={h2}>The fee</h2>
-      <p style={p}>Every order includes a Buyer Protection fee of <b>5% of the item amount, plus $0.70</b>. You see this at checkout before you confirm. On a bundle the fee is calculated once, on the discounted subtotal (after any bundle discount), not on each item separately. The seller does not receive the fee; Lot-ly keeps it.</p>
+function Blocks({ blocks, go }) {
+  return blocks.map((b, i) => {
+    if (b.t === 'h2') return <h2 key={i} style={h2}>{b.text}</h2>
+    if (b.t === 'ul') return <ul key={i} style={ul}>{b.items.map((it, j) => <li key={j}>{it}</li>)}</ul>
+    if (b.t === 'note') return <p key={i} style={noteStyle}>{b.text}</p>
+    return <p key={i} style={p}>{b.text}</p>
+  })
+}
 
-      <h2 style={h2}>When the seller is paid</h2>
-      <p style={p}>The seller is not paid when you buy. Funds are held until you confirm that you received the item, or until the order auto-confirms. When that happens, the seller is credited the item amount plus shipping (for a bundle, the discounted amount plus shipping). If the item was listed as free shipping or pickup, shipping is $0.</p>
+function Helpful({ slug }) {
+  const key = 'lotly-help-vote:' + slug
+  const [choice, setChoice] = useState(() => {
+    try { return sessionStorage.getItem(key) || '' } catch { return '' }
+  })
+  const [msg, setMsg] = useState('')
+  const vote = async (helpful) => {
+    try {
+      const res = await apiFetch('/api/help/feedback', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ article: slug, helpful }) })
+      const d = await res.json()
+      if (d.error) { setMsg(d.error); return }
+      const v = helpful ? 'yes' : 'no'
+      setChoice(v)
+      try { sessionStorage.setItem(key, v) } catch {}
+      setMsg('Thanks for the feedback.')
+    } catch {
+      setMsg('Could not save that right now.')
+    }
+  }
+  return (
+    <div style={{ marginTop: 24, paddingTop: 16, borderTop: '1px solid #eee' }}>
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>Was this helpful?</div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" onClick={() => vote(true)} style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #ddd', background: choice === 'yes' ? '#111' : '#fff', color: choice === 'yes' ? '#fff' : '#111', cursor: 'pointer', fontWeight: 600 }}>Yes</button>
+        <button type="button" onClick={() => vote(false)} style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #ddd', background: choice === 'no' ? '#111' : '#fff', color: choice === 'no' ? '#fff' : '#111', cursor: 'pointer', fontWeight: 600 }}>No</button>
+      </div>
+      {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginTop: 8 }}>{msg}</div>}
+    </div>
+  )
+}
 
-      <h2 style={h2}>The 2-day claim window</h2>
-      <p style={p}>You can open a claim while the order is marked shipped, or within <b>two days</b> after it's marked delivered. After those two days, if you haven't opened a claim, the order is confirmed automatically and the seller is paid. You can't open a claim on an order that is still waiting to be shipped, already confirmed, or already refunded. There is a limit of three claims per order, and only one can be open at a time.</p>
-
-      <h2 style={h2}>What you can claim for</h2>
-      <p style={p}>You can claim that the item wasn't received, isn't as described, arrived damaged, appears counterfeit, or some other problem. You'll be asked for a short description; you can attach up to five photos. Opening a claim holds the seller's payout until it's resolved.</p>
-
-      <h2 style={h2}>How a claim can end</h2>
-      <ul style={ul}>
-        <li>The seller can refund you, offer a return, or dispute the claim.</li>
-        <li>You can accept a return, or withdraw your claim (which lets confirmation go ahead again).</li>
-        <li>Either of you can escalate to Lot-ly. An admin can refund you or release the payout to the seller.</li>
-      </ul>
-
-      <h2 style={h2}>Refunds</h2>
-      <p style={p}>If a claim is resolved in your favor, or the seller refunds the order, you get a <b>full refund of the order total</b> — the item amount (after any bundle discount), the Buyer Protection fee, and shipping — credited to your Lot-ly balance. The seller is not paid for a refunded order. Sold items on a refunded order can be relisted by the seller.</p>
-
-      <p style={p}><a href="/help" onClick={go('/help')} style={{ color: '#111' }}>Back to Help</a></p>
+function HelpArticle({ article, alias, go, onGo, user }) {
+  const cat = helpCategory(article.category)
+  const related = HELP_ARTICLES.filter((a) => a.category === article.category && a.slug !== article.slug)
+  useEffect(() => { window.scrollTo(0, 0) }, [article.slug])
+  return (
+    <article style={wrap}>
+      <div style={crumb}>
+        <a href="/help" onClick={go('/help')} style={linkStyle}>Help</a>
+        {' / '}
+        <a href={helpCategoryPath(cat.slug)} onClick={go(helpCategoryPath(cat.slug))} style={linkStyle}>{cat.title}</a>
+        {' / '}
+        {article.title}
+      </div>
+      <h1 style={h1}>{article.title}</h1>
+      <p style={{ ...p, color: '#555' }}>{article.description}</p>
+      <Blocks blocks={article.body} go={go} />
+      {related.length ? (
+        <>
+          <h2 style={h2}>Related</h2>
+          {related.map((a) => (
+            <a key={a.slug} href={helpArticlePath(a)} onClick={go(helpArticlePath(a))} style={card}>{a.title}</a>
+          ))}
+        </>
+      ) : null}
+      <Helpful slug={article.slug} />
+      <div style={{ marginTop: 22 }}><ContactSupportForm user={user} onGo={onGo} compact={false} /></div>
+      <p style={muted}>
+        <a href="/help" onClick={go('/help')} style={{ color: '#555' }}>Help Center</a>
+        {alias ? ' · This page is also available from Buyer Protection in the footer.' : null}
+      </p>
     </article>
   )
 }

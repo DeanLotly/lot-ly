@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { CLAIM_HELP } from '../../shared/help.js'
+import { AdminTickets } from './SupportInbox.jsx'
 import {
   API, authHeaders, getToken, apiFetch, apiJson,
   StarRating, RatingLabel, CATS, PLACEHOLDERS, lotImageSrc, lotImageList,
@@ -353,6 +355,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('users', 'Users')}
         {tab('listings', 'Listings')}
         {tab('reviews', 'Reviews')}
+        {tab('tickets', 'Support')}
       </div>
       {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginBottom: 8 }}>{msg}</div>}
       {view === 'stats' && stats && (
@@ -451,6 +454,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
           ))}
         </div>
       )}
+      {view === 'tickets' && <AdminTickets />}
     </div>
   )
 }
@@ -745,7 +749,10 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       {refunded && <div style={{ fontSize: 12, color: '#c00', fontWeight: 600, marginTop: 6 }}>{isSeller ? 'Order refunded to the buyer' : `Refunded ${money(order.total)} to your balance`}</div>}
       <ReturnPanel order={order} isSeller={isSeller} onReload={onReload} />
       {!isSeller && order.can_claim && onClaim && (
-        <button onClick={() => onClaim(order)} style={{ marginTop: 8, padding: '6px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>🛡 Open a claim{order.claim_deadline ? ` (until ${fmtDate(order.claim_deadline)})` : ''}</button>
+        <div style={{ marginTop: 8 }}>
+          <button onClick={() => onClaim(order)} style={{ padding: '6px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>🛡 Open a claim{order.claim_deadline ? ` (until ${fmtDate(order.claim_deadline)})` : ''}</button>
+          <div style={{ fontSize: 12, color: '#666', marginTop: 6 }}>Questions about the window or photos? <a href={CLAIM_HELP} style={{ color: '#1b6b45' }}>Opening a claim</a></div>
+        </div>
       )}
     </div>
   )
