@@ -5,6 +5,7 @@ import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unava
 import { memberSinceLabel } from '../../shared/shop.js'
 import { BIDDING_HELP, BUYER_PROTECTION_HELP, FEE_HELP, parseHelpPath } from '../../shared/help.js'
 import { lotPhotoAlt, groupNotifications } from '../../shared/notify-prefs.js'
+import { buildChart, shortDate } from '../../shared/insights.js'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -1349,7 +1350,7 @@ function BuyItNow({ lot, onBuy }) {
   )
 }
 
-export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
+export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
   const [relisting, setRelisting] = useState(false)
@@ -1607,6 +1608,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onOffer, o
           {lot.listing_type !== 'fixed' && Number(lot.buy_now_cents) > 0 ? ' · Buy It Now ' + money(lot.buy_now_cents) + (lot.buy_now_available ? '' : ' (ended)') : ''}
         </div>
       )}
+      {user && lot.seller_id === user.id && lot.status === 'active' && !lot.seller_is_demo && onLowerPrice ? <OwnerMarket lot={lot} onLowerPrice={onLowerPrice} /> : null}
       {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft') && !(Number(lot.bid_count) > 0) && onEdit && (
         <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : 'Edit listing'}</button>
       )}
@@ -1897,6 +1899,7 @@ export const NOTIF_PREF_LABELS = {
   auction_winning: "You're winning",
   auction_ending_soon: 'Auction ending soon',
   auction_lost: 'Auction lost',
+  watched_auction_ended: 'Watched auction ended early',
   new_message: 'New messages',
   claim_opened: 'Claims opened',
   claim_updated: 'Claim updates',
@@ -2069,28 +2072,123 @@ export function groupOfferChains(offers) {
 
 
 // Feature 38: "Similar sold items" strip on the item page. Renders nothing when there is nothing comparable.
+// Feature 40: the same response also carries the owner's chart data and price nudge, so the page makes one request.
 const soldSimilarCache = new Map()
-export function SoldSimilar({ lot, onOpen }) {
-  const id = lot && lot.id
+export const forgetSoldSimilar = (id) => { soldSimilarCache.delete(id) }
+export function useSoldSimilar(id) {
   const [data, setData] = useState(() => (id ? soldSimilarCache.get(id) || null : null))
+  const [tick, setTick] = useState(0)
+  const fresh = useRef(false)
   useEffect(() => {
     if (!id) { setData(null); return }
     const hit = soldSimilarCache.get(id)
     if (hit) { setData(hit); return }
     setData(null)
     let cancelled = false
-    apiFetch('/api/lots/' + encodeURIComponent(id) + '/sold-similar').then(r => r.json()).then(d => {
+    const q = fresh.current ? '?fresh=1' : '' // only after the owner changed the price; everyone else shares the cached copy
+    fresh.current = false
+    apiFetch('/api/lots/' + encodeURIComponent(id) + '/sold-similar' + q).then(r => r.json()).then(d => {
       if (cancelled || !d || d.error) return
       soldSimilarCache.set(id, d)
       setData(d)
     }).catch(() => {})
     return () => { cancelled = true }
-  }, [id])
+  }, [id, tick])
+  return [data, () => { forgetSoldSimilar(id); fresh.current = true; setTick(t => t + 1) }]
+}
+
+export function SoldSimilar({ lot, onOpen }) {
+  const [data] = useSoldSimilar(lot && lot.id)
   if (!data || !data.items || !data.items.length) return null
   const sm = data.summary
   const subtitle = sm ? `Median ${money(sm.median)} across ${sm.n} recent ${sm.n === 1 ? 'sale' : 'sales'}${sm.n >= 3 ? ` (typically ${money(sm.low)}–${money(sm.high)})` : ''}` : undefined
   const lots = data.items.map(i => ({ ...i, status: 'sold' }))
   return <LotRail title="Similar sold items" subtitle={subtitle} sold lots={lots} onOpen={onOpen} />
+}
+
+// Feature 40: a small scatter of similar sold prices over time. The SVG is decoration for sighted readers; screen readers
+// get the summary sentence and a real table (visually hidden until "Show as table" is pressed).
+let chartSeq = 0
+export function SoldPriceChart({ points, marker, markerLabel = 'Your price', compact, title = 'What similar items sold for' }) {
+  const [uid] = useState(() => 'sc' + (++chartSeq))
+  const [showTable, setShowTable] = useState(false)
+  const chart = buildChart(points, { width: 320, height: compact ? 140 : 168, marker })
+  if (!chart) return null
+  const ink = '#2A1C12', muted = '#5C4A3A', accent = '#9E3B12', dot = '#1C4A32'
+  const sorted = [...points].sort((a, b) => b.t - a.t)
+  return (
+    <figure className="sold-chart" style={{ margin: 0 }}>
+      <div style={{ fontSize: 13, fontWeight: 700, color: ink, marginBottom: 4 }} id={uid + '-h'}>{title}</div>
+      <p style={{ fontSize: 12, color: muted, margin: '0 0 6px' }} id={uid + '-s'}>{chart.summary}{chart.marker ? ` ${markerLabel}: ${money(chart.marker)}.` : ''}</p>
+      <svg viewBox={`0 0 ${chart.width} ${chart.height}`} aria-hidden="true" focusable="false" style={{ width: '100%', height: 'auto', display: 'block', maxWidth: 440 }}>
+        {chart.yTicks.map((t, i) => (
+          <g key={i}>
+            <line x1={chart.plot.x} x2={chart.plot.x + chart.plot.w} y1={t.y} y2={t.y} stroke="#E0CDB6" strokeWidth="1" />
+            <text x={chart.plot.x - 6} y={t.y + 3} fontSize="9" fill={muted} textAnchor="end">{t.label}</text>
+          </g>
+        ))}
+        <line x1={chart.plot.x} x2={chart.plot.x + chart.plot.w} y1={chart.medianY} y2={chart.medianY} stroke={dot} strokeWidth="1.5" strokeDasharray="4 3" />
+        <text x={chart.plot.x + chart.plot.w} y={chart.medianY - 4} fontSize="9" fill={dot} textAnchor="end">typical {money(chart.median, 0)}</text>
+        {chart.markerY != null ? (
+          <g>
+            <line x1={chart.plot.x} x2={chart.plot.x + chart.plot.w} y1={chart.markerY} y2={chart.markerY} stroke={accent} strokeWidth="1.5" />
+            <text x={chart.plot.x + 2} y={chart.markerY - 4} fontSize="9" fontWeight="700" fill={accent}>{markerLabel} {money(chart.marker, 0)}</text>
+          </g>
+        ) : null}
+        {chart.dots.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r="4" fill={dot} fillOpacity="0.8" stroke="#FBF6EE" strokeWidth="1" />)}
+        {chart.xTicks.map((t, i) => <text key={i} x={t.x} y={chart.height - 8} fontSize="9" fill={muted} textAnchor={t.anchor}>{t.label}</text>)}
+      </svg>
+      <button type="button" aria-pressed={showTable} onClick={() => setShowTable(v => !v)} style={{ marginTop: 6, padding: '6px 10px', minHeight: 32, background: 'transparent', border: '1px solid #D7C0A6', borderRadius: 8, fontSize: 12, color: ink, cursor: 'pointer', fontFamily: 'inherit' }}>{showTable ? 'Hide table' : 'Show as table'}</button>
+      <table className={showTable ? undefined : 'sr-only'} style={showTable ? { marginTop: 6, width: '100%', maxWidth: 440, fontSize: 12, borderCollapse: 'collapse', color: ink } : undefined} aria-describedby={uid + '-s'}>
+        <caption style={showTable ? { textAlign: 'left', fontSize: 12, color: muted, paddingBottom: 4 } : undefined}>Sold prices of similar items, newest first</caption>
+        <thead><tr><th scope="col" style={{ textAlign: 'left', padding: '3px 6px', borderBottom: '1px solid #E0CDB6' }}>Sold on</th><th scope="col" style={{ textAlign: 'right', padding: '3px 6px', borderBottom: '1px solid #E0CDB6' }}>Price</th></tr></thead>
+        <tbody>{sorted.map((p, i) => <tr key={i}><td style={{ padding: '3px 6px' }}>{shortDate(p.t)}</td><td style={{ padding: '3px 6px', textAlign: 'right' }}>{money(p.p)}</td></tr>)}</tbody>
+      </table>
+    </figure>
+  )
+}
+
+// Feature 40: "Price above market" nudge with a one-click "Lower to $X" (the normal price-drop flow, so watchers are told).
+export function PriceNudgeCard({ nudge, title, onLower, onOpen, thumb }) {
+  const [busy, setBusy] = useState(false)
+  if (!nudge) return null
+  const dollars = (c) => money(c, c % 100 === 0 ? 0 : 2)
+  const basis = nudge.source === 'sold' ? `${nudge.n} recent ${nudge.n === 1 ? 'sale' : 'sales'}` : `${nudge.n} similar active ${nudge.n === 1 ? 'listing' : 'listings'}`
+  return (
+    <div className="price-nudge" role="region" aria-label={'Price above market' + (title ? ': ' + title : '')} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', background: '#FFF4E6', border: '1px solid #E8C79A', borderRadius: 12, color: '#2A1C12', fontSize: 13 }}>
+      {thumb ? <img src={thumb} alt="" onClick={onOpen} style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6', cursor: onOpen ? 'pointer' : 'default', flexShrink: 0 }} loading="lazy" decoding="async" /> : null}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 700 }}>{title ? <span onClick={onOpen} style={{ cursor: onOpen ? 'pointer' : 'default' }}>{title}</span> : 'Price above market'}</div>
+        <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 2, lineHeight: 1.45 }}>
+          {title ? 'Priced above market. ' : ''}Yours is {dollars(nudge.price)}, {nudge.over_pct}% above the typical {dollars(nudge.mid)}. Similar items go for {dollars(nudge.low)}–{dollars(nudge.high)} (based on {basis}).
+        </div>
+        <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { await onLower(nudge.suggested) } finally { setBusy(false) } }}
+          style={{ marginTop: 8, padding: '8px 14px', minHeight: 40, background: '#9E3B12', color: '#FFF8F2', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1, fontFamily: 'inherit' }}>
+          {busy ? 'Lowering…' : 'Lower to ' + dollars(nudge.suggested)}
+        </button>
+        <span style={{ fontSize: 11, color: '#5C4A3A', marginLeft: 8 }}>Watchers get a price-drop notice.</span>
+      </div>
+    </div>
+  )
+}
+
+// Feature 40: the owner's view of the market on their own item page: the nudge (if any) and the sold-price chart.
+export function OwnerMarket({ lot, onLowerPrice }) {
+  const [data, refetch] = useSoldSimilar(lot && lot.id)
+  if (!data) return null
+  const nudge = data.nudge && lot.listing_type === 'fixed' && data.nudge.price === Number(lot.current_bid) ? data.nudge : null
+  const hasChart = data.trend && data.trend.length >= 2
+  if (!nudge && !hasChart) return null
+  return (
+    <div className="owner-market" style={{ display: 'grid', gap: 10, marginBottom: 12 }}>
+      {nudge ? <PriceNudgeCard nudge={nudge} onLower={async (cents) => { const ok = await onLowerPrice(lot, cents); if (ok) refetch() }} /> : null}
+      {hasChart ? (
+        <div style={{ padding: '10px 12px', background: '#FBF6EE', border: '1px solid #E0CDB6', borderRadius: 12 }}>
+          <SoldPriceChart points={data.trend} marker={lot.listing_type === 'fixed' ? Number(lot.current_bid) : null} markerLabel={lot.listing_type === 'fixed' ? 'Your price' : null} />
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 // Feature 38: suggested price range in the listing form, from similar sold items (or similar active ones).
@@ -2128,6 +2226,7 @@ export function PriceSuggest({ title, brand, category, condition, listingType, o
         ) : null}
         {data && !data.source ? <span style={{ color: '#5C4A3A' }}>{data.note}</span> : null}
       </div>
+      {data && data.source && data.points && data.points.length >= 2 ? <div style={{ marginTop: 10 }}><SoldPriceChart points={data.points} compact title="Recent sold prices" /></div> : null}
       {data && data.source ? (
         <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
           <button type="button" style={btn} onClick={() => onUse(data.low)} aria-label={`Use ${money(data.low)} as the ${noun} (low end)`}>Use {money(data.low)}</button>

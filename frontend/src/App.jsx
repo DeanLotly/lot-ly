@@ -1210,6 +1210,19 @@ export default function App() {
   }
 
   // Feature 39: Buy It Now on an auction ends it on the spot and goes straight to checkout.
+  // Feature 40: "Lower to $X" on a price-above-market nudge. This is the ordinary price-drop edit (PUT with a new price),
+  // so people watching the listing get the usual price-drop notice.
+  const lowerPrice = async (lot, cents) => {
+    try {
+      const d = await apiFetch('/api/lots/' + encodeURIComponent(lot.id), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ starting_bid: cents }) }).then(r => r.json())
+      if (d.error) { showToast(d.error, 4000); return false }
+      const price = '$' + (cents / 100).toLocaleString(undefined, { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })
+      showToast(d.price_dropped ? `Lowered to ${price}. People watching it were told.` : `Price set to ${price}.`, 3500)
+      loadStats()
+      if (d.lot && selected && selected.id === d.lot.id) setSelected(d.lot)
+      return true
+    } catch { showToast('Could not change the price', 3000); return false }
+  }
   const buyItNow = async (lot) => {
     if (!getToken()) { setShowAuth(true); return }
     const d = await apiJson('/api/lots/' + encodeURIComponent(lot.id) + '/buy-it-now', { method: 'POST', headers: authHeaders(true), body: '{}' })
@@ -1463,7 +1476,7 @@ export default function App() {
           />
         )}
         {tab === 'account' && user && accountSection === 'dashboard' && (
-          <SellerDashboard stats={stats} myLots={myLots} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} />
+          <SellerDashboard stats={stats} myLots={myLots} onLowerPrice={lowerPrice} reloadKey={stats} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} />
         )}
         {tab === 'account' && user && accountSection === 'returns' && (
           <ReturnsPage />
@@ -1722,7 +1735,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>

@@ -12,8 +12,9 @@ import {
   LIMIT, useMedia, useLockBody, useFocusTrap, LotGrid, LotCard,
   DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
   Countdown, PriceView, PriceSuggest, money, timeAgo, lotThumb, StatTile,
-  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig
+  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig, PriceNudgeCard
 } from './lib.jsx'
+import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
 export function RelistModal({ lot, onClose, onConfirm }) {
@@ -2193,7 +2194,98 @@ export function SellerSettings({ onToast }) {
   )
 }
 
-export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRelist }) {
+// Feature 40: my active listings priced well above similar items, each with a one-click "Lower to $X".
+export function PriceNudges({ onOpenLot, onLowerPrice, reloadKey }) {
+  const [data, setData] = useState(null)
+  const [gone, setGone] = useState([])
+  useEffect(() => {
+    let cancelled = false
+    apiFetch('/api/me/price-nudges', { headers: authHeaders() }).then(r => r.json()).then(d => { if (!cancelled && d && !d.error) setData(d) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [reloadKey])
+  const list = ((data && data.nudges) || []).filter(n => !gone.includes(n.id))
+  if (!list.length) return null
+  return (
+    <section aria-labelledby="price-nudges-h" style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+      <div id="price-nudges-h" style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>Priced above market</div>
+      <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{list.length === 1 ? 'This listing is' : 'These listings are'} priced well above what similar items go for. Lowering the price tells anyone watching.</div>
+      <div style={{ display: 'grid', gap: 8 }}>
+        {list.map(n => (
+          <PriceNudgeCard key={n.id} nudge={n} title={n.title} thumb={lotThumb(n.image_keys)} onOpen={() => onOpenLot(n.id)}
+            onLower={async (cents) => { const ok = await onLowerPrice({ id: n.id, title: n.title }, cents); if (ok) setGone(g => [...g, n.id]) }} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// Feature 40: my sales by source (counts and totals) over a range I pick.
+export function SalesBreakdown({ reloadKey }) {
+  const [days, setDays] = useState(DEFAULT_RANGE_DAYS)
+  const [data, setData] = useState(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    setErr('')
+    apiFetch('/api/me/sales-breakdown?days=' + days, { headers: authHeaders() }).then(r => r.json()).then(d => {
+      if (cancelled) return
+      if (d && !d.error) setData(d); else setErr((d && d.error) || 'Could not load sales')
+    }).catch(() => { if (!cancelled) setErr('Could not load sales') })
+    return () => { cancelled = true }
+  }, [days, reloadKey])
+  const rangeLabel = (SALES_RANGES.find(r => r.days === days) || {}).label
+  const chip = (on) => ({ padding: '6px 10px', minHeight: 32, borderRadius: 999, border: '1px solid ' + (on ? '#9E3B12' : '#D7C0A6'), background: on ? '#9E3B12' : '#FBF6EE', color: on ? '#FFF8F2' : '#2A1C12', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' })
+  const rows = data && data.days === days ? data.rows : null
+  const maxTotal = rows ? Math.max(1, ...rows.map(r => r.total)) : 1
+  return (
+    <section className="sales-breakdown" aria-labelledby="sales-breakdown-h" style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div id="sales-breakdown-h" style={{ fontSize: 13, fontWeight: 600 }}>Sales by source</div>
+        <div role="group" aria-label="Date range" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {SALES_RANGES.map(r => <button key={r.days} type="button" aria-pressed={days === r.days} onClick={() => setDays(r.days)} style={chip(days === r.days)}>{r.label}</button>)}
+        </div>
+      </div>
+      {err ? <div role="alert" style={{ fontSize: 12, color: '#a33' }}>{err}</div> : null}
+      {!rows && !err ? <div style={{ fontSize: 12, color: '#6b6b6b' }}>Loading…</div> : null}
+      {rows ? (
+        <div aria-live="polite">
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <caption className="sr-only">Sales by source over the last {rangeLabel}</caption>
+            <thead>
+              <tr style={{ color: '#6b6b6b', fontSize: 11 }}>
+                <th scope="col" style={{ textAlign: 'left', fontWeight: 600, padding: '4px 0' }}>Source</th>
+                <th scope="col" style={{ textAlign: 'right', fontWeight: 600, padding: '4px 6px' }}>Sales</th>
+                <th scope="col" style={{ textAlign: 'right', fontWeight: 600, padding: '4px 0' }}>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => (
+                <tr key={r.key} data-source={r.key} style={{ borderTop: '1px solid #f3f3f3', color: r.count ? '#2A1C12' : '#8a7a6a' }}>
+                  <th scope="row" style={{ textAlign: 'left', fontWeight: 500, padding: '7px 0' }}>
+                    {r.label}
+                    <div aria-hidden="true" style={{ height: 4, borderRadius: 2, background: '#f3ece3', marginTop: 4, maxWidth: 180 }}><div style={{ height: 4, borderRadius: 2, background: '#1C4A32', width: (r.total ? Math.max(4, Math.round((r.total / maxTotal) * 100)) : 0) + '%' }} /></div>
+                  </th>
+                  <td style={{ textAlign: 'right', padding: '7px 6px' }}>{r.count}</td>
+                  <td style={{ textAlign: 'right', padding: '7px 0', fontWeight: 600 }}>{money(r.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr style={{ borderTop: '2px solid #eee', fontWeight: 700 }}>
+                <th scope="row" style={{ textAlign: 'left', padding: '7px 0' }}>All sales</th>
+                <td style={{ textAlign: 'right', padding: '7px 6px' }}>{data.count}</td>
+                <td style={{ textAlign: 'right', padding: '7px 0' }}>{money(data.total)}</td>
+              </tr>
+            </tfoot>
+          </table>
+          {data.count === 0 ? <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 6 }}>No sales in the last {rangeLabel} yet.</div> : <div style={{ fontSize: 11, color: '#8a7a6a', marginTop: 6 }}>Item prices, before fees. Refunded orders are left out.</div>}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRelist, onLowerPrice, reloadKey }) {
   const { narrow } = useMedia()
   if (!stats || stats.error) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>{stats && stats.error ? stats.error : 'Loading dashboard...'}</div>
   const link = { padding: '10px 14px', background: '#fff', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
@@ -2224,6 +2316,8 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
         {stats.bundle_orders > 0 && <StatTile label="Bundle orders" value={stats.bundle_orders} sub={`${stats.items_sold || 0} items sold · ${money(stats.bundle_discounts)} in discounts`} />}
       </div>
       <SalesChart daily={stats.daily || []} />
+      <SalesBreakdown reloadKey={reloadKey} />
+      {onLowerPrice ? <PriceNudges onOpenLot={onOpenLot} onLowerPrice={onLowerPrice} reloadKey={reloadKey} /> : null}
       {myLots && myLots.some(l => l.status === 'active' && l.health && l.health.hints && l.health.hints.length) && (
         <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Listing health</div>
