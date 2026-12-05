@@ -1174,17 +1174,8 @@ export default function App() {
                 </div>
               </div>
             )}
-            <LotGrid cols={packMasonry(Array.from({ length: colCount * 2 }, (_, i) => ({ id: 'sk-' + i })), colCount, { width, gutter })}>
-              {(item) => (
-                <div key={item.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, overflow: 'hidden' }}>
-                  <div style={{ aspectRatio: '4 / 5', background: '#f0ebe6' }} />
-                  <div style={{ padding: 10 }}>
-                    <div style={{ height: 12, width: '80%', background: '#eee', borderRadius: 6 }} />
-                    <div style={{ height: 12, width: 48, background: '#eee', borderRadius: 6, marginTop: 8 }} />
-                  </div>
-                </div>
-              )}
-            </LotGrid>
+            {/* Reserve grid space so swapping in real masonry cards does not push the hero, filters, or footer in the first viewport. */}
+            <div style={{ minHeight: narrow ? 560 : 640 }} />
           </div>
         )}
         {tab === 'following' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#888', padding: 40, fontSize: 14 }}>Loading listings…</div>}
