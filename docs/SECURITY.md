@@ -47,7 +47,7 @@ The API no longer sends `Access-Control-Allow-Origin: *`. Allowed origins are `h
 ## Site Worker headers
 Every HTML, asset, robots.txt and sitemap response includes:
 
-- `Content-Security-Policy` — `script-src 'self'`; `style-src 'self' 'unsafe-inline'` (the app uses inline styles); images from self, data, blob, the API, and Unsplash placeholders; `connect-src` limited to self + the API; `frame-ancestors 'none'`.
+- `Content-Security-Policy` — `script-src 'self'`; `style-src 'self' 'unsafe-inline'` (the app uses inline styles); images from self, data, blob, the API, and Unsplash or Pexels placeholders; `connect-src` limited to self + the API; `frame-ancestors 'none'`.
 - `X-Content-Type-Options: nosniff`
 - `Referrer-Policy: strict-origin-when-cross-origin` (token pages stay `no-referrer`)
 - `X-Frame-Options: DENY`
