@@ -151,22 +151,26 @@ async function browse(chromium, lots, viewport, label) {
     const res = await page.goto(SITE + '/', { waitUntil: 'domcontentloaded', timeout: 45000 })
     if (!res || !res.ok()) fail(`${label} home HTTP ${res ? res.status() : 'no response'}`)
     const title = (lots[0] && lots[0].title) || 'FEATURED'
-    await page.waitForFunction((t) => {
+    // Wait for listing card photos, not just any "$" on the page (the footer
+    // mentions a fee) and not just the first paint of the hero.
+    await page.waitForFunction(() => {
       const root = document.getElementById('root')
-      const text = (root && root.innerText) || ''
-      const imgs = root ? root.querySelectorAll('img').length : 0
-      return text.includes(t) || imgs >= 3 || /\$\d/.test(text)
-    }, title, { timeout: 20000 })
+      if (!root) return false
+      const cards = root.querySelectorAll('.lot-card img, .hearth-rail-card img, article img')
+      return cards.length >= 3
+    }, { timeout: 20000 })
 
     const stats = await page.evaluate(() => {
       const root = document.getElementById('root')
       const text = (root && root.innerText) || ''
-      const imgs = root ? [...root.querySelectorAll('img')] : []
-      const broken = imgs.filter((img) => img.naturalWidth === 0 && img.complete && img.src).map((img) => img.src)
+      const imgs = root ? [...root.querySelectorAll('.lot-card img, .hearth-rail-card img, article img, img')] : []
+      const cardImgs = root ? [...root.querySelectorAll('.lot-card img, .hearth-rail-card img, article img')] : []
+      const count = cardImgs.length || imgs.length
+      const broken = (cardImgs.length ? cardImgs : imgs).filter((img) => img.naturalWidth === 0 && img.complete && img.src).map((img) => img.src)
       return {
         hasRoot: !!root,
         rootTextLen: text.trim().length,
-        imgCount: imgs.length,
+        imgCount: count,
         broken,
         hasFeatured: text.includes('FEATURED'),
         blank: !text.trim() || getComputedStyle(root || document.body).backgroundColor === 'rgba(0, 0, 0, 0)' && text.trim().length < 20,

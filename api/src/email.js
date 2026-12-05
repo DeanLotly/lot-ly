@@ -119,23 +119,26 @@ export const rateClear = async (env, key) => {
 
 // ---- templates ----
 export const renderEmail = (env, { preheader, heading, lines = [], cta, note, unsubUrl, settingsUrl }) => {
-  const paras = lines.filter(Boolean).map((l) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#2b2b2b">${esc(l)}</p>`).join("");
-  const button = cta ? `<p style="margin:22px 0"><a href="${esc(cta.url)}" style="background:#111;color:#fff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:8px;display:inline-block">${esc(cta.label)}</a></p>
-<p style="margin:0 0 14px;font-size:12px;color:#777;word-break:break-all">Or paste this link into your browser:<br>${esc(cta.url)}</p>` : "";
-  const noteHtml = note ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#666">${esc(note)}</p>` : "";
+  const paras = lines.filter(Boolean).map((l) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#22180F">${esc(l)}</p>`).join("");
+  const button = cta ? `<p style="margin:22px 0"><a href="${esc(cta.url)}" style="background:#9E3B12;color:#FFF8F2;text-decoration:none;font-weight:700;font-size:15px;padding:12px 22px;border-radius:8px;display:inline-block">${esc(cta.label)}</a></p>
+<p style="margin:0 0 14px;font-size:12px;color:#5C4A3A;word-break:break-all">Or paste this link into your browser:<br>${esc(cta.url)}</p>` : "";
+  const noteHtml = note ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#5C4A3A">${esc(note)}</p>` : "";
   const footerLinks = unsubUrl
-    ? `<p style="margin:0;font-size:12px;color:#888">You get this because of your Lot-ly email settings. <a href="${esc(settingsUrl)}" style="color:#888">Manage email settings</a> · <a href="${esc(unsubUrl)}" style="color:#888">Unsubscribe</a></p>`
-    : `<p style="margin:0;font-size:12px;color:#888">This is a one-off account email from Lot-ly, so it has no unsubscribe link.</p>`;
-  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f2">
+    ? `<p style="margin:0;font-size:12px;color:#5C4A3A">You get this because of your Lot-ly email settings. <a href="${esc(settingsUrl)}" style="color:#8B3410">Manage email settings</a> · <a href="${esc(unsubUrl)}" style="color:#8B3410">Unsubscribe</a></p>`
+    : `<p style="margin:0;font-size:12px;color:#5C4A3A">This is a one-off account email from Lot-ly, so it has no unsubscribe link.</p>`;
+  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#F3E6D4">
 <span style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader || heading)}</span>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f2;padding:24px 12px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:12px;border:1px solid #e6e6e1">
-<tr><td style="padding:22px 28px 0;font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#111">Lot-ly</td></tr>
-<tr><td style="padding:14px 28px 26px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
-<h1 style="margin:0 0 14px;font-size:20px;line-height:1.3;color:#111">${esc(heading)}</h1>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F3E6D4;padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#FBF6EE;border-radius:12px;border:1px solid #E0CDB6">
+<tr><td style="background:#2A1C12;padding:20px 28px 16px;border-radius:12px 12px 0 0">
+  <div style="font-family:Palatino,Georgia,serif;font-size:26px;font-weight:700;letter-spacing:-0.5px;color:#F8F0E4">Lot-ly</div>
+  <div style="font-family:Palatino,Georgia,serif;font-size:13px;letter-spacing:0.12em;color:#F4D7B0;margin-top:4px">BID. WIN. OWN.</div>
+</td></tr>
+<tr><td style="padding:24px 28px 8px;font-family:Segoe UI,system-ui,sans-serif;color:#22180F">
+<h1 style="margin:0 0 14px;font-family:Palatino,Georgia,serif;font-size:22px;line-height:1.3;color:#22180F">${esc(heading)}</h1>
 ${paras}${button}${noteHtml}
 </td></tr>
-<tr><td style="padding:16px 28px;border-top:1px solid #eee;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">${footerLinks}</td></tr>
+<tr><td style="padding:8px 28px 24px;font-family:Segoe UI,system-ui,sans-serif">${footerLinks}</td></tr>
 </table></td></tr></table></body></html>`;
   const text = [heading, "", ...lines.filter(Boolean), ...(cta ? ["", `${cta.label}: ${cta.url}`] : []), ...(note ? ["", note] : []), "",
     "--", "Lot-ly", ...(unsubUrl ? [`Email settings: ${settingsUrl}`, `Unsubscribe: ${unsubUrl}`] : ["One-off account email; no unsubscribe link."])].join("\n");
