@@ -1222,7 +1222,7 @@ export default function App() {
                   {unreadTotal > 0 && <span className="nav-msg-badge">{unreadTotal > 99 ? '99+' : unreadTotal}</span>}
                 </button>
                 <NotificationBell unread={unreadNotifs} items={notifItems} loaded={notifLoaded} open={notifOpen} onToggle={setNotifOpen} onOpen={openNotification} onSeeAll={() => { setNotifOpen(false); go('/account/notifications') }} onMarkAll={markAllNotifs} />
-                {!narrow && <span style={{ fontSize: 14, color: '#ccc', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name || user.email}</span>}
+                {width >= 1000 && <span style={{ fontSize: 14, color: '#ccc', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name || user.email}</span>}
                 <button className="btn-ghost" onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
               </div>
             ) : (
