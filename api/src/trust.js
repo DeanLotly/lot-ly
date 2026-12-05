@@ -5,6 +5,10 @@ export const NEW_ACCOUNT_DAYS = 7;
 export const NEW_ACCOUNT_LISTING_CAP = 10;
 export const NEW_ACCOUNT_CHATS_PER_DAY = 8;
 export const NEW_ACCOUNT_OFFERS_PER_DAY = 10;
+// Daily volume caps for accounts under NEW_ACCOUNT_DAYS old: stop a fresh account from flooding the platform even when
+// each action stays under the hourly rate limits.
+export const NEW_ACCOUNT_MESSAGES_PER_DAY = 60;
+export const NEW_ACCOUNT_LISTINGS_PER_DAY = 15;
 export const REPEAT_WINDOW_SEC = 7 * 86400;
 export const REPEAT_THRESHOLD = 3;
 export const PROHIBITED_HELP = "/help/account-safety/prohibited-items";
@@ -241,6 +245,8 @@ export const limitsPublic = (row) => {
 };
 
 export const limitError = (kind, used, cap) => {
+  if (kind === "message") return `New accounts can send up to ${cap} messages a day. Try again tomorrow.`;
+  if (kind === "listing_day") return `New accounts can post up to ${cap} listings a day. Try again tomorrow.`;
   const what = kind === "listing" ? `list more than ${cap} active items`
     : kind === "chat" ? `start more than ${cap} new conversations a day`
     : `send more than ${cap} offers a day`;
@@ -284,6 +290,9 @@ export const loadAccountLimits = async (env, userId, now) => {
 };
 
 /** Returns an error string if the action is blocked by new-account caps. `extraActive` is 1 when creating a new active listing. */
+/** Under NEW_ACCOUNT_DAYS old: the daily volume caps apply to the account age only, not the completed-sale test. */
+const isYoungAccount = (row, now) => !!row.created_at && (now - Number(row.created_at)) < NEW_ACCOUNT_DAYS * 86400;
+
 export const assertAccountCap = async (env, userId, now, kind, { extraActive = 0, startingNewChat = false } = {}) => {
   const row = await loadAccountLimits(env, userId, now);
   if (!row.limited) return { limits: row };
@@ -291,7 +300,19 @@ export const assertAccountCap = async (env, userId, now, kind, { extraActive = 0
     if (row.listings_used + extraActive > NEW_ACCOUNT_LISTING_CAP) {
       return { error: limitError("listing", row.listings_used, NEW_ACCOUNT_LISTING_CAP), status: 429, limits: row };
     }
+    if (extraActive > 0 && isYoungAccount(row, now)) {
+      const made = await env.DB.prepare("SELECT COUNT(*) AS n FROM lots WHERE seller_id = ? AND created_at >= ?").bind(userId, startOfUtcDay(now)).first();
+      if ((Number(made && made.n) || 0) >= NEW_ACCOUNT_LISTINGS_PER_DAY) {
+        return { error: limitError("listing_day", 0, NEW_ACCOUNT_LISTINGS_PER_DAY), status: 429, limits: row };
+      }
+    }
   } else if (kind === "chat") {
+    if (isYoungAccount(row, now)) {
+      const sent = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE from_user = ? AND created_at >= ?").bind(userId, startOfUtcDay(now)).first();
+      if ((Number(sent && sent.n) || 0) >= NEW_ACCOUNT_MESSAGES_PER_DAY) {
+        return { error: limitError("message", 0, NEW_ACCOUNT_MESSAGES_PER_DAY), status: 429, limits: row };
+      }
+    }
     if (startingNewChat && row.chats_used >= NEW_ACCOUNT_CHATS_PER_DAY) {
       return { error: limitError("chat", row.chats_used, NEW_ACCOUNT_CHATS_PER_DAY), status: 429, limits: row };
     }

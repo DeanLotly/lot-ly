@@ -6,6 +6,9 @@
 // The Workers Cache API is a no-op on *.workers.dev hosts, which is where the SPA reaches this Worker,
 // so it is deliberately not relied on here.
 
+// Snapshots live in their own private bucket (the images bucket is public on img.lot-ly.com). Falls back to the images
+// bucket where the SNAPSHOTS binding is not configured (tests, local dev).
+const snapStore = (env) => (env && (env.SNAPSHOTS || env.IMAGES)) || null;
 export const SNAP_PREFIX = "_snap/";
 export const SNAP_WRITE_EVERY = 90;
 export const STALE_HEADER = "X-Lotly-Stale";
@@ -95,13 +98,14 @@ export const servePublic = async ({ env, ctx, url, cors = {}, ttl, produce, cach
 };
 
 const persistSnapshot = (env, ctx, key, text, now) => {
-  if (!env || !env.IMAGES) return;
+  const store = snapStore(env);
+  if (!store) return;
   const prev = lastWrite.get(key);
   const sig = fnv(text);
   if (prev && now - prev.at < SNAP_WRITE_EVERY * 1000) return;
   if (prev && prev.sig === sig && now - prev.at < 15 * 60 * 1000) return; // unchanged: refresh at most every 15 min
   lastWrite.set(key, { at: now, sig });
-  const task = env.IMAGES.put(key, text, { httpMetadata: { contentType: "application/json" }, customMetadata: { saved_at: String(Math.floor(now / 1000)) } }).catch(() => {});
+  const task = store.put(key, text, { httpMetadata: { contentType: "application/json" }, customMetadata: { saved_at: String(Math.floor(now / 1000)) } }).catch(() => {});
   if (ctx && ctx.waitUntil) ctx.waitUntil(task);
 };
 
@@ -109,9 +113,10 @@ const staleResponse = async (env, key, cors, now) => {
   const headers = { ...cors, "Cache-Control": "no-store", [STALE_HEADER]: "1", "X-Lotly-Cache": "stale" };
   const hit = mem.get(key);
   if (hit) return jsonResponse(markStale(hit.body, Math.floor(hit.at / 1000)), 200, headers);
-  if (!env || !env.IMAGES) return null;
+  const store = snapStore(env);
+  if (!store) return null;
   try {
-    const obj = await env.IMAGES.get(key);
+    const obj = await store.get(key);
     if (!obj) return null;
     const text = await obj.text();
     const saved = Number(obj.customMetadata && obj.customMetadata.saved_at) || null;

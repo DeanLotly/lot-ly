@@ -12,6 +12,11 @@ migrations_dir = "migrations"
 binding = "IMAGES"
 bucket_name = "lot-ly-images"
 
+# Last-good response snapshots for the stale fallback. A separate, private bucket: the images bucket is public on img.lot-ly.com.
+[[r2_buckets]]
+binding = "SNAPSHOTS"
+bucket_name = "lot-ly-snapshots"
+
 # Every minute: close expired auctions. Every 10 minutes: full maintenance. Hourly: prune and seller badges.
 # Maintenance never runs on API requests (D1 read budget).
 [triggers]
@@ -23,7 +28,11 @@ SHOW_DEMO = "true"
 
 # Email (Feature 14). RESEND_API_KEY and EMAIL_LINK_SECRET are Worker secrets (wrangler secret put), never committed.
 SITE_URL = "https://lot-ly.com"
-API_URL = "https://lot-ly-api.dean-holdings-fcc.workers.dev"
+# Links in emails (one-click unsubscribe) use the main domain; the old workers.dev address only serves images, old unsubscribe links and the webhook.
+API_URL = "https://lot-ly.com"
+
+# Turnstile (free bot check) on signup and password reset. The site key is public; TURNSTILE_SECRET_KEY and QA_KEY are Worker secrets.
+TURNSTILE_SITE_KEY = "0x4AAAAAAGhX--_aRI8agRIc"
 EMAIL_FROM = "Lot-ly <no-reply@lot-ly.com>"
 
 # Feature 22 — USPS tracking/labels stay off until Levi sets secrets and flips this flag.

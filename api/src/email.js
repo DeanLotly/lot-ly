@@ -59,7 +59,7 @@ const safeEq = (a, b) => {
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const siteUrl = (env) => String(env.SITE_URL || "https://lot-ly.com").replace(/\/+$/, "");
-const apiUrl = (env) => String(env.API_URL || "https://lot-ly-api.dean-holdings-fcc.workers.dev").replace(/\/+$/, "");
+const apiUrl = (env) => String(env.API_URL || "https://lot-ly.com").replace(/\/+$/, "");
 const fromAddr = (env) => env.EMAIL_FROM || "Lot-ly <no-reply@lot-ly.com>";
 
 // Never email demo/placeholder/QA addresses.

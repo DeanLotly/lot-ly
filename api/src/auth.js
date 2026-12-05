@@ -106,7 +106,7 @@ export const createSession = async (env, now, userId, request) => {
 };
 
 export const loadSession = async (env, raw, now, request) => {
-  if (!raw || raw.length > 200) return null;
+  if (!raw || raw.length > 200 || !/^[A-Za-z0-9_-]{16,200}$/.test(raw)) return null; // junk tokens never reach D1
   const hash = await sha256hex(raw);
   // token_hash for new sessions; token = raw UUID for sessions created before Feature 15.
   const s = await env.DB.prepare(
