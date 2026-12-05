@@ -12,9 +12,10 @@ migrations_dir = "migrations"
 binding = "IMAGES"
 bucket_name = "lot-ly-images"
 
-# Close expired auctions and auto-confirm delivered orders while the site is idle.
+# Every minute: close expired auctions. Every 10 minutes: full maintenance. Hourly: prune and seller badges.
+# Maintenance never runs on API requests (D1 read budget).
 [triggers]
-crons = ["*/10 * * * *"]
+crons = ["* * * * *"]
 
 # Set to false to hide all demo sellers, listings, and sample reviews site-wide.
 [vars]

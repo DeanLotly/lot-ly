@@ -31,6 +31,7 @@ import {
 } from "./seller-tools.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes } from "./e2e-admin.js";
+import { servePublic, isD1Failure } from "./snapshot.js";
 import { handleAnalyticsRoutes, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
@@ -509,7 +510,7 @@ const attachShipment = async (env, orders) => {
   return list.map((o) => ({ ...o, shipment_events: map[o.id] || [], usps_labels_enabled: labelsOn }));
 };
 
-const runMaintenance = async (env, now) => {
+const runMaintenance = async (env, now, { hourly = true } = {}) => {
   await closeExpiredAuctions(env, now);
   try { await notifyEndingSoon(env, now, notify); } catch (_e) { /* auction alerts are best-effort */ }
   try { await sendSavedSearchDigests(env, now); } catch (_e) { /* digest is best-effort */ }
@@ -522,9 +523,9 @@ const runMaintenance = async (env, now) => {
   }
   await expireOffers(env, now);
   await remindLateShipments(env, now);
-  await pruneEmailData(env, now).catch(() => {});
+  if (hourly) await pruneEmailData(env, now).catch(() => {});
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
-  try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ }
+  if (hourly) { try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ } }
   try { await backfillLotImageDims(env, now); } catch (_e) { /* image dims are best-effort */ }
   try {
     await pollUspsShipments(env, now, {
@@ -1318,10 +1319,18 @@ const listLots = async (env, url, userId = null) => {
 export default {
   async scheduled(_event, env, ctx) {
     const now = Math.floor(Date.now() / 1000);
+    // The cron fires every minute. Closing expired auctions is a single indexed query, so it runs every minute.
+    // The full maintenance pass runs every 10 minutes, and the heavy prune/badge pass once an hour.
+    const at = new Date(Number(_event && _event.scheduledTime) || Date.now());
+    const minute = at.getUTCMinutes();
     try {
-      await runMaintenance(env, now);
-      try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
-      try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
+      if (minute % 10 !== 0) {
+        await closeExpiredAuctions(env, now);
+      } else {
+        await runMaintenance(env, now, { hourly: minute === 0 });
+        try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
+        try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
+      }
     } finally { drain(ctx); }
   },
   async fetch(request, env, ctx) {
@@ -1360,6 +1369,12 @@ const handleRequest = async (request, env, ctx) => {
       try { return await caches.default.match(new Request(new URL(request.url), { method: "GET" })); }
       catch (_e) { return null; }
     };
+
+    // Hot public GETs: short in-isolate reuse plus a last-good R2 snapshot served (marked stale) if D1 errors.
+    const publicGet = (ttl, produce, opts = {}) => servePublic({
+      env, ctx, url, cors, ttl, produce, anon: !bearerToken(request), // the SPA sends "Bearer " even when signed out
+      cacheable: opts.cacheable !== false && url.searchParams.get("following") !== "1",
+    });
 
     const now = Math.floor(Date.now() / 1000);
     const clientIp = request.headers.get("CF-Connecting-IP") || (request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
@@ -1430,7 +1445,8 @@ const handleRequest = async (request, env, ctx) => {
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications|offers|saved-searches|returns|wallet)/.test(path)) await runMaintenance(env, now);
+    // Maintenance (auction close, digests, pruning) runs from the cron only: it used to run on most API requests and
+    // was the biggest D1 read cost. Auctions are also closed lazily for the one listing being viewed or bid on.
     const suspendedMutations = request.method !== "GET" && request.method !== "OPTIONS"
       && !["/api/login", "/api/register", "/api/logout", "/api/auth/forgot", "/api/auth/reset", "/api/auth/verify", "/api/unsubscribe"].includes(path)
       && !path.startsWith("/api/auth/reset") && !path.startsWith("/api/auth/verify");
@@ -1490,6 +1506,7 @@ const handleRequest = async (request, env, ctx) => {
       return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ...stripePublicConfig(env) });
     }
     if (path === "/api/sitemap" && request.method === "GET") {
+      return publicGet(600, async () => {
       try {
         const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
         const { results: lots } = await env.DB.prepare(
@@ -1533,6 +1550,7 @@ const handleRequest = async (request, env, ctx) => {
       } catch (e) {
         return json({ error: e.message }, 500);
       }
+    });
     }
     // ---- Feature 14: password reset, email verification, email settings, unsubscribe ----
     const readJson = async () => { try { return await request.json(); } catch (_e) { return {}; } };
@@ -1843,6 +1861,7 @@ const handleRequest = async (request, env, ctx) => {
       return json(payload, 200, { "Cache-Control": "private, no-store" });
     }
     if (path === "/api/lots" && request.method === "GET") {
+      return publicGet(20, async () => {
       try {
         const hit = await matchPublicCatalog();
         if (hit) return hit;
@@ -1856,13 +1875,32 @@ const handleRequest = async (request, env, ctx) => {
         }
         return await cachePublicJson(result);
       } catch (e) {
+        if (isD1Failure(e)) throw e; // let the snapshot layer serve the last good list
         return json({ error: e.message }, 400);
       }
+    });
+    }
+    if (path.match(/^\/api\/lots\/[^/]+\/live$/) && request.method === "GET") {
+      // Cheap poll for an open auction: one indexed lookup plus a bid count. The client only refetches the full
+      // listing when the version changes, so idle viewers cost a few rows instead of ~6 queries per poll.
+      const lotId = decodeURIComponent(path.split("/")[3] || "");
+      const row = await env.DB.prepare(
+        `SELECT l.id, l.status, l.ends_at, l.current_bid, l.listing_type, l.closed_reason,
+                (SELECT COUNT(*) FROM bids b WHERE b.lot_id = l.id) AS bid_count
+         FROM lots l WHERE l.id = ?`
+      ).bind(lotId).first();
+      if (!row) return json({ error: "Listing not found" }, 404);
+      if (row.listing_type !== "fixed" && row.ends_at && row.ends_at <= now && (row.status === "active" || (row.status === "ended" && !row.closed_reason))) {
+        try { await closeExpiredAuctions(env, now); } catch (_e) { /* the cron retries */ }
+      }
+      const version = [row.status, row.ends_at || 0, row.current_bid || 0, row.bid_count || 0].join(":");
+      return json({ id: row.id, version, status: row.status, ends_at: row.ends_at, current_bid: row.current_bid, bid_count: row.bid_count }, 200, { "Cache-Control": "no-store" });
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && request.method === "GET") {
+      return publicGet(8, async () => {
       const lotId = decodeURIComponent(path.split("/")[3] || "");
       const viewer = await userIdFromRequest();
-      const lot = await env.DB.prepare(`
+      let lot = await env.DB.prepare(`
         SELECT ${LOT_SELECT},
           EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited
         FROM lots l LEFT JOIN users u ON u.id = l.seller_id
@@ -1871,6 +1909,19 @@ const handleRequest = async (request, env, ctx) => {
         LIMIT 1
       `).bind(viewer || "", lotId, lotId).first();
       if (!lot) return json({ error: "Listing not found" }, 404);
+      if (lot.listing_type !== "fixed" && lot.ends_at && lot.ends_at <= now && (lot.status === "active" || (lot.status === "ended" && !lot.closed_reason))) {
+        // Close just this listing now (the cron closes the rest), then read it again.
+        try {
+          const raw = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
+          if (raw) await closeOneAuction(env, now, raw);
+          const again = await env.DB.prepare(`
+            SELECT ${LOT_SELECT},
+              EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited
+            FROM lots l LEFT JOIN users u ON u.id = l.seller_id
+            WHERE l.id = ?`).bind(viewer || "", lot.id).first();
+          if (again) lot = again;
+        } catch (_e) { /* the cron retries */ }
+      }
       if (!showDemo(env) && lot.seller_is_demo) return json({ error: "Listing not found" }, 404);
       if (viewer && await blockedPair(env, viewer, lot.seller_id)) return json({ error: "Listing not found" }, 404);
       const isOwnerOrAdmin = viewer === lot.seller_id || !!(viewer && await isAdmin(viewer));
@@ -1922,6 +1973,7 @@ const handleRequest = async (request, env, ctx) => {
       } catch (_e) { bid_history = []; }
       const presented = publicizeLot(lot, viewer);
       return json({ lot: presented, similar: publicizeLots(similar, viewer), more_from_seller: publicizeLots(more_from_seller, viewer), liker_offer, bid_history, show_demo: showDemo(env) });
+      });
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && (request.method === "PUT" || request.method === "PATCH")) {
       try {
@@ -2091,6 +2143,7 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
+      return publicGet(20, async () => {
       const sellerId = decodeURIComponent(path.split("/")[3]);
       let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(sellerId).first();
       if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
@@ -2142,8 +2195,10 @@ const handleRequest = async (request, env, ctx) => {
           ...result,
         });
       } catch (e) {
+        if (isD1Failure(e)) throw e;
         return json({ error: e.message }, 400);
       }
+    });
     }
     if (path === "/api/lots" && request.method === "POST") {
       try {

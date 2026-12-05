@@ -175,6 +175,7 @@ export const corsHeaders = (origin) => {
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
+    "Access-Control-Expose-Headers": "X-Lotly-Stale",
     "X-Content-Type-Options": "nosniff",
     Vary: "Origin",
   };
