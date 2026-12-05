@@ -7,6 +7,10 @@ import {
   normalizeImageKey, postThreadMessage, postThreadEvent, postOfferThreadMessage,
   postOrderThreadEvent, setThreadArchived, unarchiveThread, stateLotKey,
 } from "./thread.js";
+import {
+  placeProxyBid, publicizeLot, publicizeLots, shapeBidHistory, notifyAuctionBidEffects,
+  notifyEndingSoon, leadingBidderForClose, minNextBid, bidIncrement,
+} from "./auction.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -19,7 +23,7 @@ const NOTIFY_TYPES = [
   "offer_received", "offer_accepted", "offer_declined", "offer_countered", "offer_expired",
   "saved_search_match", "price_drop",
   "item_sold", "order_shipped", "order_delivered", "order_confirmed", "order_picked_up", "late_shipment", "shipping_exception",
-  "auction_won", "auction_outbid", "auction_ended",
+  "auction_won", "auction_outbid", "auction_ended", "auction_winning", "auction_ending_soon", "auction_lost",
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
@@ -277,13 +281,17 @@ const notifyAuctionWon = async (env, now, lot, bid, order) => {
 };
 
 const closeOneAuction = async (env, now, lot) => {
-  const bid = await highestBid(env, lot.id);
+  const fresh = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first() || lot;
+  if (fresh.ends_at && Number(fresh.ends_at) > now) return { id: lot.id, outcome: "extended" };
+  lot = fresh;
+  const bid = await leadingBidderForClose(env, lot);
   const reserve = Number(lot.reserve_price) || 0;
   if (!bid || (reserve > 0 && bid.amount < reserve)) {
     const reason = !bid ? "no_bids" : "reserve_not_met";
-    await env.DB.prepare(
+    const closed = await env.DB.prepare(
       "UPDATE lots SET status = 'ended', closed_reason = COALESCE(closed_reason, ?) WHERE id = ? AND status IN ('active', 'ended') AND listing_type != 'fixed' AND ends_at <= ?"
     ).bind(reason, lot.id, now).run();
+    if (!closed.meta.changes) return { id: lot.id, outcome: "extended" };
     const endedBody = reason === "no_bids"
       ? `${lot.title || "Your listing"} ended with no bids.`
       : `${lot.title || "Your listing"} ended without meeting the reserve.`;
@@ -292,6 +300,19 @@ const closeOneAuction = async (env, now, lot) => {
       body: endedBody, link: "/item/" + encodeURIComponent(lot.id),
       entityType: "lot", entityId: lot.id, eventKey: `auction_ended:${lot.id}`,
     });
+    try {
+      const { results: losers } = await env.DB.prepare("SELECT bidder_id FROM auction_maxes WHERE lot_id = ?").bind(lot.id).all();
+      for (const r of losers || []) {
+        await notify(env, now, {
+          userId: r.bidder_id, type: "auction_lost", title: "Auction ended",
+          body: reason === "reserve_not_met"
+            ? `${lot.title || "The listing"} ended without meeting the reserve.`
+            : `${lot.title || "The listing"} ended with no winning bid.`,
+          link: "/item/" + encodeURIComponent(lot.id),
+          entityType: "lot", entityId: lot.id, eventKey: `auction_lost:${lot.id}:${r.bidder_id}`,
+        });
+      }
+    } catch (_e) { /* auction_maxes may not exist during rollout */ }
     return { id: lot.id, outcome: reason };
   }
   const orderId = `ord_au_${lot.id}`;
@@ -302,9 +323,10 @@ const closeOneAuction = async (env, now, lot) => {
     if (!isUniqueError(e)) throw e;
     order = await env.DB.prepare("SELECT * FROM orders WHERE lot_id = ? OR id = ?").bind(lot.id, orderId).first();
   }
-  await env.DB.prepare(
-    "UPDATE lots SET status = 'sold', closed_reason = 'sold', current_bid = ? WHERE id = ? AND status IN ('active', 'ended')"
-  ).bind(bid.amount, lot.id).run();
+  const sold = await env.DB.prepare(
+    "UPDATE lots SET status = 'sold', closed_reason = 'sold', current_bid = ? WHERE id = ? AND status IN ('active', 'ended') AND ends_at <= ?"
+  ).bind(bid.amount, lot.id, now).run();
+  if (!sold.meta.changes) return { id: lot.id, outcome: "extended" };
   if (order) {
     await notifyAuctionWon(env, now, lot, bid, order);
     const price = moneyText(bid.amount);
@@ -324,6 +346,17 @@ const closeOneAuction = async (env, now, lot) => {
       body: `${title} sold at auction for ${price}. You can ship after the buyer checks out.`,
       link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
     });
+    try {
+      const { results: losers } = await env.DB.prepare("SELECT bidder_id FROM auction_maxes WHERE lot_id = ? AND bidder_id != ?").bind(lot.id, bid.bidder_id).all();
+      for (const r of losers || []) {
+        await notify(env, now, {
+          userId: r.bidder_id, type: "auction_lost", title: "Auction ended",
+          body: `You didn't win ${title}. It sold for ${price}.`,
+          link: "/item/" + encodeURIComponent(lot.id),
+          entityType: "lot", entityId: lot.id, eventKey: `auction_lost:${lot.id}:${r.bidder_id}`,
+        });
+      }
+    } catch (_e) { /* auction_maxes may not exist during rollout */ }
   }
   return { id: lot.id, outcome: "sold", order_id: order && order.id };
 };
@@ -417,6 +450,7 @@ const attachShipment = async (env, orders) => {
 
 const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
+  try { await notifyEndingSoon(env, now, notify); } catch (_e) { /* auction alerts are best-effort */ }
   await autoConfirmDue(env, now);
   await expireOffers(env, now);
   await remindLateShipments(env, now);
@@ -1135,8 +1169,19 @@ const listLots = async (env, url, userId = null) => {
     ? b64urlEnc({ sort: sortKey, k: last[sort.col] ?? 0, id: last.id })
     : null;
   const has_more = useCursor ? extra : (offset + lots.length) < total;
+  if (userId && lots.length) {
+    try {
+      const ids = lots.map((l) => l.id);
+      const ph = ids.map(() => "?").join(",");
+      const { results: mine } = await env.DB.prepare(
+        `SELECT lot_id, max_amount FROM auction_maxes WHERE bidder_id = ? AND lot_id IN (${ph})`
+      ).bind(userId, ...ids).all();
+      const map = Object.fromEntries((mine || []).map((m) => [m.lot_id, m.max_amount]));
+      for (const l of lots) if (map[l.id] != null) l.my_max = map[l.id];
+    } catch (_e) { /* auction_maxes may not exist during rollout */ }
+  }
   return {
-    lots, total, limit,
+    lots: publicizeLots(lots, userId), total, limit,
     page: useCursor ? null : page,
     sort: sortKey,
     next_cursor,
@@ -1603,7 +1648,24 @@ const handleRequest = async (request, env, ctx) => {
         ).bind(lot.id, viewer, now).first();
         if (off) liker_offer = shapeOffer({ ...off, seller_id: lot.seller_id, title: lot.title, list_price: lot.current_bid }, viewer, now);
       }
-      return json({ lot, similar, more_from_seller, liker_offer, show_demo: showDemo(env) });
+      if (viewer) {
+        try {
+          const mine = await env.DB.prepare("SELECT max_amount FROM auction_maxes WHERE lot_id = ? AND bidder_id = ?").bind(lot.id, viewer).first();
+          if (mine) lot.my_max = mine.max_amount;
+        } catch (_e) { /* rollout */ }
+      }
+      let bid_history = [];
+      try {
+        const { results: bidRows } = await env.DB.prepare(
+          `SELECT b.id, b.bidder_id, b.amount, b.created_at, b.kind, u.name AS bidder_name,
+                  COALESCE(u.seller_rating_count, 0) AS feedback_count
+           FROM bids b LEFT JOIN users u ON u.id = b.bidder_id
+           WHERE b.lot_id = ? ORDER BY b.created_at DESC, b.rowid DESC LIMIT 100`
+        ).bind(lot.id).all();
+        bid_history = shapeBidHistory(bidRows, { viewerId: viewer, sellerId: lot.seller_id });
+      } catch (_e) { bid_history = []; }
+      const presented = publicizeLot(lot, viewer);
+      return json({ lot: presented, similar: publicizeLots(similar, viewer), more_from_seller: publicizeLots(more_from_seller, viewer), liker_offer, bid_history, show_demo: showDemo(env) });
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && (request.method === "PUT" || request.method === "PATCH")) {
       try {
@@ -1805,7 +1867,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!asDraft && !imgs.count) return json({ error: "A listing needs at least one photo" }, 400);
         const title = String(body.title || "").trim() || (asDraft ? "Untitled draft" : "");
         if (!asDraft && !title) return json({ error: "Title is required" }, 400);
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy).run();
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy).run();
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now);
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
@@ -1829,9 +1891,9 @@ const handleRequest = async (request, env, ctx) => {
           const id = crypto.randomUUID();
           const title = String(lot.title || "Listing").replace(/^\s*Copy of\s+/i, "").slice(0, 100);
           await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`
-          ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none").run();
+            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`
+          ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none").run();
           if (lot.image_width && lot.image_height) {
             await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
           } else if (lot.image_keys) {
@@ -1946,7 +2008,7 @@ const handleRequest = async (request, env, ctx) => {
            WHERE rv.user_id = ? AND l.status IN ('active', 'sold', 'ended')
            ORDER BY rv.viewed_at DESC LIMIT 24`
         ).bind(userId).all();
-        return json({ lots: results || [] });
+        return json({ lots: publicizeLots(results || [], userId) });
       } catch (e) {
         return json({ lots: [], error: e.message });
       }
@@ -2019,7 +2081,7 @@ const handleRequest = async (request, env, ctx) => {
           can_publish: l.status === "draft",
         });
       }
-      return json({ lots });
+      return json({ lots: publicizeLots(lots, userId) });
     }
     {
       const rm = path.match(/^\/api\/lots\/([^/]+)\/relist$/);
@@ -2043,9 +2105,9 @@ const handleRequest = async (request, env, ctx) => {
           const endsAt = body.ends_at || (listingType === "fixed" ? now + 90 * 86400 : now + 86400);
           const id = crypto.randomUUID();
           await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, relisted_from, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
-          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || null, lot.shipping_cents || 0, listingType, starting, starting, reserve, endsAt, lot.image_keys || null, lot.id).run();
+            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, original_ends_at, image_keys, relisted_from, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
+          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || null, lot.shipping_cents || 0, listingType, starting, starting, reserve, endsAt, endsAt, lot.image_keys || null, lot.id).run();
           if (lot.image_width && lot.image_height) {
             await env.DB.prepare("UPDATE lots SET image_width = ?, image_height = ? WHERE id = ?").bind(lot.image_width, lot.image_height, id).run();
           } else if (lot.image_keys) {
@@ -2066,10 +2128,18 @@ const handleRequest = async (request, env, ctx) => {
         }
       }
     }
-    if (path.startsWith("/api/lots/") && path.endsWith("/bids")) {
+    if (path.startsWith("/api/lots/") && path.endsWith("/bids") && request.method === "GET") {
       const lotId = path.split("/")[3];
-      const { results } = await env.DB.prepare("SELECT * FROM bids WHERE lot_id = ? ORDER BY created_at DESC LIMIT 10").bind(lotId).all();
-      return json({ bids: results });
+      const viewer = await userIdFromRequest();
+      const lot = await env.DB.prepare("SELECT id, seller_id FROM lots WHERE id = ?").bind(lotId).first();
+      if (!lot) return json({ error: "Listing not found" }, 404);
+      const { results } = await env.DB.prepare(
+        `SELECT b.id, b.bidder_id, b.amount, b.created_at, b.kind, u.name AS bidder_name,
+                COALESCE(u.seller_rating_count, 0) AS feedback_count
+         FROM bids b LEFT JOIN users u ON u.id = b.bidder_id
+         WHERE b.lot_id = ? ORDER BY b.created_at DESC, b.rowid DESC LIMIT 100`
+      ).bind(lotId).all();
+      return json({ bids: shapeBidHistory(results, { viewerId: viewer, sellerId: lot.seller_id }) });
     }
     {
       const vm = path.match(/^\/api\/lots\/([^/]+)\/view$/);
@@ -2140,11 +2210,12 @@ const handleRequest = async (request, env, ctx) => {
       const userId = await userIdFromRequest();
       if (!userId) return json({ lots: [] });
       const { results } = await env.DB.prepare(`
-        SELECT DISTINCT l.*, b.amount as my_bid
+        SELECT DISTINCT l.*, b.amount as my_bid, m.max_amount AS my_max
         FROM lots l JOIN bids b ON b.lot_id = l.id
+        LEFT JOIN auction_maxes m ON m.lot_id = l.id AND m.bidder_id = ?
         WHERE b.bidder_id = ? ORDER BY b.created_at DESC
-      `).bind(userId).all();
-      return json({ lots: results });
+      `).bind(userId, userId).all();
+      return json({ lots: publicizeLots(results, userId) });
     }
 
     if (path.match(/^\/api\/lots\/[^/]+\/offer-to-likers$/) && request.method === "POST") {
@@ -2303,19 +2374,13 @@ const handleRequest = async (request, env, ctx) => {
         }
         if (lot.status !== "active") return json({ error: "Auction has ended" }, 400);
         { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
-        if (amount <= lot.current_bid) return json({ error: "Bid must be higher than current bid" }, 400);
-        const prev = await highestBid(env, lotId);
-        const bidId = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO bids (id, lot_id, bidder_id, amount) VALUES (?, ?, ?, ?)").bind(bidId, lotId, bidderId, amount).run();
-        await env.DB.prepare("UPDATE lots SET current_bid = ? WHERE id = ?").bind(amount, lotId).run();
-        if (prev && prev.bidder_id && prev.bidder_id !== bidderId) {
-          await notify(env, now, {
-            userId: prev.bidder_id, actorId: bidderId, type: "auction_outbid",
-            title: "You've been outbid", body: `Someone bid ${moneyText(amount)} on ${lot.title || "a listing"} you were bidding on.`,
-            link: "/item/" + encodeURIComponent(lotId), entityType: "lot", entityId: lotId, eventKey: `auction_outbid:${lotId}:${prev.bidder_id}:${bidId}`,
-          });
-        }
-        return json({ status: "bid placed", amount });
+        if (lot.listing_type === "fixed") return json({ error: "This listing is not an auction" }, 400);
+        const placed = await placeProxyBid(env, {
+          lot, bidderId, maxAmount: amount, now,
+          notify: (rec) => notifyAuctionBidEffects(env, now, rec, notify),
+        });
+        if (placed.error) return json({ error: placed.error, min_bid: placed.min_bid }, placed.status || 400);
+        return json(placed);
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -3181,7 +3246,7 @@ const handleRequest = async (request, env, ctx) => {
         WHERE f.user_id = ? ${demoSql}
         ORDER BY f.created_at DESC LIMIT 200
       `).bind(userId).all();
-      return json({ lots: results, total: results.length });
+      return json({ lots: publicizeLots(results, userId), total: results.length });
     }
     if (path === "/api/favorites" && request.method === "POST") {
       const userId = await userIdFromRequest();
