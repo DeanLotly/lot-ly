@@ -1796,7 +1796,7 @@ export default function App() {
         </div>
       )}
       {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
-      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock, edit, lotId, draft, publish, schedule, wasScheduled }) => {
+      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, shippingPresetId, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock, edit, lotId, draft, publish, schedule, wasScheduled }) => {
         const keys = []
         const alts = []
         const photoKeys = {}
@@ -1814,6 +1814,7 @@ export default function App() {
         const minOfferVal = minOffer === '' || minOffer == null ? null : Math.round(parseFloat(minOffer) * 100)
         if (edit && lotId) {
           const body = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100), hours: parseInt(hours, 10) || undefined }
+          body.shipping_preset_id = shippingPresetId || ''
           if (listingType === 'fixed') body.min_offer_cents = Number.isFinite(minOfferVal) ? minOfferVal : null
           const toCents = (v) => (v === '' || v == null || !Number.isFinite(parseFloat(v))) ? null : Math.round(parseFloat(v) * 100)
           if (listingType === 'fixed') { body.auto_accept_cents = toCents(autoAccept); body.auto_decline_cents = toCents(autoDecline) }
@@ -1844,6 +1845,7 @@ export default function App() {
         const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
         const payload = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100) || 100, ends_at: draft ? null : (listingType === 'fixed' ? null : ends_at), image_key: keys.join(','), image_alts: alts, listing_type: listingType, reserve_price: reserveCents, draft: !!draft }
+        if (shippingPresetId) payload.shipping_preset_id = shippingPresetId
         if (listingType === 'fixed' && Number.isFinite(minOfferVal) && minOfferVal > 0) payload.min_offer_cents = minOfferVal
         {
           const cents = (v) => (v === '' || v == null || !Number.isFinite(parseFloat(v)) || parseFloat(v) <= 0) ? null : Math.round(parseFloat(v) * 100)

@@ -15,6 +15,9 @@ import {
   miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig, PriceNudgeCard
 } from './lib.jsx'
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
+import { US_STATES, US_EXTRA_STATES, normalizeUsState, normalizeZip, isUsCountry, MAX_SAVED_ADDRESSES } from '../../shared/address.js'
+import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets, presetSummary } from './ShippingPresets.jsx'
+import { BuyerChip } from './Trust44.jsx'
 import { StockEditor, initialStock } from './Variations.jsx'
 import { ReservePanel } from './Reserve.jsx'
 import { BuyerProtections, SecondChanceSection, SecondChanceThread, SalesExport } from './Protections.jsx'
@@ -94,6 +97,8 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
   const [tab, setTab] = useState('active')
   const [selected, setSelected] = useState(() => new Set())
   const [priceOpen, setPriceOpen] = useState(false)
+  const [presetOpen, setPresetOpen] = useState(false)
+  const bulkPresets = useShippingPresets(presetOpen)
   const [priceMode, setPriceMode] = useState('set')
   const [priceVal, setPriceVal] = useState('')
   const [busy, setBusy] = useState('')
@@ -131,8 +136,8 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
     const d = await onBulk({ action, ids: selectedList.map(l => l.id), ...extra })
     setBusy('')
     if (d && d.error) { setErr(d.error); return }
-    if (d && d.errors && d.errors.length) setErr(d.errors.map(e => e.error).join(' · '))
-    else setPriceOpen(false)
+    if (d && d.errors && d.errors.length) setErr([...new Set(d.errors.map(e => e.error))].join(' · '))
+    else { setPriceOpen(false); setPresetOpen(false) }
     clearSel()
   }
   const preview = priceOpen && priceVal !== '' && selectedList.length ? selectedList.map(l => {
@@ -151,7 +156,7 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
       </div>
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, overflowX: 'auto' }}>
         {tabs.map(([id, label, n]) => (
-          <button key={id} type="button" onClick={() => { setTab(id); clearSel(); setPriceOpen(false); setErr('') }} style={{ padding: '8px 12px', borderRadius: 16, border: '1px solid #eee', background: tab === id ? '#111' : '#fff', color: tab === id ? '#fff' : '#333', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{label} {n}</button>
+          <button key={id} type="button" onClick={() => { setTab(id); clearSel(); setPriceOpen(false); setPresetOpen(false); setErr('') }} style={{ padding: '8px 12px', borderRadius: 16, border: '1px solid #eee', background: tab === id ? '#111' : '#fff', color: tab === id ? '#fff' : '#333', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{label} {n}</button>
         ))}
       </div>
       {!!list.length && (
@@ -162,7 +167,8 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
           </label>
           {selectedList.length > 0 && (
             <>
-              {(tab === 'active' || tab === 'drafts') && <button type="button" disabled={!!busy} onClick={() => { setPriceOpen(v => !v); setErr('') }} style={miniBtn}>Change price</button>}
+              {(tab === 'active' || tab === 'drafts') && <button type="button" disabled={!!busy} onClick={() => { setPriceOpen(v => !v); setPresetOpen(false); setErr('') }} style={miniBtn}>Change price</button>}
+              {(tab === 'active' || tab === 'drafts' || tab === 'scheduled') && <button type="button" className="bulk-preset-btn" disabled={!!busy} onClick={() => { setPresetOpen(v => !v); setPriceOpen(false); setErr('') }} style={miniBtn}>Shipping preset</button>}
               {tab === 'active' && <button type="button" disabled={!!busy} onClick={() => { if (window.confirm('Mark ' + selectedList.length + ' listing' + (selectedList.length === 1 ? '' : 's') + ' as sold elsewhere?')) runBulk('sold_elsewhere') }} style={miniBtn}>Sold elsewhere</button>}
               {tab === 'active' && <button type="button" disabled={!!busy} onClick={() => runBulk('draft')} style={miniBtn}>Move to drafts</button>}
               <button type="button" disabled={!!busy} onClick={() => { if (window.confirm('Delete ' + selectedList.length + ' listing' + (selectedList.length === 1 ? '' : 's') + '? This cannot be undone.')) runBulk('delete') }} style={{ ...miniBtn, color: '#a11' }}>Delete</button>
@@ -188,6 +194,10 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
             </div>
           )}
         </div>
+      )}
+      {presetOpen && selectedList.length > 0 && (
+        <BulkPresetPanel count={selectedList.length} presets={bulkPresets.presets} loaded={bulkPresets.loaded} busy={busy === 'shipping_preset'} onClose={() => setPresetOpen(false)}
+          onApply={(id) => runBulk('shipping_preset', { preset_id: id })} />
       )}
       {err && <div style={{ color: '#a11', fontSize: 13, marginBottom: 10 }}>{err}</div>}
       {!list.length && <div style={{ padding: 28, textAlign: 'center', color: '#6b6b6b', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>}
@@ -320,6 +330,25 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
   const [pkgHt, setPkgHt] = useState(lot && lot.package_height_in ? String(lot.package_height_in) : '')
   const [pkgWt, setPkgWt] = useState(lot && lot.package_weight_oz ? String(lot.package_weight_oz) : '')
   const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
+  // Feature 44: a shipping preset fills the shipping fields; it stays "applied" only while those fields still match it.
+  const sp = useShippingPresets()
+  const [shipPresetId, setShipPresetId] = useState(lot && lot.shipping_preset_id ? lot.shipping_preset_id : '')
+  const [presetSnap, setPresetSnap] = useState(() => (lot && lot.shipping_preset_id ? {
+    shippingType: lot.shipping_type || 'free', shippingCost: lot.shipping_cents ? String(lot.shipping_cents / 100) : '', handlingDays: lot.handling_days ? String(lot.handling_days) : '',
+    pkgLen: lot.package_length_in ? String(lot.package_length_in) : '', pkgWid: lot.package_width_in ? String(lot.package_width_in) : '', pkgHt: lot.package_height_in ? String(lot.package_height_in) : '', pkgWt: lot.package_weight_oz ? String(lot.package_weight_oz) : '',
+  } : null))
+  const pickPreset = (p) => {
+    if (!p) { setShipPresetId(''); setPresetSnap(null); return }
+    const v = {
+      shippingType: p.price_mode === 'free' ? 'free' : 'flat', shippingCost: p.price_mode === 'free' ? '' : String(p.price_cents / 100), handlingDays: p.handling_days ? String(p.handling_days) : '',
+      pkgLen: String(p.length_in), pkgWid: String(p.width_in), pkgHt: String(p.height_in), pkgWt: String(p.weight_oz),
+    }
+    setShippingType(v.shippingType); setShippingCost(v.shippingCost); setHandlingDays(v.handlingDays)
+    setPackagePreset(p.size_class); setPkgLen(v.pkgLen); setPkgWid(v.pkgWid); setPkgHt(v.pkgHt); setPkgWt(v.pkgWt)
+    setShipPresetId(p.id); setPresetSnap(v)
+  }
+  const activePresetId = shipPresetId && presetSnap && presetSnap.shippingType === shippingType && presetSnap.shippingCost === shippingCost && presetSnap.handlingDays === handlingDays
+    && presetSnap.pkgLen === pkgLen && presetSnap.pkgWid === pkgWid && presetSnap.pkgHt === pkgHt && presetSnap.pkgWt === pkgWt ? shipPresetId : ''
   // Feature 39: Buy It Now (auctions) and private offer thresholds (fixed price).
   const [buyNow, setBuyNow] = useState(lot && lot.buy_now_cents ? String(lot.buy_now_cents / 100) : '')
   const [autoAccept, setAutoAccept] = useState(lot && lot.auto_accept_cents ? String(lot.auto_accept_cents / 100) : '')
@@ -342,7 +371,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
     setUploading(true)
     setFormErr('')
     setFormHelp('')
-    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock: listingType === 'fixed' ? stock : null, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft && !sched.on), schedule: opts.draft ? null : sched, wasScheduled })
+    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, shippingPresetId: activePresetId, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock: listingType === 'fixed' ? stock : null, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft && !sched.on), schedule: opts.draft ? null : sched, wasScheduled })
     setUploading(false)
     if (result && result.error) {
       setFormErr(result.error)
@@ -402,6 +431,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
               </select>
             ) : null}
           </div>
+          <PresetPicker presets={sp.presets} value={activePresetId} onPick={pickPreset} />
           <div style={{ display: 'flex', gap: 10 }}>
             <select value={shippingType} onChange={e => setShippingType(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               <option value="free">Free shipping</option>
@@ -1253,23 +1283,62 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
 
 
 export function emptyAddr() {
-  return { name: '', line1: '', line2: '', city: '', state: '', zip: '', country: 'US' }
+  return { name: '', line1: '', line2: '', city: '', state: '', zip: '', country: 'US', label: '' }
 }
 
-export function AddressFields({ value, onChange }) {
+// Feature 44: the same rules the API enforces (shared/address.js), so people see what is wrong before they submit.
+export function addressIssues(v) {
+  const e = {}
+  const us = isUsCountry(v.country)
+  if (!String(v.name || '').trim()) e.name = 'Enter the full name'
+  if (!String(v.line1 || '').trim()) e.line1 = 'Enter the street address'
+  if (!String(v.city || '').trim()) e.city = 'Enter the city'
+  if (!String(v.state || '').trim()) e.state = 'Choose a state'
+  else if (us && !normalizeUsState(v.state)) e.state = 'Use a US state, like OR or Oregon'
+  if (!String(v.zip || '').trim()) e.zip = 'Enter the ZIP code'
+  else if (us && !normalizeZip(v.zip)) e.zip = 'Use 5 digits, or ZIP+4 like 97201-1234'
+  return e
+}
+
+export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix = 'addr' }) {
+  const [seen, setSeen] = useState({})
   const set = (k, v) => onChange({ ...value, [k]: v })
-  const input = { padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 16, outline: 'none', width: '100%', boxSizing: 'border-box', minHeight: 44 }
+  const issues = addressIssues(value)
+  const err = (k) => (showErrors || seen[k]) && issues[k] ? issues[k] : ''
+  const blur = (k) => setSeen(x => ({ ...x, [k]: true }))
+  const input = (k) => ({ padding: '12px', border: '1px solid ' + (err(k) ? '#A33B24' : '#e5e5e5'), borderRadius: 10, fontSize: 16, outline: 'none', width: '100%', boxSizing: 'border-box', minHeight: 44 })
+  const aria = (k) => ({ 'aria-invalid': err(k) ? 'true' : undefined, 'aria-describedby': err(k) ? idPrefix + '-' + k + '-err' : undefined })
+  const msg = (k) => err(k) ? <div id={idPrefix + '-' + k + '-err'} role="alert" className="addr-error" style={{ color: '#A33B24', fontSize: 12, marginTop: 3 }}>{err(k)}</div> : null
+  const us = isUsCountry(value.country)
   return (
-    <div style={{ display: 'grid', gap: 8 }}>
-      <input placeholder="Full name" value={value.name} onChange={e => set('name', e.target.value)} style={input} />
-      <input placeholder="Address line 1" value={value.line1} onChange={e => set('line1', e.target.value)} style={input} />
-      <input placeholder="Address line 2 (optional)" value={value.line2} onChange={e => set('line2', e.target.value)} style={input} />
-      <input placeholder="City" value={value.city} onChange={e => set('city', e.target.value)} style={input} />
-      <div style={{ display: 'flex', gap: 8 }}>
-        <input placeholder="State" value={value.state} onChange={e => set('state', e.target.value)} style={{ ...input, flex: 1, minWidth: 0 }} />
-        <input placeholder="ZIP" value={value.zip} onChange={e => set('zip', e.target.value)} style={{ ...input, flex: 1, minWidth: 0 }} />
+    <div className="address-fields" style={{ display: 'grid', gap: 8 }}>
+      {showLabel && <input placeholder="Label, like Home or Work (optional)" aria-label="Address label" autoComplete="off" maxLength={30} value={value.label || ''} onChange={e => set('label', e.target.value)} style={{ ...input('label'), minHeight: 40 }} />}
+      <div><input placeholder="Full name" autoComplete="name" value={value.name} onChange={e => set('name', e.target.value)} onBlur={() => blur('name')} style={input('name')} {...aria('name')} />{msg('name')}</div>
+      <div><input placeholder="Address line 1" autoComplete="address-line1" value={value.line1} onChange={e => set('line1', e.target.value)} onBlur={() => blur('line1')} style={input('line1')} {...aria('line1')} />{msg('line1')}</div>
+      <input placeholder="Address line 2 (optional)" autoComplete="address-line2" value={value.line2} onChange={e => set('line2', e.target.value)} style={input('line2')} />
+      <div><input placeholder="City" autoComplete="address-level2" value={value.city} onChange={e => set('city', e.target.value)} onBlur={() => blur('city')} style={input('city')} {...aria('city')} />{msg('city')}</div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <input placeholder="State" autoComplete="address-level1" list={us ? idPrefix + '-states' : undefined} value={value.state}
+            onChange={e => set('state', e.target.value)}
+            onBlur={() => { blur('state'); const c = us && normalizeUsState(value.state); if (c && c !== value.state) set('state', c) }}
+            style={input('state')} {...aria('state')} />
+          {us && (
+            <datalist id={idPrefix + '-states'}>
+              {Object.entries(US_STATES).map(([c, n]) => <option key={c} value={c}>{n}</option>)}
+              {Object.entries(US_EXTRA_STATES).map(([c, n]) => <option key={c} value={c}>{n}</option>)}
+            </datalist>
+          )}
+          {msg('state')}
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <input placeholder="ZIP" autoComplete="postal-code" inputMode={us ? 'numeric' : 'text'} value={value.zip} onChange={e => set('zip', e.target.value)}
+            onBlur={() => { blur('zip'); const z = us && normalizeZip(value.zip); if (z && z !== value.zip) set('zip', z) }}
+            style={input('zip')} {...aria('zip')} />
+          {msg('zip')}
+        </div>
       </div>
-      <input placeholder="Country" value={value.country} onChange={e => set('country', e.target.value)} style={input} />
+      <input placeholder="Country" autoComplete="country" value={value.country} onChange={e => set('country', e.target.value)} style={input('country')} />
     </div>
   )
 }
@@ -1284,6 +1353,8 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
   const [addr, setAddr] = useState(emptyAddr())
   const [addressId, setAddressId] = useState('')
   const [saveAddress, setSaveAddress] = useState(true)
+  const [makeDefault, setMakeDefault] = useState(false)
+  const [showErrors, setShowErrors] = useState(false)
   const load = async () => {
     let res
     if (bundle) {
@@ -1305,9 +1376,11 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
   }
   useEffect(() => { load().catch(() => setError('Could not load checkout')) }, [lotId, orderId, variantId, quantity, bundle && bundle.lotIds.join(',')])
   const submit = async () => {
-    setBusy(true); setError('')
     const pickup = quote && quote.shipping_type === 'pickup'
-    const body = { save_address: pickup ? false : saveAddress }
+    if (!pickup && !addressId && Object.keys(addressIssues(addr)).length) { setShowErrors(true); setError('Check the highlighted address fields.'); return }
+    setBusy(true); setError('')
+    const body = { save_address: pickup ? false : (!addressId && saveAddress) }
+    if (!pickup && !addressId && saveAddress && makeDefault) body.default_address = true
     if (orderId) body.order_id = orderId
     else if (bundle) { body.lot_ids = bundle.lotIds; body.seller_id = bundle.sellerId; if (bundle.variants) body.variants = bundle.variants }
     else { body.lot_id = lotId; if (variantId) body.variant_id = variantId; if (quantity > 1) body.quantity = quantity }
@@ -1390,16 +1463,39 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
               <>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Shipping address</div>
             {(quote.addresses || []).length > 0 && (
-              <select value={addressId} onChange={e => pick(e.target.value)} style={{ width: '100%', marginBottom: 8, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }}>
-                <option value="">New address</option>
-                {quote.addresses.map(a => <option key={a.id} value={a.id}>{a.name} — {a.line1}, {a.city}{a.is_default ? ' (default)' : ''}</option>)}
-              </select>
+              <div role="radiogroup" aria-label="Saved addresses" className="saved-addrs" style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
+                {quote.addresses.map(a => (
+                  <label key={a.id} className={'saved-addr' + (addressId === a.id ? ' is-picked' : '')} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', border: '1px solid ' + (addressId === a.id ? '#2A1C12' : '#e5e5e5'), borderRadius: 10, cursor: 'pointer', background: addressId === a.id ? '#FBF6EE' : '#fff' }}>
+                    <input type="radio" name="ship-addr" checked={addressId === a.id} onChange={() => pick(a.id)} style={{ marginTop: 3 }} />
+                    <span style={{ fontSize: 13, lineHeight: 1.45, minWidth: 0 }}>
+                      <b>{a.label || a.name}</b>{a.is_default ? <span style={{ color: '#1b6b45', fontWeight: 600 }}> · Default</span> : null}<br />
+                      {a.label ? <>{a.name}<br /></> : null}
+                      {a.line1}{a.line2 ? ', ' + a.line2 : ''}<br />
+                      {a.city}, {a.state} {a.zip}
+                    </span>
+                  </label>
+                ))}
+                <label className={'saved-addr' + (!addressId ? ' is-picked' : '')} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 12px', border: '1px solid ' + (!addressId ? '#2A1C12' : '#e5e5e5'), borderRadius: 10, cursor: 'pointer', fontSize: 13, background: !addressId ? '#FBF6EE' : '#fff' }}>
+                  <input type="radio" name="ship-addr" checked={!addressId} onChange={() => { setAddressId(''); setAddr(emptyAddr()); setShowErrors(false) }} />
+                  <b>Use a new address</b>
+                </label>
+              </div>
             )}
-            <AddressFields value={addr} onChange={(v) => { setAddr(v); setAddressId('') }} />
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 13, color: '#444' }}>
-              <input type="checkbox" checked={saveAddress} onChange={e => setSaveAddress(e.target.checked)} />
-              Save this address to my account
-            </label>
+            {!addressId && (
+              <>
+                <AddressFields value={addr} onChange={setAddr} showErrors={showErrors} idPrefix="co" />
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 13, color: '#444' }}>
+                  <input type="checkbox" checked={saveAddress} onChange={e => setSaveAddress(e.target.checked)} />
+                  Save this address to my account
+                </label>
+                {saveAddress && (quote.addresses || []).length > 0 && (
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, fontSize: 13, color: '#444' }}>
+                    <input type="checkbox" checked={makeDefault} onChange={e => setMakeDefault(e.target.checked)} />
+                    Make it my default address
+                  </label>
+                )}
+              </>
+            )}
               </>
             )}
             <button type="button" disabled={busy} onClick={submit} style={{ width: '100%', marginTop: 16, padding: '14px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : ((quote.payment_method === 'card' ? 'Continue to payment · ' : 'Confirm · ') + money(quote.total))}</button>
@@ -1412,40 +1508,82 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
 
 export function AddressBook() {
   const [addresses, setAddresses] = useState([])
+  const [max, setMax] = useState(MAX_SAVED_ADDRESSES)
+  const [loaded, setLoaded] = useState(false)
+  const [editing, setEditing] = useState(null)   // null, 'new', or an address id
   const [form, setForm] = useState(emptyAddr())
+  const [makeDefault, setMakeDefault] = useState(false)
+  const [showErrors, setShowErrors] = useState(false)
   const [error, setError] = useState('')
-  const load = () => apiFetch('/api/addresses', { headers: authHeaders() }).then(r => r.json()).then(d => setAddresses(d.addresses || [])).catch(() => {})
+  const [busy, setBusy] = useState(false)
+  const load = () => apiFetch('/api/addresses', { headers: authHeaders() }).then(r => r.json()).then(d => { setAddresses(d.addresses || []); if (d.max) setMax(d.max); setLoaded(true) }).catch(() => setLoaded(true))
   useEffect(() => { load() }, [])
-  const save = async () => {
-    setError('')
-    const res = await apiFetch('/api/addresses', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ ...form, is_default: addresses.length === 0 }) })
-    const d = await res.json()
+  const openNew = () => { setEditing('new'); setForm(emptyAddr()); setMakeDefault(addresses.length === 0); setShowErrors(false); setError('') }
+  const openEdit = (a) => { setEditing(a.id); setForm({ name: a.name || '', line1: a.line1 || '', line2: a.line2 || '', city: a.city || '', state: a.state || '', zip: a.zip || '', country: a.country || 'US', label: a.label || '' }); setMakeDefault(false); setShowErrors(false); setError('') }
+  const close = () => { setEditing(null); setError(''); setShowErrors(false) }
+  const save = async (e) => {
+    if (e && e.preventDefault) e.preventDefault()
+    if (busy) return
+    if (Object.keys(addressIssues(form)).length) { setShowErrors(true); setError('Check the highlighted fields.'); return }
+    setBusy(true); setError('')
+    const isNew = editing === 'new'
+    const body = { ...form, is_default: isNew ? (makeDefault || addresses.length === 0) : makeDefault }
+    const res = await apiFetch(isNew ? '/api/addresses' : '/api/addresses/' + encodeURIComponent(editing), { method: isNew ? 'POST' : 'PUT', headers: authHeaders(true), body: JSON.stringify(body) })
+    const d = await res.json().catch(() => ({ error: 'Could not save the address' }))
+    setBusy(false)
     if (d.error) { setError(d.error); return }
-    setForm(emptyAddr()); load()
+    close(); load()
   }
-  const remove = async (id) => { await apiFetch('/api/addresses/' + id, { method: 'DELETE', headers: authHeaders() }); load() }
-  const makeDefault = async (id) => { await apiFetch('/api/addresses/' + id + '/default', { method: 'POST', headers: authHeaders(true), body: '{}' }); load() }
+  const remove = async (a) => {
+    if (!window.confirm('Delete this address?' + (a.is_default && addresses.length > 1 ? ' Your newest other address becomes the default.' : ''))) return
+    await apiFetch('/api/addresses/' + encodeURIComponent(a.id), { method: 'DELETE', headers: authHeaders() })
+    if (editing === a.id) close()
+    load()
+  }
+  const makeDefaultNow = async (id) => { await apiFetch('/api/addresses/' + encodeURIComponent(id) + '/default', { method: 'POST', headers: authHeaders(true), body: '{}' }); load() }
+  const small = { background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, padding: '6px 4px', minHeight: 32 }
+  const editor = editing ? (
+    <form onSubmit={save} className="address-editor" style={{ marginTop: 12, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 14 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>{editing === 'new' ? 'Add an address' : 'Edit address'}</div>
+      <AddressFields value={form} onChange={setForm} showErrors={showErrors} showLabel idPrefix="book" />
+      {!(editing !== 'new' && addresses.find(x => x.id === editing && x.is_default)) && (
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 13, color: '#444' }}>
+          <input type="checkbox" checked={makeDefault} onChange={e => setMakeDefault(e.target.checked)} />
+          Make this my default address
+        </label>
+      )}
+      {error && <div role="alert" className="address-form-error" style={{ color: '#A33B24', fontSize: 13, marginTop: 8 }}>{error}</div>}
+      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+        <button type="submit" disabled={busy} style={{ padding: '10px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 40 }}>{busy ? 'Saving…' : 'Save address'}</button>
+        <button type="button" onClick={close} style={{ padding: '10px 16px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 40 }}>Cancel</button>
+      </div>
+    </form>
+  ) : null
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Saved addresses</div>
-      {addresses.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>No saved addresses yet. Add one for faster checkout.</div>}
+    <div className="address-book" style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>Saved addresses</div>
+        {editing !== 'new' && <button type="button" className="address-add" disabled={addresses.length >= max} onClick={openNew} style={{ padding: '8px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 36, opacity: addresses.length >= max ? 0.5 : 1 }}>Add address</button>}
+      </div>
+      <div style={{ color: '#6b6b6b', fontSize: 12, marginBottom: 10, lineHeight: 1.45 }}>Only you can see these. A seller sees the address on an order only after it is paid. Your default is filled in at checkout.{addresses.length >= max ? ' You’ve reached the limit of ' + max + ' saved addresses.' : ''}</div>
+      {loaded && addresses.length === 0 && editing !== 'new' && <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>No saved addresses yet. Add one for faster checkout.</div>}
       {addresses.map(a => (
-        <div key={a.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: 12, marginBottom: 8, fontSize: 13, whiteSpace: 'pre-line' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-            <div>{formatShipAddr(a)}{a.is_default ? <span style={{ color: '#2a7', fontWeight: 600 }}> · Default</span> : null}</div>
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-              {!a.is_default && <button type="button" onClick={() => makeDefault(a.id)} style={{ background: 'none', border: 'none', color: '#555', cursor: 'pointer', fontSize: 12 }}>Default</button>}
-              <button type="button" onClick={() => remove(a.id)} style={{ background: 'none', border: 'none', color: '#c00', cursor: 'pointer', fontSize: 12 }}>Delete</button>
+        <div key={a.id} className="address-card" data-default={a.is_default ? '1' : '0'} style={{ background: '#fff', border: '1px solid ' + (a.is_default ? '#D7C0A6' : '#eee'), borderRadius: 10, padding: 12, marginBottom: 8, fontSize: 13 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+            <div style={{ whiteSpace: 'pre-line', minWidth: 0 }}>
+              {a.label ? <b>{a.label}{'\n'}</b> : null}
+              {formatShipAddr(a)}{a.is_default ? <span className="address-default" style={{ color: '#1b6b45', fontWeight: 600 }}>{'\n'}Default address</span> : null}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
+              <button type="button" onClick={() => openEdit(a)} style={{ ...small, color: '#2A1C12', fontWeight: 600 }} aria-label={'Edit address ' + (a.label || a.name)}>Edit</button>
+              {!a.is_default && <button type="button" onClick={() => makeDefaultNow(a.id)} style={{ ...small, color: '#555' }}>Make default</button>}
+              <button type="button" onClick={() => remove(a)} style={{ ...small, color: '#A33B24' }} aria-label={'Delete address ' + (a.label || a.name)}>Delete</button>
             </div>
           </div>
+          {editing === a.id && editor}
         </div>
       ))}
-      <div style={{ marginTop: 12, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 14 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Add an address</div>
-        <AddressFields value={form} onChange={setForm} />
-        {error && <div style={{ color: '#c00', fontSize: 13, marginTop: 6 }}>{error}</div>}
-        <button type="button" onClick={save} style={{ marginTop: 10, padding: '10px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Save address</button>
-      </div>
+      {editing === 'new' && editor}
     </div>
   )
 }
@@ -1512,6 +1650,7 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
   return (
     <div className="msg-offer">
       <div className="msg-offer-label">{offer && offer.is_bundle ? 'Bundle offer' : 'Offer'}</div>
+      {offer && offer.buyer_record && user && offer.seller_id === user.id ? <div style={{ margin: '2px 0 4px' }}><BuyerChip record={offer.buyer_record} /></div> : null}
       <div className="msg-offer-amt">{offer ? money(offer.amount) : ''}</div>
       {offer && !offer.is_bundle && offer.variant_label ? <div className="msg-offer-variant" style={{ fontSize: 12, color: '#5C4A3A' }}>{offer.variant_label}</div> : null}
       {offer && offer.items && offer.items.length > 1 ? (
@@ -1972,6 +2111,7 @@ export function OfferChainCard({ chain, user, onRespond }) {
         <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.is_bundle && latest.item_count > 1 ? ((latest.title || 'Bundle') + ' + ' + (latest.item_count - 1) + ' more') : latest.title}{!latest.is_bundle && latest.variant_label ? <div className="offer-variant" style={{ fontSize: 12, fontWeight: 500, color: '#5C4A3A' }}>{latest.variant_label}</div> : null}</div>
         <div style={{ fontSize: 12, color: statusColor[latest.status] || '#6b6b6b', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.auto_action ? ' automatically' : ''}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
       </div>
+      {latest.buyer_record && user && latest.seller_id === user.id ? <div style={{ marginBottom: 8 }}><BuyerChip record={latest.buyer_record} /></div> : null}
       {latest.list_price ? <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{latest.is_bundle ? 'Bundled price' : 'List price'} {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
       {latest.items && latest.items.length > 1 ? (
         <div style={{ fontSize: 12, color: '#555', marginBottom: 8 }}>
@@ -2231,6 +2371,7 @@ export function SellerSettings({ onToast }) {
         )}
         <button type="button" disabled={busy === 'vacation'} onClick={saveVacation} style={{ ...small, opacity: busy === 'vacation' ? 0.6 : 1 }}>Save vacation settings</button>
       </div>
+      <ShippingPresets onToast={onToast} />
       <BuyerProtections onToast={onToast} />
     </div>
   )

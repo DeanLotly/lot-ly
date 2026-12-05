@@ -9,6 +9,7 @@ import { buildChart, shortDate } from '../../shared/insights.js'
 import { findVariant, unitPriceOf } from '../../shared/variants.js'
 import { VariantPicker, QuantitySelect } from './Variations.jsx'
 import { SubRatingBars, SubRatingLine, fmtWhen } from './Listing42.jsx'
+import { BidNotice, BuyerChip } from './Trust44.jsx'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -1751,6 +1752,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         </>
       ) : active && !lot.seller_is_demo && !lot.seller_away ? (
         <div className="bid-panel" style={{ marginBottom: 8 }}>
+          <BidNotice lot={lot} user={user} />
           <div style={{ fontSize: 12, color: '#5C4A3A', marginBottom: 6 }}>
             Enter your maximum. We'll bid the minimum needed, up to that amount. Min bid {money(item.min_bid || item.current_bid)}.
             {item.my_max ? ' Your max: ' + money(item.my_max) + '.' : ''}
@@ -1788,7 +1790,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         <div style={{ border: '1px solid #eee', borderRadius: 12, overflow: 'hidden' }}>
           {bidHistory.map((b, i) => (
             <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '10px 12px', fontSize: 13, borderTop: i ? '1px solid #f0f0f0' : 'none', background: b.is_you ? '#FBF6EE' : (i % 2 ? '#fafafa' : '#fff') }}>
-              <span style={{ fontWeight: b.is_you ? 700 : 500 }}>{b.display_name}</span>
+              <span style={{ fontWeight: b.is_you ? 700 : 500, display: 'flex', flexWrap: 'wrap', gap: '4px 8px', alignItems: 'center', minWidth: 0 }}>{b.display_name}{b.buyer_record ? <BuyerChip record={b.buyer_record} /> : null}</span>
               <span style={{ color: '#5C4A3A', whiteSpace: 'nowrap' }}>{money(b.amount)} · {new Date(b.created_at * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
             </div>
           ))}
