@@ -185,9 +185,9 @@ export function SupportInbox({ user, ticketId, onGo }) {
     else { setTicket(null); loadList() }
   }, [ticketId, user && user.id])
 
-  if (!user) return <div style={{ color: '#888', fontSize: 14 }}>Sign in to see your support messages.</div>
+  if (!user) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>Sign in to see your support messages.</div>
   if (ticketId && ticket) return <TicketThread ticket={ticket} onReload={(t) => setTicket(t)} onGo={onGo} />
-  if (ticketId && loaded && !ticket) return <div style={{ color: '#888', fontSize: 14 }}>Ticket not found.</div>
+  if (ticketId && loaded && !ticket) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>Ticket not found.</div>
 
   return (
     <div>
@@ -196,8 +196,8 @@ export function SupportInbox({ user, ticketId, onGo }) {
         <button type="button" onClick={() => setShowForm((v) => !v)} style={btn}>{showForm ? 'Close form' : 'Contact support'}</button>
       </div>
       {showForm && <ContactSupportForm user={user} onGo={onGo} />}
-      {!loaded && <div style={{ color: '#888', fontSize: 14 }}>Loading…</div>}
-      {loaded && tickets.length === 0 && !showForm && <div style={{ color: '#888', fontSize: 14 }}>No support messages yet. Use Contact support if you need help from Lot-ly.</div>}
+      {!loaded && <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div>}
+      {loaded && tickets.length === 0 && !showForm && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No support messages yet. Use Contact support if you need help from Lot-ly.</div>}
       {tickets.map((t) => (
         <button type="button" key={t.id} onClick={() => onGo('/account/support/' + t.id)} style={{ ...box, display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -234,7 +234,7 @@ export function AdminTickets() {
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tickets" style={{ flex: 1, minWidth: 160, padding: 8, borderRadius: 8, border: '1px solid #ddd' }} />
         <button type="submit" style={btnGhost}>Search</button>
       </form>
-      {!tickets.length && <div style={{ color: '#888', fontSize: 14 }}>No support tickets</div>}
+      {!tickets.length && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No support tickets</div>}
       {tickets.map((t) => (
         <button type="button" key={t.id} onClick={async () => {
           const d = await (await apiFetch('/api/admin/tickets/' + t.id, { headers: authHeaders() })).json()

@@ -33,7 +33,7 @@ export function ResetPasswordPage({ token, api, onDone, onGo }) {
   return (
     <div style={card}>
       <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>Choose a new password</div>
-      <div style={{ fontSize: 14, color: '#888', marginBottom: 18 }}>You'll be signed out everywhere else once this is saved.</div>
+      <div style={{ fontSize: 14, color: '#6b6b6b', marginBottom: 18 }}>You'll be signed out everywhere else once this is saved.</div>
       <input type="password" autoComplete="new-password" placeholder="New password (8+ characters)" aria-label="New password" aria-invalid={!!err} aria-describedby={err ? 'reset-error' : undefined} value={pw} onChange={e => setPw(e.target.value)} style={input} />
       <input type="password" autoComplete="new-password" placeholder="Confirm new password" value={pw2} onChange={e => setPw2(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') submit() }} style={{ ...input, marginBottom: 16 }} />
       {err && <div id="reset-error" role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 12 }}>{err} {/expired|invalid/.test(err) && <button style={linkBtn} onClick={() => onGo('/?forgot=1')}>Request a new link</button>}</div>}
@@ -155,12 +155,12 @@ export function EmailSettings({ user, api, onToast }) {
     setBusy(false)
   }
   if (err) return <div style={{ color: '#c00', padding: 16 }}>{err}</div>
-  if (!data) return <div style={{ color: '#888', padding: 16 }}>Loading…</div>
+  if (!data) return <div style={{ color: '#6b6b6b', padding: 16 }}>Loading…</div>
   const types = Object.keys(data.labels || {})
   return (
     <div style={{ maxWidth: 560 }}>
       <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, padding: 16, marginBottom: 14 }}>
-        <div style={{ fontSize: 13, color: '#888', marginBottom: 4 }}>Email address</div>
+        <div style={{ fontSize: 13, color: '#6b6b6b', marginBottom: 4 }}>Email address</div>
         <div style={{ fontSize: 15, fontWeight: 600, wordBreak: 'break-all' }}>{data.email}</div>
         <div style={{ marginTop: 8, fontSize: 13 }}>
           {data.verified
@@ -175,7 +175,7 @@ export function EmailSettings({ user, api, onToast }) {
           <input type="checkbox" checked={!data.unsub_all} onChange={e => save({ unsub_all: !e.target.checked })} style={{ width: 20, height: 20 }} />
           Send me notification emails
         </label>
-        <div style={{ fontSize: 12, color: '#888', margin: '0 0 8px 30px' }}>Turning this off stops every email below. Password reset and account emails always work.</div>
+        <div style={{ fontSize: 12, color: '#6b6b6b', margin: '0 0 8px 30px' }}>Turning this off stops every email below. Password reset and account emails always work.</div>
         <div style={{ borderTop: '1px solid #f0f0f0', paddingTop: 6, opacity: data.unsub_all ? 0.45 : 1 }}>
           {types.map(t => (
             <label key={t} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 14, cursor: 'pointer' }}>
@@ -253,12 +253,12 @@ export function SecuritySettings({ api, onToast, onLoggedOut }) {
       <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, padding: 16 }}>
         <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Signed-in devices</div>
         <div style={{ fontSize: 13, color: '#666', marginBottom: 12 }}>Sessions expire after 30 days of inactivity.</div>
-        {sessions.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No active sessions.</div>}
+        {sessions.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No active sessions.</div>}
         {sessions.map(s => (
           <div key={s.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 0', borderTop: '1px solid #f0f0f0', flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 180 }}>
               <div style={{ fontSize: 14, fontWeight: 600 }}>{s.current ? 'This device' : (s.user_agent || 'Unknown device').slice(0, 80)}</div>
-              <div style={{ fontSize: 12, color: '#888' }}>Last active {ago(s.last_seen_at)}{s.ip ? ' · ' + s.ip : ''}</div>
+              <div style={{ fontSize: 12, color: '#6b6b6b' }}>Last active {ago(s.last_seen_at)}{s.ip ? ' · ' + s.ip : ''}</div>
             </div>
             <button disabled={!!busy} onClick={() => revoke(s.id, s.current)} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', fontSize: 13, cursor: 'pointer', minHeight: 36 }}>{s.current ? 'Sign out' : 'Revoke'}</button>
           </div>

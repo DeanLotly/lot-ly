@@ -182,7 +182,7 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
         </div>
       )}
       {err && <div style={{ color: '#a11', fontSize: 13, marginBottom: 10 }}>{err}</div>}
-      {!list.length && <div style={{ padding: 28, textAlign: 'center', color: '#888', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>}
+      {!list.length && <div style={{ padding: 28, textAlign: 'center', color: '#6b6b6b', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>}
       {list.map(lot => (
         <div key={lot.id} style={{ display: 'flex', gap: 12, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, border: '1px solid #eee', minWidth: 0 }}>
           <input type="checkbox" checked={selected.has(lot.id)} onChange={() => toggle(lot.id)} aria-label={'Select ' + (lot.title || 'listing')} style={{ marginTop: 28, flexShrink: 0 }} />
@@ -190,7 +190,7 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
           <div style={{ flex: 1, minWidth: 0 }}>
             <div onClick={() => onOpen(lot)} style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
             <div style={{ fontSize: 13, color: '#555', margin: '2px 0 6px' }}>{money(lot.current_bid)} · {lot.listing_type === 'fixed' ? 'Fixed' : 'Auction'}{lot.closed_reason === 'sold_elsewhere' ? ' · sold elsewhere' : ''}{lot.auto_relist_max > 0 && lot.status === 'active' ? ` · auto-relist ${lot.auto_relist_count || 0}/${lot.auto_relist_max}` : ''}</div>
-            <div style={{ fontSize: 12, color: '#888' }}>{lot.views || 0} views · {lot.favorite_count || 0} watching{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
+            <div style={{ fontSize: 12, color: '#6b6b6b' }}>{lot.views || 0} views · {lot.favorite_count || 0} watching{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
             {lot.health && lot.health.hints && lot.health.hints.length > 0 && lot.status === 'active' && (
               <div style={{ fontSize: 11, color: '#8a5a10', marginTop: 4 }}>{lot.health.hints.join(' · ')}</div>
             )}
@@ -240,7 +240,7 @@ export function PhotoManager({ photos, setPhotos }) {
       {msg && <div style={{ fontSize: 12, color: '#c00', marginTop: 6 }}>{msg}</div>}
       {photos.length > 0 && (
         <>
-          <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>First photo is the cover. Use the arrows to reorder.</div>
+          <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>First photo is the cover. Use the arrows to reorder.</div>
           <div style={{ display: 'flex', gap: 8, marginTop: 8, overflowX: 'auto', paddingBottom: 4 }}>
             {photos.map((p, i) => (
               <div key={p.id} style={{ width: 76, flexShrink: 0 }}>
@@ -360,7 +360,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           <input id="listing-title" placeholder="Title" aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} required aria-invalid={!!formErr} aria-describedby={formErr ? 'listing-form-err' : undefined} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
           <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} list="lotly-sell-brands" style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <datalist id="lotly-sell-brands">{CATALOG_BRANDS.map((b) => <option key={b} value={b} />)}</datalist>
-          <div style={{ fontSize: 12, color: '#888', marginTop: -4 }}>Search the list or type a brand of your own.</div>
+          <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: -4 }}>Search the list or type a brand of your own.</div>
           <textarea placeholder="Description (flaws, what's included)" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
           {sizeSetForCategory(category) ? (
             <select value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
@@ -497,8 +497,8 @@ export function ReturnsPage() {
   const load = () => apiFetch('/api/returns', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.error) setErr(d.error); else setItems(d.returns || []) }).catch(() => setErr('Could not load returns'))
   useEffect(() => { load() }, [])
   if (err) return <div style={{ color: '#c00', fontSize: 14 }}>{err}</div>
-  if (!items) return <div style={{ color: '#888', fontSize: 14 }}>Loading returns…</div>
-  if (!items.length) return <div style={{ color: '#888', fontSize: 14 }}>No return requests yet.</div>
+  if (!items) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading returns…</div>
+  if (!items.length) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>No return requests yet.</div>
   return (
     <div>
       <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Returns</div>
@@ -580,12 +580,12 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
       </div>
       {view === 'payments' && cardOn && (
         <div>
-          {!pay && <div style={{ color: '#888', fontSize: 14 }}>Loading…</div>}
+          {!pay && <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div>}
           {pay && pay.error && <div style={{ color: '#b42318', fontSize: 14 }}>{pay.error}</div>}
           {pay && !pay.error && (
             <>
               <div style={{ fontSize: 13, color: '#555', marginBottom: 10 }}>{pay.unpaid_orders} unpaid card order(s) · {pay.awaiting_payout.count} payout(s) waiting on seller setup ({moneyish(pay.awaiting_payout.cents)})</div>
-              {pay.flagged.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No flagged orders. Disputes and refunds made in Stripe show up here.</div>}
+              {pay.flagged.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No flagged orders. Disputes and refunds made in Stripe show up here.</div>}
               {pay.flagged.map(f => (
                 <div key={f.id} style={{ background: '#fff', border: '1px solid #f0c4be', borderRadius: 12, padding: 12, marginBottom: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -593,7 +593,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
                     <div style={{ fontSize: 13, fontWeight: 600 }}>{moneyish(f.total)}</div>
                   </div>
                   <div style={{ fontSize: 12, color: '#555', margin: '4px 0' }}>{f.admin_flag_note}</div>
-                  <div style={{ fontSize: 12, color: '#888' }}>Order {f.id.slice(0, 8)} · {f.status} · payout {f.payout_status} · {f.buyer_name || 'Buyer'} → {f.seller_name || 'Seller'}</div>
+                  <div style={{ fontSize: 12, color: '#6b6b6b' }}>Order {f.id.slice(0, 8)} · {f.status} · payout {f.payout_status} · {f.buyer_name || 'Buyer'} → {f.seller_name || 'Seller'}</div>
                   <button type="button" onClick={async () => { await act('/api/admin/orders/' + f.id + '/clear-flag'); loadPayments() }} style={{ marginTop: 8, padding: '6px 12px', background: '#fff', border: '1px solid #ccc', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Clear flag (releases the payout hold)</button>
                 </div>
               ))}
@@ -609,7 +609,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
           {[['Users', stats.users], ['Suspended', stats.users_suspended], ['Active listings', stats.listings_active], ['Orders', stats.orders], ['GMV', moneyish(stats.gmv)], ['Completed GMV', moneyish(stats.gmv_completed)], ['Open claims', stats.claims_open], ['Escalated claims', stats.claims_escalated], ['Escalated returns', stats.returns_escalated], ['Open reports', stats.reports_open], ['Open flags', stats.flags_open]].map(([k, v]) => (
             <div key={k} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
-              <div style={{ fontSize: 11, color: '#888' }}>{k}</div>
+              <div style={{ fontSize: 11, color: '#6b6b6b' }}>{k}</div>
               <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>{v}</div>
             </div>
           ))}
@@ -621,10 +621,10 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
           </div>
         </div>
       )}
-      {view === 'claims' && (claims && claims.length ? <ClaimList claims={claims} loaded onOpen={onOpenClaim} /> : <div style={{ color: '#888', fontSize: 14 }}>No escalated claims</div>)}
+      {view === 'claims' && (claims && claims.length ? <ClaimList claims={claims} loaded onOpen={onOpenClaim} /> : <div style={{ color: '#6b6b6b', fontSize: 14 }}>No escalated claims</div>)}
       {view === 'reports' && (
         <div>
-          {(!reports || !reports.length) && <div style={{ color: '#888', fontSize: 14 }}>No open reports</div>}
+          {(!reports || !reports.length) && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No open reports</div>}
           {(reports || []).map(r => (
             <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
               <div style={{ fontSize: 14, fontWeight: 600 }}>{r.subject_label || r.subject_type} · {r.reason || r.status}</div>
@@ -640,7 +640,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
       )}
       {view === 'returns' && (
         <div>
-          {!rets.length && <div style={{ color: '#888', fontSize: 14 }}>No escalated returns</div>}
+          {!rets.length && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No escalated returns</div>}
           {rets.map(r => (
             <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
               <div style={{ fontWeight: 600, fontSize: 14 }}>{r.title || 'Return'} · {r.status}</div>
@@ -710,7 +710,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
             ))}
             <button type="button" onClick={() => { loadModeration(); loadAudit() }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Refresh</button>
           </div>
-          {flags.length === 0 && <div style={{ color: '#888', fontSize: 14, marginBottom: 16 }}>No {flagStatus === 'open' ? 'open ' : ''}items in the queue.</div>}
+          {flags.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 16 }}>No {flagStatus === 'open' ? 'open ' : ''}items in the queue.</div>}
           {flags.map(f => {
             const label = ({ payment_app: 'Off-platform payment', phone: 'Phone number', email: 'Email address', chat_app: 'Off-platform chat app', link: 'External link', prohibited_hard: 'Prohibited item', prohibited_soft: 'Possible prohibited item', repeat_offender: 'Repeated message flags', new_account: 'New-account anomaly', report: 'Member report' })[f.signal] || f.signal || f.kind
             const when = f.created_at ? new Date(f.created_at * 1000).toLocaleString() : ''
@@ -736,7 +736,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
               <div key={f.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                   <div style={{ fontSize: 14, fontWeight: 700 }}>{label} · {f.kind}</div>
-                  <div style={{ fontSize: 12, color: '#888' }}>{f.status} · {when}</div>
+                  <div style={{ fontSize: 12, color: '#6b6b6b' }}>{f.status} · {when}</div>
                 </div>
                 <div style={{ fontSize: 13, color: '#555', margin: '4px 0' }}>{f.user_name || f.user_email || (f.user_id ? f.user_id.slice(0, 8) : 'Unknown user')}{f.note ? ' · ' + f.note : ''}</div>
                 {f.message && <div style={{ fontSize: 13, background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 8, padding: '8px 10px', margin: '8px 0', whiteSpace: 'pre-wrap' }}>{f.message.body}</div>}
@@ -757,7 +757,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
             )
           })}
           <div style={{ fontSize: 14, fontWeight: 700, margin: '18px 0 8px' }}>Audit log</div>
-          {audit.length === 0 && <div style={{ color: '#888', fontSize: 13 }}>No moderation actions yet.</div>}
+          {audit.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 13 }}>No moderation actions yet.</div>}
           {audit.slice(0, 40).map(a => (
             <div key={a.id} style={{ fontSize: 12, color: '#555', padding: '6px 0', borderBottom: '1px solid #f2f2f2' }}>
               <strong>{a.action}</strong> by {a.admin_name || (a.admin_id && a.admin_id.slice(0, 8))} · {a.created_at ? new Date(a.created_at * 1000).toLocaleString() : ''}{a.note ? ' — ' + a.note : ''}
@@ -769,7 +769,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         <div style={{ background: '#fff', border: '1px solid #ead9a8', borderRadius: 12, padding: 14, marginTop: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
             <div style={{ fontSize: 15, fontWeight: 700 }}>Trust signals · {trust.user.name || trust.user.username || trust.user.email}</div>
-            <button type="button" onClick={() => setTrust(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888', fontSize: 18 }}>×</button>
+            <button type="button" onClick={() => setTrust(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b6b6b', fontSize: 18 }}>×</button>
           </div>
           <div style={{ fontSize: 13, color: '#555', marginTop: 8, display: 'grid', gap: 4 }}>
             <div>Account age: {trust.user.age_days} day{trust.user.age_days === 1 ? '' : 's'} (joined {trust.user.created_at ? new Date(trust.user.created_at * 1000).toLocaleDateString() : '—'})</div>
@@ -819,7 +819,7 @@ export function ReturnPanel({ order, isSeller, onReload }) {
   const btn = { padding: '8px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }
   if (!retId && !order.can_return) {
     if (!isSeller && order.return_policy && order.return_policy !== 'none' && (order.status === 'delivered' || order.status === 'picked_up' || order.status === 'confirmed') && order.return_deadline && order.return_deadline < Date.now()/1000)
-      return <div style={{ ...box, color: '#888' }}>The {order.return_window_days}-day return window has closed.</div>
+      return <div style={{ ...box, color: '#6b6b6b' }}>The {order.return_window_days}-day return window has closed.</div>
     return null
   }
   if (!retId && order.can_return && !isSeller) {
@@ -920,7 +920,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         <div style={{ fontSize: 14, fontWeight: 600 }}>{order.title}</div>
         <div style={{ fontSize: 14, fontWeight: 600, color: isSeller ? '#2a7' : '#111' }}>${((isSeller ? order.amount : order.total) / 100).toFixed(2)}</div>
       </div>
-      <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>
+      <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>
         {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : order.source === 'auction' ? ' · auction won' : ''}{order.item_count > 1 ? ` · bundle of ${order.item_count}` : ''}
       </div>
       {(order.items || []).length > 1 && (
@@ -955,7 +955,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
               </div>
               <div style={{ paddingBottom: 8, fontSize: 13, color: done ? '#111' : '#aaa', fontWeight: i === current || (refunded && i === 3) ? 600 : 400 }}>
                 {step.label}
-                {done && order[step.at] ? <span style={{ color: '#888', fontWeight: 400 }}> · {fmtDate(order[step.at])}</span> : null}
+                {done && order[step.at] ? <span style={{ color: '#6b6b6b', fontWeight: 400 }}> · {fmtDate(order[step.at])}</span> : null}
                 {step.key === 'shipped' && done && (order.carrier || order.tracking_number) && (
                   <div style={{ fontSize: 12, color: '#666', fontWeight: 400 }}>
                     {[order.carrier, order.tracking_number && ('Tracking ' + order.tracking_number)].filter(Boolean).join(' · ')}
@@ -983,7 +983,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
               </div>
               <div style={{ paddingBottom: 8, fontSize: 12, color: '#333' }}>
                 <div style={{ fontWeight: 600 }}>{ev.event_type || ev.status || 'Update'}</div>
-                <div style={{ color: '#888' }}>{[ev.event_at ? fmtDate(ev.event_at) : null, [ev.city, ev.state, ev.zip].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</div>
+                <div style={{ color: '#6b6b6b' }}>{[ev.event_at ? fmtDate(ev.event_at) : null, [ev.city, ev.state, ev.zip].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</div>
               </div>
             </div>
           ))}
@@ -1005,13 +1005,13 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         </div>
       )}
       {order.status === 'awaiting_payment' && isSeller && (
-        <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>Waiting for the buyer to pay by card. You can ship once the payment goes through.</div>
+        <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>Waiting for the buyer to pay by card. You can ship once the payment goes through.</div>
       )}
       {isSeller && order.payment_method === 'stripe' && order.status === 'confirmed' && order.payout_status === 'transfer_due' && (
         <div style={{ fontSize: 12, color: '#7a3b16', background: '#f8efe4', border: '1px solid #e6d4be', borderRadius: 8, padding: '8px 10px', marginBottom: 8 }}>Your payout of {money((order.amount || 0) + (order.shipping || 0))} is waiting for you to finish payout setup. <a href="/account/wallet" style={{ color: '#111', fontWeight: 600 }}>Open Wallet</a></div>
       )}
       {order.status === 'awaiting_checkout' && isSeller && (
-        <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>Waiting for the buyer to complete checkout and add a shipping address.</div>
+        <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>Waiting for the buyer to complete checkout and add a shipping address.</div>
       )}
       {isSeller && order.ship_line1 && (
         <div style={{ marginBottom: 10, padding: 10, background: '#f8f8f8', borderRadius: 8, fontSize: 12, color: '#333', whiteSpace: 'pre-line' }}>
@@ -1049,8 +1049,8 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       {!isSeller && order.status === 'picked_up' && !order.claim_active && (
         <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I picked it up</button>
       )}
-      {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#888' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : 'Waiting for the seller to ship.'}</div>}
-      {isSeller && (order.status === 'delivered' || order.status === 'picked_up') && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the buyer to confirm {pickup ? 'pickup' : 'receipt'}.</div>}
+      {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : 'Waiting for the seller to ship.'}</div>}
+      {isSeller && (order.status === 'delivered' || order.status === 'picked_up') && <div style={{ fontSize: 12, color: '#6b6b6b' }}>Waiting for the buyer to confirm {pickup ? 'pickup' : 'receipt'}.</div>}
       {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
       {order.status === 'confirmed' && (() => {
         const mine = localReview || order.my_review
@@ -1059,7 +1059,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         if (order.can_review) return (
           <div style={{ marginTop: 12, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Leave a review of {who}</div>
-            <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>You have until {fmtDate(order.review_deadline)}. Reviews can't be edited later.</div>
+            <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>You have until {fmtDate(order.review_deadline)}. Reviews can't be edited later.</div>
             <StarRating value={stars} onChange={setStars} size={22} />
             <textarea value={reviewText} onChange={e => setReviewText(e.target.value)} maxLength={2000} rows={2} placeholder="How did it go? (optional)" style={{ width: '100%', marginTop: 8, padding: 10, border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', resize: 'vertical' }} />
             <div style={{ marginTop: 8, fontSize: 12 }}>
@@ -1079,7 +1079,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
                   setReviewPhotoBusy(false)
                 }} />
               </label>
-              {reviewPhoto ? <span style={{ marginLeft: 8, color: '#1b6b45' }}>Photo attached <button type="button" onClick={() => setReviewPhoto(null)} style={{ background: 'none', border: 'none', color: '#888', cursor: 'pointer' }}>Remove</button></span> : null}
+              {reviewPhoto ? <span style={{ marginLeft: 8, color: '#1b6b45' }}>Photo attached <button type="button" onClick={() => setReviewPhoto(null)} style={{ background: 'none', border: 'none', color: '#6b6b6b', cursor: 'pointer' }}>Remove</button></span> : null}
             </div>
             {reviewError && <div style={{ color: '#c00', fontSize: 12, marginTop: 4 }}>{reviewError}</div>}
             <button disabled={reviewBusy || reviewPhotoBusy} onClick={async () => {
@@ -1200,7 +1200,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
             {quote.items && quote.items.length ? (
               <>
                 <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 2 }}>Bundle of {quote.item_count} items</div>
-                <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>{quote.seller_name ? ('Sold by ' + quote.seller_name) : ''}</div>
+                <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{quote.seller_name ? ('Sold by ' + quote.seller_name) : ''}</div>
                 <div style={{ marginBottom: 10 }}>
                   {quote.items.map(it => (
                     <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 0', borderTop: '1px solid #f3f3f3' }}>
@@ -1214,7 +1214,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
             ) : (
               <>
                 <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>{quote.lot && quote.lot.title}</div>
-                <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>{quote.lot && quote.lot.seller_name ? ('Sold by ' + quote.lot.seller_name) : ''}</div>
+                <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>{quote.lot && quote.lot.seller_name ? ('Sold by ' + quote.lot.seller_name) : ''}</div>
               </>
             )}
             <div style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
@@ -1232,7 +1232,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>Total</span><span>{money(quote.total)}</span></div>
               {quote.payment_method === 'card'
                 ? <div style={{ fontSize: 11, color: '#666', marginTop: 8 }}>You'll pay by card on Stripe's secure page. Lot-ly never sees your card number. The item is held for you for about 30 minutes while you pay.</div>
-                : <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>Card payments are coming soon. For now this checkout records the order on your Lot-ly ledger; you are not charged real money here.</div>}
+                : <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>Card payments are coming soon. For now this checkout records the order on your Lot-ly ledger; you are not charged real money here.</div>}
             </div>
             {quote.shipping_type === 'pickup' ? (
               <div style={{ marginBottom: 8, padding: 12, background: '#f6f4f1', borderRadius: 10, fontSize: 13 }}>
@@ -1282,7 +1282,7 @@ export function AddressBook() {
   return (
     <div style={{ marginBottom: 16 }}>
       <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Saved addresses</div>
-      {addresses.length === 0 && <div style={{ color: '#888', fontSize: 14, marginBottom: 12 }}>No saved addresses yet. Add one for faster checkout.</div>}
+      {addresses.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>No saved addresses yet. Add one for faster checkout.</div>}
       {addresses.map(a => (
         <div key={a.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: 12, marginBottom: 8, fontSize: 13, whiteSpace: 'pre-line' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -1756,23 +1756,23 @@ export function WalletPage({ wallet, onReload, onOpenOrder }) {
       {wallet && <PayoutsCard payouts={wallet.payouts} awaiting={wallet.awaiting_payout || 0} />}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
         <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 16 }}>
-          <div style={{ fontSize: 12, color: '#888' }}>Available</div>
+          <div style={{ fontSize: 12, color: '#6b6b6b' }}>Available</div>
           <div style={{ fontSize: 22, fontWeight: 700 }}>{money(wallet ? wallet.available : 0)}</div>
         </div>
         <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 16 }}>
-          <div style={{ fontSize: 12, color: '#888' }}>Pending</div>
+          <div style={{ fontSize: 12, color: '#6b6b6b' }}>Pending</div>
           <div style={{ fontSize: 22, fontWeight: 700 }}>{money(wallet ? wallet.pending : 0)}</div>
-          <div style={{ fontSize: 11, color: '#888', marginTop: 4 }}>Held until buyers confirm</div>
+          <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 4 }}>Held until buyers confirm</div>
         </div>
       </div>
       <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Transaction history</div>
       {txs.length === 0 ? (
-        <div style={{ color: '#888', fontSize: 14 }}>No transactions yet. Sales, refunds, reversals, payouts and fees will show up here.</div>
+        <div style={{ color: '#6b6b6b', fontSize: 14 }}>No transactions yet. Sales, refunds, reversals, payouts and fees will show up here.</div>
       ) : txs.map(t => (
         <div key={t.id} onClick={() => t.order_id && onOpenOrder && onOpenOrder(t.order_id)} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: 12, marginBottom: 8, cursor: t.order_id ? 'pointer' : 'default', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 14, fontWeight: 600 }}>{WALLET_TYPE_LABEL[t.type] || t.type}</div>
-            <div style={{ fontSize: 12, color: '#888' }}>{t.lot_title || t.description || ''}{t.order_id ? ' · View order' : ''}</div>
+            <div style={{ fontSize: 12, color: '#6b6b6b' }}>{t.lot_title || t.description || ''}{t.order_id ? ' · View order' : ''}</div>
             <div style={{ fontSize: 11, color: '#aaa' }}>{t.created_at ? new Date(Number(t.created_at) * 1000).toLocaleString() : ''}</div>
           </div>
           <div style={{ fontSize: 15, fontWeight: 700, color: t.amount < 0 ? '#b42318' : '#1b6b45', whiteSpace: 'nowrap' }}>{t.amount < 0 ? '−' + money(Math.abs(t.amount)) : '+' + money(t.amount)}</div>
@@ -1810,14 +1810,14 @@ export function OfferChainCard({ chain, user, onRespond }) {
     setBusy(true)
     try { await onRespond(latest.id, action, amount) } finally { setBusy(false); setCounter('') }
   }
-  const statusColor = { pending: '#a67c52', accepted: '#2a7', declined: '#c00', expired: '#888', countered: '#888' }
+  const statusColor = { pending: '#a67c52', accepted: '#2a7', declined: '#c00', expired: '#6b6b6b', countered: '#6b6b6b' }
   return (
     <div style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
         <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.is_bundle && latest.item_count > 1 ? ((latest.title || 'Bundle') + ' + ' + (latest.item_count - 1) + ' more') : latest.title}</div>
-        <div style={{ fontSize: 12, color: statusColor[latest.status] || '#888', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
+        <div style={{ fontSize: 12, color: statusColor[latest.status] || '#6b6b6b', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
       </div>
-      {latest.list_price ? <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>{latest.is_bundle ? 'Bundled price' : 'List price'} {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
+      {latest.list_price ? <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{latest.is_bundle ? 'Bundled price' : 'List price'} {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
       {latest.items && latest.items.length > 1 ? (
         <div style={{ fontSize: 12, color: '#555', marginBottom: 8 }}>
           {latest.items.map((it) => (
@@ -1833,7 +1833,7 @@ export function OfferChainCard({ chain, user, onRespond }) {
           <span style={{ fontWeight: 600 }}>{(o.from_role || 'buyer') === 'seller' ? 'Seller' : (o.buyer_id === (user && user.id) ? 'You' : (o.buyer_name || 'Buyer'))}</span>
           {' offered '}
           <span style={{ fontWeight: 700 }}>{money(o.amount)}</span>
-          {o.status !== 'pending' && o.id !== latest.id ? <span style={{ color: '#888' }}> · {o.status}</span> : null}
+          {o.status !== 'pending' && o.id !== latest.id ? <span style={{ color: '#6b6b6b' }}> · {o.status}</span> : null}
         </div>
       ))}
       {latest.can_accept || latest.can_decline || latest.can_counter ? (
@@ -1857,11 +1857,11 @@ export function OfferChainCard({ chain, user, onRespond }) {
 export function SavedSearchesPage({ searches, onOpen, onDelete, onRename }) {
   const [renaming, setRenaming] = useState(null)
   const [name, setName] = useState('')
-  if (!searches) return <div className="saved-searches-page"><div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div><div style={{ color: '#888', fontSize: 14 }}>Loading…</div></div>
+  if (!searches) return <div className="saved-searches-page"><div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div><div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div></div>
   return (
     <div className="saved-searches-page">
       <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div>
-      {searches.length === 0 ? <div style={{ color: '#888', fontSize: 14 }}>No saved searches yet. Run a search and tap “Save search”.</div> : null}
+      {searches.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14 }}>No saved searches yet. Run a search and tap “Save search”.</div> : null}
       {searches.map(s => (
         <div key={s.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
           {renaming === s.id ? (
@@ -1873,7 +1873,7 @@ export function SavedSearchesPage({ searches, onOpen, onDelete, onRename }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
               <div onClick={() => onOpen(s)} style={{ cursor: 'pointer', flex: 1 }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{s.name}</div>
-                <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{defaultSearchName(s.filters)}{s.filters && s.filters.q && s.name !== s.filters.q ? '' : ''}</div>
+                <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>{defaultSearchName(s.filters)}{s.filters && s.filters.q && s.name !== s.filters.q ? '' : ''}</div>
               </div>
               <button onClick={() => { setRenaming(s.id); setName(s.name) }} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 6, padding: '4px 8px', fontSize: 12, cursor: 'pointer' }}>Rename</button>
               <button onClick={() => onDelete(s.id)} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 6, padding: '4px 8px', fontSize: 12, cursor: 'pointer', color: '#c00' }}>Delete</button>
@@ -1990,7 +1990,7 @@ export function SellerSettings({ onToast }) {
   const card = { background: '#fff', borderRadius: 12, padding: 16, border: '1px solid #eee', marginBottom: 12 }
   const field = { padding: '9px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' }
   const small = { padding: '9px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
-  if (!loaded && !err) return <div style={{ color: '#888', fontSize: 14 }}>Loading settings…</div>
+  if (!loaded && !err) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading settings…</div>
   return (
     <div style={{ marginBottom: 16 }}>
       {err && <div style={{ color: '#c00', fontSize: 13, marginBottom: 10 }}>{err}</div>}
@@ -2018,7 +2018,7 @@ export function SellerSettings({ onToast }) {
                 setAvatarBusy(false)
               }} />
             </label>
-            {avatarKey ? <button type="button" onClick={() => setAvatarKey('')} style={{ marginLeft: 8, background: 'none', border: 'none', color: '#888', fontSize: 12, cursor: 'pointer' }}>Remove</button> : null}
+            {avatarKey ? <button type="button" onClick={() => setAvatarKey('')} style={{ marginLeft: 8, background: 'none', border: 'none', color: '#6b6b6b', fontSize: 12, cursor: 'pointer' }}>Remove</button> : null}
           </div>
         </div>
         <div style={{ fontSize: 13, marginBottom: 6 }}>City</div>
@@ -2067,7 +2067,7 @@ export function SellerSettings({ onToast }) {
           <>
             <div style={{ fontSize: 13, marginBottom: 6 }}>Back on (optional)</div>
             <input type="date" value={until} min={new Date().toLocaleDateString('en-CA')} onChange={e => setUntil(e.target.value)} style={{ ...field, marginBottom: 4 }} />
-            <div style={{ fontSize: 11, color: '#888', marginBottom: 10 }}>Vacation mode ends automatically after this day. Leave blank to stay away until you turn it off.</div>
+            <div style={{ fontSize: 11, color: '#6b6b6b', marginBottom: 10 }}>Vacation mode ends automatically after this day. Leave blank to stay away until you turn it off.</div>
             <div style={{ fontSize: 13, marginBottom: 6 }}>Automatic reply to messages (optional)</div>
             <textarea value={reply} onChange={e => setReply(e.target.value)} maxLength={500} rows={3} placeholder="Hi! I'm away right now and will reply when I'm back." style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 10 }} />
           </>
@@ -2080,7 +2080,7 @@ export function SellerSettings({ onToast }) {
 
 export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRelist }) {
   const { narrow } = useMedia()
-  if (!stats || stats.error) return <div style={{ color: '#888', fontSize: 14 }}>{stats && stats.error ? stats.error : 'Loading dashboard...'}</div>
+  if (!stats || stats.error) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>{stats && stats.error ? stats.error : 'Loading dashboard...'}</div>
   const link = { padding: '10px 14px', background: '#fff', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
   return (
     <div style={{ marginBottom: 16 }}>
@@ -2130,11 +2130,11 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
             <img src={lotThumb(t.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</div>
-              <div style={{ fontSize: 11, color: '#888' }}>{t.views} views · {t.offers} offers · {t.bids} bids</div>
+              <div style={{ fontSize: 11, color: '#6b6b6b' }}>{t.views} views · {t.offers} offers · {t.bids} bids</div>
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 13, fontWeight: 600 }}>{money(t.sold_amount != null ? t.sold_amount : t.price)}</div>
-              <div style={{ fontSize: 11, color: t.status === 'sold' ? '#2a7' : '#888', textTransform: 'capitalize' }}>{t.status}</div>
+              <div style={{ fontSize: 11, color: t.status === 'sold' ? '#2a7' : '#6b6b6b', textTransform: 'capitalize' }}>{t.status}</div>
             </div>
           </div>
         ))}
@@ -2147,7 +2147,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
               <img src={lotThumb(l.image_keys)} alt="" onClick={() => onOpenLot(l.id)} loading="lazy" decoding="async" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6', cursor: 'pointer' }} />
               <div onClick={() => onOpenLot(l.id)} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
                 <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title}</div>
-                <div style={{ fontSize: 11, color: '#888' }}>{l.status === 'sold' ? 'Refunded — ready to relist' : l.closed_reason === 'reserve_not_met' ? 'Reserve not met' : 'Ended unsold'}</div>
+                <div style={{ fontSize: 11, color: '#6b6b6b' }}>{l.status === 'sold' ? 'Refunded — ready to relist' : l.closed_reason === 'reserve_not_met' ? 'Reserve not met' : 'Ended unsold'}</div>
               </div>
               <button onClick={() => onRelist(l)} style={{ padding: '8px 12px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Relist</button>
             </div>
@@ -2239,7 +2239,7 @@ export function ClaimBadge({ status }) {
 }
 
 export function ClaimList({ claims, loaded, onOpen }) {
-  if (loaded && claims.length === 0) return <div style={{ color: '#888', fontSize: 14 }}>No claims. If an order goes wrong, open a claim from its order card within 2 days of delivery.</div>
+  if (loaded && claims.length === 0) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>No claims. If an order goes wrong, open a claim from its order card within 2 days of delivery.</div>
   return (
     <div>
       {claims.map(c => (
@@ -2248,7 +2248,7 @@ export function ClaimList({ claims, loaded, onOpen }) {
             <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title}</div>
             <ClaimBadge status={c.status} />
           </div>
-          <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{c.role === 'seller' ? `Claim by ${c.buyer_name || 'buyer'}` : `Your claim vs ${c.seller_name || 'seller'}`} · {String(c.reason).replace(/_/g, ' ')} · {timeAgo(c.updated_at)}</div>
+          <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>{c.role === 'seller' ? `Claim by ${c.buyer_name || 'buyer'}` : `Your claim vs ${c.seller_name || 'seller'}`} · {String(c.reason).replace(/_/g, ' ')} · {timeAgo(c.updated_at)}</div>
           {c.needs_action && <div style={{ fontSize: 12, color: '#8a6100', fontWeight: 600, marginTop: 4 }}>Needs your response →</div>}
         </div>
       ))}
@@ -2290,7 +2290,7 @@ export function ClaimDetail({ claimId, onBack, onChanged, admin }) {
         <button onClick={onBack} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', padding: '0 6px' }}>‹</button>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c ? c.lot_title : 'Loading...'}</div>
-          {c && <div style={{ fontSize: 12, color: '#888' }}>{String(c.reason).replace(/_/g, ' ')} · {money(c.order_total)} · {c.buyer_name || 'Buyer'} vs {c.seller_name || 'Seller'}</div>}
+          {c && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{String(c.reason).replace(/_/g, ' ')} · {money(c.order_total)} · {c.buyer_name || 'Buyer'} vs {c.seller_name || 'Seller'}</div>}
         </div>
         {c && <ClaimBadge status={c.status} />}
       </div>
