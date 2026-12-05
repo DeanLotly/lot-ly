@@ -923,3 +923,15 @@
 [data-theme="hearth"] .reserve-flag.is-met { color: var(--price); }
 [data-theme="hearth"] .bid-quick-btn:hover { background: var(--parchment) !important; }
 [data-theme="hearth"] .bid-history { color: var(--ink); }
+
+[data-theme="hearth"] .filter-chip {
+  border-radius: var(--chip-radius) !important;
+  border: 1px solid var(--chip-border) !important;
+  background: var(--chip-bg) !important;
+  color: var(--ink) !important;
+}
+[data-theme="hearth"] .filter-chip.is-active {
+  background: var(--price) !important;
+  color: #F8F0E4 !important;
+  border-color: var(--price) !important;
+}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, usesMaterial, CATALOG_BRANDS, splitFilter, joinFilter, normalizeCondition } from './catalog.js'
 
 export const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 export function authHeaders(json) {
@@ -136,7 +137,7 @@ export function AwayNotice({ until, own }) {
 
 
 export const LIMIT = 24
-export const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', type: '', sort: 'newest' }
+export const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', color: '', material: '', type: '', sort: 'newest' }
 export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'recent', 'addresses', 'searches', 'settings', 'notifications', 'email', 'security', 'admin']
 export const ACCOUNT_LABELS = {
   overview: 'Overview', wallet: 'Wallet', dashboard: 'Dashboard', listings: 'My listings', orders: 'Orders', returns: 'Returns', claims: 'Claims',
@@ -438,15 +439,12 @@ export const SORT_OPTIONS = [
   ['newest', 'Newest'],
   ['price_asc', 'Price: low to high'],
   ['price_desc', 'Price: high to low'],
-  ['ending', 'Ending soon'],
+  ['ending', 'Ending soonest'],
   ['views', 'Most viewed'],
 ]
 export const CONDITION_OPTIONS = [
   ['', 'Any condition'],
-  ['new', 'New'],
-  ['like-new', 'Like new'],
-  ['good', 'Good'],
-  ['fair', 'Fair'],
+  ...CONDITIONS.map((c) => [c.id, c.label]),
 ]
 
 export function parsePath(pathname, search) {
@@ -473,9 +471,16 @@ export function parsePath(pathname, search) {
 export function filtersFromSearch(search) {
   const qs = new URLSearchParams(search || '')
   const f = { ...DEFAULT_FILTERS }
+  const multi = new Set(['condition', 'size', 'brand', 'color', 'material'])
   for (const k of Object.keys(DEFAULT_FILTERS)) {
-    const v = qs.get(k)
-    if (v != null && v !== '') f[k] = v
+    if (multi.has(k)) {
+      const bits = []
+      for (const v of qs.getAll(k)) bits.push(...splitFilter(v))
+      if (bits.length) f[k] = joinFilter(bits)
+    } else {
+      const v = qs.get(k)
+      if (v != null && v !== '') f[k] = v
+    }
   }
   if (f.category === 'All') f.category = ''
   return f
@@ -494,12 +499,100 @@ export function searchFromFilters(f) {
 }
 
 export function filtersActive(f) {
-  return !!(f && (f.q || f.category || f.min_price || f.max_price || f.condition || f.size || f.brand || f.type || (f.sort && f.sort !== 'newest')))
+  return !!(f && (f.q || f.category || f.min_price || f.max_price || f.condition || f.size || f.brand || f.color || f.material || f.type || (f.sort && f.sort !== 'newest')))
 }
 
 export function browsePath(f) {
   const q = searchFromFilters(f)
   return q ? '/search' + q : '/'
+}
+
+
+export function toggleFilterValue(current, id) {
+  const cur = splitFilter(current)
+  const hit = cur.some((x) => x.toLowerCase() === String(id).toLowerCase())
+  return joinFilter(hit ? cur.filter((x) => x.toLowerCase() !== String(id).toLowerCase()) : [...cur, id])
+}
+
+function FilterChipGroup({ label, options, value, onToggle }) {
+  const selected = new Set(splitFilter(value).map((s) => s.toLowerCase()))
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>{label}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {options.map(([id, lab]) => {
+          const on = selected.has(String(id).toLowerCase())
+          return (
+            <button key={id} type="button" className={'filter-chip' + (on ? ' is-active' : '')} onClick={() => onToggle(id)} style={{ padding: '6px 10px', borderRadius: 16, border: '1px solid ' + (on ? '#111' : '#ddd'), background: on ? '#111' : '#fff', color: on ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{lab}</button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function FilterSizeGroup({ category, value, onToggle }) {
+  const initial = sizeSetForCategory(category) || 'clothing'
+  const [group, setGroup] = useState(initial)
+  useEffect(() => { setGroup(sizeSetForCategory(category) || 'clothing') }, [category])
+  const set = SIZE_SETS[group] || SIZE_SETS.clothing
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 600 }}>Size</div>
+        <div style={{ display: 'flex', gap: 4 }}>
+          {Object.values(SIZE_SETS).map((s) => (
+            <button key={s.id} type="button" onClick={() => setGroup(s.id)} style={{ padding: '4px 8px', borderRadius: 12, border: '1px solid ' + (group === s.id ? '#111' : '#ddd'), background: group === s.id ? '#111' : '#fff', color: group === s.id ? '#fff' : '#111', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>{s.label}</button>
+          ))}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
+        {set.sizes.map((id) => {
+          const on = splitFilter(value).some((x) => x.toLowerCase() === id.toLowerCase())
+          return (
+            <button key={id} type="button" className={'filter-chip' + (on ? ' is-active' : '')} onClick={() => onToggle(id)} style={{ padding: '6px 10px', borderRadius: 16, border: '1px solid ' + (on ? '#111' : '#ddd'), background: on ? '#111' : '#fff', color: on ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{id}</button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function BrandFilterField({ value, onChange, field }) {
+  const [q, setQ] = useState('')
+  const selected = splitFilter(value)
+  const lower = q.trim().toLowerCase()
+  const suggestions = CATALOG_BRANDS.filter((b) => !selected.some((s) => s.toLowerCase() === b.toLowerCase()) && (!lower || b.toLowerCase().includes(lower))).slice(0, 8)
+  const add = (name) => {
+    const n = String(name || q).trim()
+    if (!n) return
+    onChange(joinFilter([...selected, n]))
+    setQ('')
+  }
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Brand</div>
+      {selected.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+          {selected.map((b) => (
+            <button key={b} type="button" onClick={() => onChange(joinFilter(selected.filter((x) => x !== b)))} style={{ padding: '4px 10px', borderRadius: 16, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>{b} ×</button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(q) } }} placeholder="Search or type a brand" list="lotly-brand-list" style={{ ...field, marginBottom: 0 }} />
+        <button type="button" onClick={() => add(q)} style={{ padding: '0 12px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Add</button>
+      </div>
+      <datalist id="lotly-brand-list">{CATALOG_BRANDS.map((b) => <option key={b} value={b} />)}</datalist>
+      {q && suggestions.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+          {suggestions.map((b) => (
+            <button key={b} type="button" onClick={() => add(b)} className="filter-chip" style={{ padding: '6px 10px', borderRadius: 16, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>{b}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
@@ -521,20 +614,27 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   const chips = []
   if (filters.type === 'fixed') chips.push({ key: 'type', label: 'Buy now' })
   if (filters.type === 'auction') chips.push({ key: 'type', label: 'Auction' })
-  if (filters.condition) chips.push({ key: 'condition', label: String(filters.condition).replace(/-/g, ' ') })
+  for (const id of splitFilter(filters.condition)) chips.push({ key: 'condition:' + id, label: conditionLabel(id) || id.replace(/[_-]/g, ' ') })
   if (filters.min_price || filters.max_price) {
     const a = filters.min_price ? '$' + Math.round(Number(filters.min_price) / 100) : ''
     const b = filters.max_price ? '$' + Math.round(Number(filters.max_price) / 100) : ''
     chips.push({ key: 'price', label: a && b ? a + '–' + b : a ? 'From ' + a : 'Up to ' + b })
   }
-  if (filters.size) chips.push({ key: 'size', label: 'Size ' + filters.size })
-  if (filters.brand) chips.push({ key: 'brand', label: filters.brand })
+  for (const id of splitFilter(filters.size)) chips.push({ key: 'size:' + id, label: 'Size ' + id })
+  for (const id of splitFilter(filters.brand)) chips.push({ key: 'brand:' + id, label: id })
+  for (const id of splitFilter(filters.color)) chips.push({ key: 'color:' + id, label: id })
+  for (const id of splitFilter(filters.material)) chips.push({ key: 'material:' + id, label: id })
   if (filters.sort && filters.sort !== 'newest') chips.push({ key: 'sort', label: (SORT_OPTIONS.find(s => s[0] === filters.sort) || [0, filters.sort])[1] })
   const set = (k, v) => onChange({ ...filters, [k]: v })
   const clearKey = (k) => {
     if (k === 'price') onChange({ ...filters, min_price: '', max_price: '' })
     else if (k === 'sort') onChange({ ...filters, sort: 'newest' })
-    else onChange({ ...filters, [k]: '' })
+    else if (k.includes(':')) {
+      const i = k.indexOf(':')
+      const field = k.slice(0, i)
+      const value = k.slice(i + 1)
+      onChange({ ...filters, [field]: joinFilter(splitFilter(filters[field]).filter((x) => x !== value)) })
+    } else onChange({ ...filters, [k]: '' })
   }
   const pill = (active, onClick, children) => (
     <button type="button" className={'filter-pill' + (active ? ' is-active' : '')} onClick={onClick} style={{ padding: '8px 12px', borderRadius: 20, border: '1px solid ' + (active ? '#111' : '#ddd'), background: active ? '#111' : '#fff', color: active ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{children}</button>
@@ -542,7 +642,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   const applyDraft = () => {
     const min = draft.min && parseFloat(draft.min) >= 0 ? String(Math.round(parseFloat(draft.min) * 100)) : ''
     const max = draft.max && parseFloat(draft.max) >= 0 ? String(Math.round(parseFloat(draft.max) * 100)) : ''
-    onChange({ ...filters, condition: draft.condition || '', size: (draft.size || '').trim(), brand: (draft.brand || '').trim(), type: draft.type || '', min_price: min, max_price: max })
+    onChange({ ...filters, condition: draft.condition || '', size: (draft.size || '').trim(), brand: (draft.brand || '').trim(), color: draft.color || '', material: draft.material || '', type: draft.type || '', min_price: min, max_price: max })
     setOpen(false)
   }
   const field = { width: '100%', padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, boxSizing: 'border-box' }
@@ -591,12 +691,11 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
               <input type="number" min="0" step="1" placeholder="Min $" value={draft.min || ''} onChange={e => setDraft({ ...draft, min: e.target.value })} style={field} />
               <input type="number" min="0" step="1" placeholder="Max $" value={draft.max || ''} onChange={e => setDraft({ ...draft, max: e.target.value })} style={field} />
             </div>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Condition</div>
-            <select value={draft.condition || ''} onChange={e => setDraft({ ...draft, condition: e.target.value })} style={{ ...field, marginBottom: 14 }}>{CONDITION_OPTIONS.map(([v, l]) => <option key={v || 'any'} value={v}>{l}</option>)}</select>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Size</div>
-            <input placeholder="e.g. M, 10, 40R" value={draft.size || ''} onChange={e => setDraft({ ...draft, size: e.target.value })} style={{ ...field, marginBottom: 14 }} />
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Brand</div>
-            <input placeholder="Brand name" value={draft.brand || ''} onChange={e => setDraft({ ...draft, brand: e.target.value })} style={{ ...field, marginBottom: 14 }} />
+            <FilterChipGroup label="Condition" options={CONDITIONS.map((c) => [c.id, c.label])} value={draft.condition} onToggle={(id) => setDraft((d) => ({ ...d, condition: toggleFilterValue(d.condition, id) }))} />
+            <FilterSizeGroup category={filters.category} value={draft.size} onToggle={(id) => setDraft((d) => ({ ...d, size: toggleFilterValue(d.size, id) }))} />
+            <BrandFilterField value={draft.brand} onChange={(v) => setDraft({ ...draft, brand: v })} field={field} />
+            <FilterChipGroup label="Color" options={COLORS.map((c) => [c, c])} value={draft.color} onToggle={(id) => setDraft((d) => ({ ...d, color: toggleFilterValue(d.color, id) }))} />
+            <FilterChipGroup label="Material" options={MATERIALS.map((c) => [c, c])} value={draft.material} onToggle={(id) => setDraft((d) => ({ ...d, material: toggleFilterValue(d.material, id) }))} />
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Type</div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
               {[['','Any'],['fixed','Buy now'],['auction','Auction']].map(([v, l]) => (
@@ -604,7 +703,7 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
               ))}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" onClick={() => { setDraft({ ...filters, min: '', max: '', condition: '', size: '', brand: '', type: '' }); onClear(); setOpen(false) }} style={{ flex: 1, padding: 14, minHeight: 44, borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Reset</button>
+              <button type="button" onClick={() => { setDraft({ ...filters, min: '', max: '', condition: '', size: '', brand: '', color: '', material: '', type: '' }); onClear(); setOpen(false) }} style={{ flex: 1, padding: 14, minHeight: 44, borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Reset</button>
               <button type="button" onClick={applyDraft} style={{ flex: 2, padding: 14, minHeight: 44, borderRadius: 12, border: 'none', background: '#111', color: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Show results</button>
             </div>
           </div>
@@ -833,8 +932,11 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
   const ship = shippingInfo(lot)
   const pretty = (v) => String(v || '').replace(/-/g, ' ')
   const detailRows = [
-    lot.condition ? ['Condition', pretty(lot.condition)] : null,
+    lot.condition ? ['Condition', conditionLabel(lot.condition) || pretty(lot.condition)] : null,
     lot.size ? ['Size', lot.size] : null,
+    lot.measurements ? ['Measurements', lot.measurements] : null,
+    lot.color ? ['Color', lot.color] : null,
+    lot.material ? ['Material', lot.material] : null,
     lot.brand ? ['Brand', lot.brand] : null,
     lot.category ? ['Category', pretty(lot.category)] : null,
     ['Shipping', ship.label],
@@ -1319,10 +1421,13 @@ export function defaultSearchName(f) {
   const bits = []
   if (f && f.q) bits.push(f.q)
   if (f && f.category && f.category !== 'All') bits.push(f.category)
-  if (f && f.brand) bits.push(f.brand)
+  if (f && f.brand) bits.push(splitFilter(f.brand).join(', '))
+  if (f && f.color) bits.push(splitFilter(f.color).join(', '))
+  if (f && f.material) bits.push(splitFilter(f.material).join(', '))
+  if (f && f.size) bits.push('Size ' + splitFilter(f.size).join(', '))
   if (f && f.type === 'fixed') bits.push('Buy now')
   if (f && f.type === 'auction') bits.push('Auction')
-  if (f && f.condition) bits.push(String(f.condition).replace(/-/g, ' '))
+  if (f && f.condition) bits.push(splitFilter(f.condition).map((c) => conditionLabel(c) || String(c).replace(/[-_]/g, ' ')).join(', '))
   if (f && (f.min_price || f.max_price)) {
     const a = f.min_price ? '$' + Math.round(Number(f.min_price) / 100) : ''
     const b = f.max_price ? '$' + Math.round(Number(f.max_price) / 100) : ''

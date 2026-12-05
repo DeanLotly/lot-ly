@@ -6,8 +6,9 @@ import {
   LIMIT, useMedia, useLockBody, LotGrid, LotCard,
   DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
   Countdown, PriceView, money, timeAgo, lotThumb, StatTile,
-  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS
+  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName
 } from './lib.jsx'
+import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
 export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onCreate }) {
   const [tab, setTab] = useState('active')
@@ -121,8 +122,11 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const [reserve, setReserve] = useState('')
   const [description, setDescription] = useState(lot ? (lot.description || '') : '')
   const [category, setCategory] = useState(lot ? (lot.category || 'home') : 'home')
-  const [condition, setCondition] = useState(lot ? (lot.condition || 'good') : 'good')
+  const [condition, setCondition] = useState(lot ? (normalizeCondition(lot.condition) || 'good') : 'good')
   const [size, setSize] = useState(lot ? (lot.size || '') : '')
+  const [color, setColor] = useState(lot ? (lot.color || '') : '')
+  const [material, setMaterial] = useState(lot ? (lot.material || '') : '')
+  const [measurements, setMeasurements] = useState(lot ? (lot.measurements || '') : '')
   const [shipping, setShipping] = useState(lot ? (lot.shipping || '') : '')
   const [shippingType, setShippingType] = useState(lot ? (lot.shipping_type || 'free') : 'free')
   const [shippingCost, setShippingCost] = useState(lot && lot.shipping_cents ? String(lot.shipping_cents / 100) : '')
@@ -140,7 +144,7 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
-    await onCreate({ title, brand, bid, hours, photos, listingType, description, category, condition, size, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    await onCreate({ title, brand, bid, hours, photos, listingType, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
     setUploading(false)
   }
   return (
@@ -152,9 +156,31 @@ export function CreateModal({ onClose, onCreate, lot }) {
         </div>
         <div style={{ display: 'grid', gap: 12 }}>
           <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
-          <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
-          <textarea placeholder="Description (measurements, flaws, what's included)" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
-          <input placeholder="Size / measurements (optional)" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} list="lotly-sell-brands" style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <datalist id="lotly-sell-brands">{CATALOG_BRANDS.map((b) => <option key={b} value={b} />)}</datalist>
+          <div style={{ fontSize: 12, color: '#888', marginTop: -4 }}>Search the list or type a brand of your own.</div>
+          <textarea placeholder="Description (flaws, what's included)" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
+          {sizeSetForCategory(category) ? (
+            <select value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="">Size (optional)</option>
+              {SIZE_SETS[sizeSetForCategory(category)].sizes.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          ) : (
+            <input placeholder="Size (optional)" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          )}
+          <input placeholder="Measurements (optional)" value={measurements} onChange={e => setMeasurements(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <div style={{ display: 'flex', gap: 10 }}>
+            <select value={color} onChange={e => setColor(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="">Color (optional)</option>
+              {COLORS.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            {usesMaterial(category) ? (
+              <select value={material} onChange={e => setMaterial(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+                <option value="">Material (optional)</option>
+                {MATERIALS.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            ) : null}
+          </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <select value={shippingType} onChange={e => setShippingType(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               <option value="free">Free shipping</option>
@@ -207,10 +233,7 @@ export function CreateModal({ onClose, onCreate, lot }) {
               {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
             </select>
             <select value={condition} onChange={e => setCondition(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-              <option value="new">New</option>
-              <option value="like-new">Like new</option>
-              <option value="good">Good</option>
-              <option value="fair">Fair</option>
+              {CONDITIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
           </div>
           <PhotoManager photos={photos} setPhotos={setPhotos} />
