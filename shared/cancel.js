@@ -49,12 +49,25 @@ export const handlingDaysOf = (order) => {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_HANDLING_DAYS
 }
 
-/** Unix second after which an unshipped order counts as late. */
-export const shipByOf = (order) => (order && order.checkout_completed_at ? Number(order.checkout_completed_at) + handlingDaysOf(order) * 86400 : null)
+/**
+ * Seconds of this order's handling time the seller spent away (Feature 46). Banked time lives in handling_paused_seconds;
+ * while the seller is still away (`seller_away` with `seller_away_since`), the time so far counts too, so the clock is stopped.
+ */
+export const pausedSecondsOf = (order, nowSec = null) => {
+  let paused = Math.max(0, Number(order && order.handling_paused_seconds) || 0)
+  if (order && order.seller_away && nowSec != null && order.checkout_completed_at) {
+    const from = Math.max(Number(order.checkout_completed_at) || 0, Number(order.seller_away_since) || 0)
+    if (from && nowSec > from) paused += nowSec - from
+  }
+  return paused
+}
+
+/** Unix second after which an unshipped order counts as late. Pass nowSec so a seller who is away right now has the clock stopped. */
+export const shipByOf = (order, nowSec = null) => (order && order.checkout_completed_at ? Number(order.checkout_completed_at) + handlingDaysOf(order) * 86400 + pausedSecondsOf(order, nowSec) : null)
 
 /** Unix second when an unshipped, unpicked order cancels itself. */
-export const autoCancelAtOf = (order) => {
-  const by = shipByOf(order)
+export const autoCancelAtOf = (order, nowSec = null) => {
+  const by = shipByOf(order, nowSec)
   return by == null ? null : by + AUTO_CANCEL_EXTRA_DAYS * 86400
 }
 
@@ -68,7 +81,7 @@ export const isCancellable = (order) => !!order && order.status === "pending" &&
 export const cancelState = (order, role, nowSec, { claimActive = false } = {}) => {
   const none = { can_cancel: false, can_request: false, requested: false, declined: false, late: false, grace_ends_at: null, reasons: [] }
   if (!order || !isCancellable(order) || claimActive) return none
-  const shipBy = shipByOf(order)
+  const shipBy = shipByOf(order, nowSec)
   const late = shipBy != null && order.shipping_type !== "pickup" && nowSec >= shipBy
   const requested = !!order.cancel_requested_at && !order.cancel_request_declined_at
   const declined = !!order.cancel_request_declined_at

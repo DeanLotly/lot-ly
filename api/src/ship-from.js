@@ -35,8 +35,8 @@ export const parseShipFrom = (input, current, sellerName) => {
   if (!zip5 || !isValidZip5(zip5)) return { error: "Enter your ship-from ZIP code as 5 digits, like 97201", field: "zip" };
   let out = { name: v.name, line1: "", line2: "", city: "", state: "", zip: zip5 };
   if (v.line1 || v.city || v.state) {
-    const r = validateAddress({ name: v.name || sellerName || "Seller", line1: v.line1, line2: v.line2, city: v.city, state: v.state, zip: zip5, country: "US" });
-    if (r.error) return { error: r.error.replace(/^Enter the full name.*/, "Enter a name for the return address"), field: r.field };
+    const r = validateAddress({ name: v.name || sellerName || "Seller", line1: v.line1, line2: v.line2, city: v.city, state: v.state, zip: zip5, country: "US", confirm_zip_state: input.confirm_zip_state });
+    if (r.error) return { error: r.error.replace(/^Enter the full name.*/, "Enter a name for the return address"), field: r.field, code: r.code, expected: r.expected, can_override: r.can_override };
     out = { name: v.name, line1: r.address.line1, line2: r.address.line2, city: r.address.city, state: r.address.state, zip: zip5 };
   }
   return {

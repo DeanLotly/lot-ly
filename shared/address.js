@@ -1,5 +1,6 @@
 // Feature 44: US address rules, shared by the API (what is accepted) and the checkout / account forms (what is hinted).
 // Pure functions only, no I/O.
+import { checkZipState } from "./zip-state.js";
 
 export const US_STATES = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
@@ -69,6 +70,12 @@ export const validateAddress = (raw) => {
     if (!state) return { error: "Choose a valid US state (for example OR or Oregon)", field: "state" };
     const zip = normalizeZip(zipIn);
     if (!zip) return { error: "Enter a valid ZIP code: 5 digits, or ZIP+4 like 97201-1234", field: "zip" };
+    // Feature 46: a ZIP that belongs to a different state is almost always a typo. Refuse it with a clear message unless
+    // the person confirms (`confirm_zip_state`), because a few real ZIPs straddle a border.
+    const fit = checkZipState(zip, state);
+    if (!fit.ok && !(raw.confirm_zip_state === true || raw.confirm_zip_state === "true" || raw.confirm_zip_state === 1)) {
+      return { error: fit.message, field: "zip", code: "zip_state_mismatch", expected: fit.expected, can_override: true };
+    }
     return { address: { name, line1, line2, city, state, zip, country: "US", label } };
   }
   const country = clean("country", 40).toUpperCase();
