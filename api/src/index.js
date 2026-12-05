@@ -14,6 +14,7 @@ import {
 } from "./auction.js";
 import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
 import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
+import { handleSupportRoutes } from "./support.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -58,7 +59,7 @@ const NOTIFY_TYPES = [
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
-  "followed_seller_listing",
+  "followed_seller_listing", "support_reply",
 ];
 
 const notifyEnabled = async (env, userId, type) => {
@@ -1370,6 +1371,9 @@ const handleRequest = async (request, env, ctx) => {
         if (su && su.suspended_at) return json({ error: su.suspend_reason ? ("This account is suspended: " + su.suspend_reason) : "This account is suspended.", suspended: true }, 403);
       }
     }
+
+    const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
+    if (supportRes) return supportRes;
 
     if (path === "/api/config" && request.method === "GET") {
       return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env) });
