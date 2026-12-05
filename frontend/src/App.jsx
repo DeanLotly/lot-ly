@@ -29,6 +29,213 @@ function lotImageList(keys) {
   return (keys || '').split(',').map(s => s.trim()).filter(Boolean)
 }
 
+
+const LIMIT = 24
+const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', type: '', sort: 'newest' }
+const ACCOUNT_SECTIONS = ['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'admin']
+const SORT_OPTIONS = [
+  ['newest', 'Newest'],
+  ['price_asc', 'Price: low to high'],
+  ['price_desc', 'Price: high to low'],
+  ['ending', 'Ending soon'],
+  ['views', 'Most viewed'],
+]
+const CONDITION_OPTIONS = [
+  ['', 'Any condition'],
+  ['new', 'New'],
+  ['like-new', 'Like new'],
+  ['good', 'Good'],
+  ['fair', 'Fair'],
+]
+
+function parsePath(pathname, search) {
+  const path = (pathname || '/').replace(/\/+$/, '') || '/'
+  let m
+  if ((m = path.match(/^\/item\/([^/]+)$/))) return { name: 'item', id: decodeURIComponent(m[1]) }
+  if ((m = path.match(/^\/seller\/([^/]+)$/))) return { name: 'seller', id: decodeURIComponent(m[1]) }
+  if (path === '/watchlist') return { name: 'watchlist' }
+  if (path === '/account' || path.startsWith('/account/')) {
+    const rest = path === '/account' ? 'overview' : path.slice('/account/'.length).split('/')[0]
+    return { name: 'account', section: ACCOUNT_SECTIONS.includes(rest) ? rest : 'overview' }
+  }
+  if (path === '/search') return { name: 'search' }
+  return { name: 'home' }
+}
+
+function filtersFromSearch(search) {
+  const qs = new URLSearchParams(search || '')
+  const f = { ...DEFAULT_FILTERS }
+  for (const k of Object.keys(DEFAULT_FILTERS)) {
+    const v = qs.get(k)
+    if (v != null && v !== '') f[k] = v
+  }
+  if (f.category === 'All') f.category = ''
+  return f
+}
+
+function searchFromFilters(f) {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(f || {})) {
+    if (v == null || String(v).trim() === '') continue
+    if (k === 'sort' && v === 'newest') continue
+    if (k === 'category' && (v === 'All' || v === '')) continue
+    qs.set(k, String(v))
+  }
+  const s = qs.toString()
+  return s ? '?' + s : ''
+}
+
+function filtersActive(f) {
+  return !!(f && (f.q || f.category || f.min_price || f.max_price || f.condition || f.size || f.brand || f.type || (f.sort && f.sort !== 'newest')))
+}
+
+function browsePath(f) {
+  const q = searchFromFilters(f)
+  return q ? '/search' + q : '/'
+}
+
+function FilterBar({ filters, total, onChange, onClear }) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState(filters)
+  useEffect(() => { if (open) setDraft({ ...filters, min: filters.min_price ? String(Number(filters.min_price) / 100) : '', max: filters.max_price ? String(Number(filters.max_price) / 100) : '' }) }, [open, filters])
+  const chips = []
+  if (filters.type === 'fixed') chips.push({ key: 'type', label: 'Buy now' })
+  if (filters.type === 'auction') chips.push({ key: 'type', label: 'Auction' })
+  if (filters.condition) chips.push({ key: 'condition', label: String(filters.condition).replace(/-/g, ' ') })
+  if (filters.min_price || filters.max_price) {
+    const a = filters.min_price ? '$' + Math.round(Number(filters.min_price) / 100) : ''
+    const b = filters.max_price ? '$' + Math.round(Number(filters.max_price) / 100) : ''
+    chips.push({ key: 'price', label: a && b ? a + '–' + b : a ? 'From ' + a : 'Up to ' + b })
+  }
+  if (filters.size) chips.push({ key: 'size', label: 'Size ' + filters.size })
+  if (filters.brand) chips.push({ key: 'brand', label: filters.brand })
+  if (filters.sort && filters.sort !== 'newest') chips.push({ key: 'sort', label: (SORT_OPTIONS.find(s => s[0] === filters.sort) || [0, filters.sort])[1] })
+  const set = (k, v) => onChange({ ...filters, [k]: v })
+  const clearKey = (k) => {
+    if (k === 'price') onChange({ ...filters, min_price: '', max_price: '' })
+    else if (k === 'sort') onChange({ ...filters, sort: 'newest' })
+    else onChange({ ...filters, [k]: '' })
+  }
+  const pill = (active, onClick, children) => (
+    <button type="button" onClick={onClick} style={{ padding: '8px 12px', borderRadius: 20, border: '1px solid ' + (active ? '#111' : '#ddd'), background: active ? '#111' : '#fff', color: active ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{children}</button>
+  )
+  const applyDraft = () => {
+    const min = draft.min && parseFloat(draft.min) >= 0 ? String(Math.round(parseFloat(draft.min) * 100)) : ''
+    const max = draft.max && parseFloat(draft.max) >= 0 ? String(Math.round(parseFloat(draft.max) * 100)) : ''
+    onChange({ ...filters, condition: draft.condition || '', size: (draft.size || '').trim(), brand: (draft.brand || '').trim(), type: draft.type || '', min_price: min, max_price: max })
+    setOpen(false)
+  }
+  const field = { width: '100%', padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, boxSizing: 'border-box' }
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', overflowX: 'auto', paddingBottom: 4 }}>
+        {pill(open || chips.some(c => c.key !== 'sort' && c.key !== 'type'), () => setOpen(true), 'Filters')}
+        {pill(filters.type === 'fixed', () => set('type', filters.type === 'fixed' ? '' : 'fixed'), 'Buy now')}
+        {pill(filters.type === 'auction', () => set('type', filters.type === 'auction' ? '' : 'auction'), 'Auction')}
+        <div style={{ marginLeft: 'auto', flexShrink: 0 }}>
+          <select aria-label="Sort" value={filters.sort || 'newest'} onChange={e => set('sort', e.target.value)} style={{ padding: '8px 10px', borderRadius: 20, border: '1px solid #ddd', background: '#fff', fontSize: 13, fontWeight: 600 }}>
+            {SORT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </div>
+      </div>
+      {chips.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+          {chips.map(c => (
+            <button key={c.key} type="button" onClick={() => clearKey(c.key)} style={{ padding: '4px 10px', borderRadius: 16, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer', textTransform: 'capitalize' }}>{c.label} ×</button>
+          ))}
+          <button type="button" onClick={onClear} style={{ padding: '4px 8px', border: 'none', background: 'none', fontSize: 12, color: '#666', cursor: 'pointer', fontWeight: 600 }}>Clear all</button>
+        </div>
+      )}
+      {typeof total === 'number' && <div style={{ fontSize: 12, color: '#888', marginTop: 8 }}>{total.toLocaleString()} {total === 1 ? 'item' : 'items'}</div>}
+      {open && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 150, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }} onClick={() => setOpen(false)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: 520, borderRadius: '20px 20px 0 0', padding: 20, maxHeight: '80vh', overflow: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <div style={{ fontSize: 18, fontWeight: 700 }}>Filters</div>
+              <button type="button" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer' }}>×</button>
+            </div>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Price</div>
+            <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
+              <input type="number" min="0" step="1" placeholder="Min $" value={draft.min || ''} onChange={e => setDraft({ ...draft, min: e.target.value })} style={field} />
+              <input type="number" min="0" step="1" placeholder="Max $" value={draft.max || ''} onChange={e => setDraft({ ...draft, max: e.target.value })} style={field} />
+            </div>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Condition</div>
+            <select value={draft.condition || ''} onChange={e => setDraft({ ...draft, condition: e.target.value })} style={{ ...field, marginBottom: 14 }}>{CONDITION_OPTIONS.map(([v, l]) => <option key={v || 'any'} value={v}>{l}</option>)}</select>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Size</div>
+            <input placeholder="e.g. M, 10, 40R" value={draft.size || ''} onChange={e => setDraft({ ...draft, size: e.target.value })} style={{ ...field, marginBottom: 14 }} />
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Brand</div>
+            <input placeholder="Brand name" value={draft.brand || ''} onChange={e => setDraft({ ...draft, brand: e.target.value })} style={{ ...field, marginBottom: 14 }} />
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Type</div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+              {[['','Any'],['fixed','Buy now'],['auction','Auction']].map(([v, l]) => (
+                <button key={v || 'any'} type="button" onClick={() => setDraft({ ...draft, type: v })} style={{ flex: 1, padding: '10px 8px', borderRadius: 10, border: '1px solid ' + ((draft.type || '') === v ? '#111' : '#ddd'), background: (draft.type || '') === v ? '#111' : '#fff', color: (draft.type || '') === v ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{l}</button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" onClick={() => { setDraft({ ...filters, min: '', max: '', condition: '', size: '', brand: '', type: '' }); onClear(); setOpen(false) }} style={{ flex: 1, padding: 14, borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Reset</button>
+              <button type="button" onClick={applyDraft} style={{ flex: 2, padding: 14, borderRadius: 12, border: 'none', background: '#111', color: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Show results</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRelist }) {
+  const [seller, setSeller] = useState(null)
+  const [lots, setLots] = useState([])
+  const [total, setTotal] = useState(0)
+  const [cursor, setCursor] = useState(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [sold, setSold] = useState(0)
+  const load = async (append) => {
+    const qs = new URLSearchParams({ limit: String(LIMIT) })
+    if (append && cursor) qs.set('cursor', cursor)
+    try {
+      const r = await fetch(API + '/api/sellers/' + encodeURIComponent(sellerId) + '?' + qs.toString())
+      const d = await r.json()
+      if (d.error) { setError(d.error); setLoading(false); return }
+      setSeller(d.seller)
+      setSold(d.sold_count || 0)
+      setLots(prev => append ? [...prev, ...(d.lots || [])] : (d.lots || []))
+      setTotal(d.total || 0)
+      setCursor(d.next_cursor || null)
+      setHasMore(!!d.has_more)
+    } catch { setError('Could not load this seller') }
+    setLoading(false)
+  }
+  useEffect(() => { setLoading(true); setLots([]); setError(''); load(false) }, [sellerId])
+  const cols = [[], [], [], []]
+  lots.forEach((lot, i) => cols[i % 4].push(lot))
+  return (
+    <div style={{ marginBottom: 16 }}>
+      {error && <div style={{ color: '#c00', fontSize: 14 }}>{error}</div>}
+      {seller && (
+        <div style={{ background: '#fff', borderRadius: 16, padding: 20, border: '1px solid #eee', marginBottom: 16 }}>
+          <div style={{ fontSize: 22, fontWeight: 700 }}>{seller.name || 'Seller'}</div>
+          {seller.is_demo ? <div style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Demo seller</div> : null}
+          <div style={{ fontSize: 13, color: '#666', marginTop: 8 }}>{total} active {total === 1 ? 'listing' : 'listings'}{sold ? ` · ${sold} sold` : ''}</div>
+        </div>
+      )}
+      {loading && !lots.length && <div style={{ color: '#888', fontSize: 14 }}>Loading listings…</div>}
+      {!loading && !error && lots.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>This seller has no active listings.</div>}
+      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+        {cols.map((col, ci) => (
+          <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {col.map(lot => (
+              <LotCard key={lot.id} lot={lot} onClick={() => onOpenLot(lot)} watched={watched.includes(lot.id)} onWatch={onWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={onRelist} />
+            ))}
+          </div>
+        ))}
+      </div>
+      {hasMore && <button type="button" onClick={() => load(true)} style={{ display: 'block', margin: '16px auto 0', padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Load more</button>}
+    </div>
+  )
+}
+
 function Countdown({ endsAt }) {
   const [time, setTime] = useState('')
   useEffect(() => {
@@ -47,7 +254,7 @@ function Countdown({ endsAt }) {
   return <span>{time}</span>
 }
 
-function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onRelist, canRelist, watched, onWatch }) {
+function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
   const [relisting, setRelisting] = useState(false)
@@ -84,7 +291,7 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
             <div style={{ fontWeight: 600, marginBottom: 2 }}>Shipping</div>
             {lot.shipping || 'Prepaid USPS Ground label included. The seller is paid after you confirm the item arrived (2-day window).'}
           </div>
-          <div style={{ fontSize: 13, color: '#444', marginBottom: 16 }}>Sold by {lot.seller_name || (lot.seller_id === 'demo' ? 'Lot-ly' : 'Seller')}</div>
+          <div style={{ fontSize: 13, color: '#444', marginBottom: 16 }}>Sold by <span onClick={() => onSeller && lot.seller_id && onSeller(lot)} style={{ fontWeight: 600, cursor: onSeller && lot.seller_id ? 'pointer' : 'default', textDecoration: onSeller && lot.seller_id ? 'underline' : 'none' }}>{lot.seller_name || (lot.seller_id === 'demo' ? 'Lot-ly' : 'Seller')}</span></div>
           {lot.reserve_price > 0 && lot.listing_type !== 'fixed' && (
             <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>
               {lot.closed_reason === 'reserve_not_met' ? 'Ended: reserve not met' : (lot.current_bid >= lot.reserve_price && (lot.bid_count > 0 || lot.status === 'sold') ? 'Reserve met' : 'Reserve not yet met')}
@@ -799,14 +1006,26 @@ export default function App() {
   const [adminClaims, setAdminClaims] = useState([])
   const [stats, setStats] = useState(null)
   const [selected, setSelected] = useState(null)
-  const [cat, setCat] = useState('All')
-  const [search, setSearch] = useState('')
   const [watch, setWatch] = useState(() => {
     try { return JSON.parse(localStorage.getItem('lotly-watch') || '[]') } catch { return [] }
   })
+  const [watchLots, setWatchLots] = useState([])
   const [toast, setToast] = useState('')
-  const [tab, setTab] = useState('home')
-  const [accountSection, setAccountSection] = useState('overview')
+  const [loc, setLoc] = useState(() => window.location.pathname + window.location.search)
+  const [filters, setFilters] = useState(() => filtersFromSearch(window.location.search))
+  const [searchInput, setSearchInput] = useState(() => filtersFromSearch(window.location.search).q || '')
+  const [lotTotal, setLotTotal] = useState(0)
+  const [lotHasMore, setLotHasMore] = useState(false)
+  const [lotCursor, setLotCursor] = useState(null)
+  const [lotsLoading, setLotsLoading] = useState(false)
+  const [lotsLoadingMore, setLotsLoadingMore] = useState(false)
+  const [itemError, setItemError] = useState('')
+  const sentinelRef = useRef(null)
+  const lotSeq = useRef(0)
+  const route = parsePath(loc.split('?')[0] || '/', loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
+  const tab = route.name === 'watchlist' ? 'watchlist' : route.name === 'account' ? 'account' : route.name === 'seller' ? 'seller' : 'home'
+  const accountSection = route.name === 'account' ? route.section : 'overview'
+  const cat = (CATS.find(c => (c.slugs || [])[0] === filters.category) || {}).id || (filters.category ? filters.category : 'All')
   const [showCreate, setShowCreate] = useState(false)
   const [user, setUser] = useState(null)
   const [showAuth, setShowAuth] = useState(false)
@@ -815,6 +1034,73 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('')
   const [authName, setAuthName] = useState('')
   const [authError, setAuthError] = useState('')
+
+  const go = (path, replace = false) => {
+    const next = path || '/'
+    if ((window.location.pathname + window.location.search) === next) {
+      setLoc(next)
+      return
+    }
+    window.history[replace ? 'replaceState' : 'pushState']({ fromApp: true }, '', next)
+    setLoc(next)
+  }
+
+  const applyFilters = (next, replace = false) => {
+    const f = { ...DEFAULT_FILTERS, ...next }
+    setFilters(f)
+    setSearchInput(f.q || '')
+    go(browsePath(f), replace)
+  }
+
+  useEffect(() => {
+    const onPop = () => setLoc(window.location.pathname + window.location.search)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  useEffect(() => {
+    if (route.name === 'home' || route.name === 'search') {
+      const f = filtersFromSearch(loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
+      setFilters(f)
+      setSearchInput(f.q || '')
+    }
+  }, [loc, route.name])
+
+  useEffect(() => {
+    if (route.name === 'account' && !localStorage.getItem('lotly-token')) setShowAuth(true)
+  }, [route.name])
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if ((searchInput || '') === (filters.q || '')) return
+      if (route.name === 'account' || route.name === 'watchlist' || route.name === 'seller') {
+        applyFilters({ ...DEFAULT_FILTERS, q: searchInput }, true)
+        return
+      }
+      applyFilters({ ...filters, q: searchInput }, true)
+    }, 350)
+    return () => clearTimeout(t)
+  }, [searchInput])
+
+  const openLot = (lotOrId) => {
+    const id = typeof lotOrId === 'string' ? lotOrId : lotOrId && lotOrId.id
+    if (!id) return
+    if (typeof lotOrId === 'object') setSelected(lotOrId)
+    go('/item/' + encodeURIComponent(id))
+  }
+
+  const closeLot = () => {
+    setSelected(null)
+    setItemError('')
+    if (window.history.state && window.history.state.fromApp && window.history.length > 1) window.history.back()
+    else go(filtersActive(filters) ? browsePath(filters) : '/')
+  }
+
+  const openSeller = (lotOrId) => {
+    const id = typeof lotOrId === 'string' ? lotOrId : lotOrId && lotOrId.seller_id
+    if (!id) return
+    go('/seller/' + encodeURIComponent(id))
+  }
 
   useEffect(() => {
     if (!selected) return
@@ -867,6 +1153,42 @@ export default function App() {
     fetch(API + '/api/my-lots', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setMyLots(d.lots || [])).catch(() => {})
   }
 
+  const loadLots = async ({ append } = {}) => {
+    if (append && (lotsLoadingMore || !lotHasMore)) return
+    const seq = append ? lotSeq.current : ++lotSeq.current
+    if (append) setLotsLoadingMore(true)
+    else setLotsLoading(true)
+    const qs = new URLSearchParams()
+    qs.set('limit', String(LIMIT))
+    if (filters.q) qs.set('q', filters.q)
+    if (filters.category) qs.set('category', filters.category)
+    if (filters.min_price) qs.set('min_price', filters.min_price)
+    if (filters.max_price) qs.set('max_price', filters.max_price)
+    if (filters.condition) qs.set('condition', filters.condition)
+    if (filters.size) qs.set('size', filters.size)
+    if (filters.brand) qs.set('brand', filters.brand)
+    if (filters.type) qs.set('type', filters.type)
+    if (filters.sort && filters.sort !== 'newest') qs.set('sort', filters.sort)
+    if (append && lotCursor) qs.set('cursor', lotCursor)
+    else qs.set('page', '1')
+    try {
+      const r = await fetch(API + '/api/lots?' + qs.toString())
+      const d = await r.json()
+      if (seq !== lotSeq.current) return
+      const next = d.lots || []
+      setLots(prev => append ? [...prev, ...next] : next)
+      setLotTotal(d.total || 0)
+      setLotHasMore(!!d.has_more)
+      setLotCursor(d.next_cursor || null)
+    } catch {
+      if (seq === lotSeq.current && !append) setLots([])
+    }
+    if (seq === lotSeq.current) {
+      setLotsLoading(false)
+      setLotsLoadingMore(false)
+    }
+  }
+
   const relistLot = async (lot) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
@@ -878,13 +1200,8 @@ export default function App() {
       setTimeout(() => setToast(''), 2500)
       loadMyLots()
       loadStats()
-      fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
-      fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
-      if (data.id) {
-        const created = await fetch(API + '/api/lots').then(r => r.json()).then(d => (d.lots || []).find(x => x.id === data.id))
-        if (created) setSelected(created)
-        else setSelected(null)
-      }
+      loadLots({ append: false })
+      if (data.id) openLot(data.id)
     } catch {
       setToast('Could not relist')
       setTimeout(() => setToast(''), 2500)
@@ -906,8 +1223,6 @@ export default function App() {
   }
 
   useEffect(() => {
-    fetch(API + '/api/lots').then(r => r.json()).then(d => setLots(d.lots || [])).catch(() => {})
-    fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
     const token = localStorage.getItem('lotly-token')
     if (token) {
       fetch(API + '/api/my-bids', { headers: { Authorization: 'Bearer ' + token } })
@@ -924,6 +1239,54 @@ export default function App() {
         .then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
     }
   }, [])
+
+  useEffect(() => {
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller') return
+    loadLots({ append: false })
+  }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.type, filters.sort])
+
+  useEffect(() => {
+    if (route.name !== 'item') {
+      if (selected) setSelected(null)
+      setItemError('')
+      return
+    }
+    setItemError('')
+    const cached = lots.find(l => l.id === route.id) || myLots.find(l => l.id === route.id) || watchLots.find(l => l.id === route.id)
+    if (cached) setSelected(cached)
+    fetch(API + '/api/lots/' + encodeURIComponent(route.id))
+      .then(r => r.json())
+      .then(d => {
+        if (d.lot) setSelected(d.lot)
+        else { setSelected(null); setItemError(d.error || 'Listing not found') }
+      })
+      .catch(() => { setItemError('Could not load listing') })
+  }, [route.name, route.id])
+
+  useEffect(() => {
+    if (route.name === 'item' && selected && selected.id === route.id) document.title = selected.title + ' — $' + (selected.current_bid / 100).toFixed(2) + ' | Lot-ly'
+    else if (route.name === 'seller') document.title = 'Seller | Lot-ly'
+    else if (route.name === 'search') document.title = (filters.q ? ('“' + filters.q + '” · ') : '') + 'Search | Lot-ly'
+    else if (route.name === 'account') document.title = 'Account | Lot-ly'
+    else if (route.name === 'watchlist') document.title = 'Watchlist | Lot-ly'
+    else document.title = 'Lot-ly'
+  }, [route.name, route.id, selected, filters.q])
+
+  useEffect(() => {
+    if (route.name !== 'watchlist') return
+    if (!watch.length) { setWatchLots([]); return }
+    Promise.all(watch.map(id => fetch(API + '/api/lots/' + encodeURIComponent(id)).then(r => r.json()).then(d => d.lot).catch(() => null)))
+      .then(rows => setWatchLots(rows.filter(Boolean)))
+  }, [route.name, watch.join(',')])
+
+  useEffect(() => {
+    if (!lotHasMore || lotsLoading || lotsLoadingMore || tab !== 'home') return
+    const el = sentinelRef.current
+    if (!el) return
+    const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) loadLots({ append: true }) }, { rootMargin: '500px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [lotHasMore, lotsLoading, lotsLoadingMore, lots.length, tab])
 
   const doAuth = async () => {
     setAuthError('')
@@ -982,10 +1345,8 @@ export default function App() {
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
     if (user && lot.seller_id === user.id) { setToast("That's your own listing"); setTimeout(() => setToast(''), 2000); return }
-    setSelected(null)
-    setTab('account')
-    setAccountSection('messages')
     setOpenConv(lot.id + '.' + lot.seller_id)
+    go('/account/messages')
   }
 
   const placePurchase = async (lotId) => {
@@ -996,7 +1357,7 @@ export default function App() {
     if (data.error) { setToast(data.error) }
     else { setToast('Purchased! Fee: $' + (data.fee / 100).toFixed(2)); loadOrders() }
     setTimeout(() => setToast(''), 2000)
-    setSelected(null)
+    if (!data.error) { loadLots({ append: false }); closeLot() }
   }
 
   const placeOffer = async (lotId, amount) => {
@@ -1007,7 +1368,7 @@ export default function App() {
     const data = await res.json()
     setToast(data.error || 'Offer sent')
     setTimeout(() => setToast(''), 2000)
-    setSelected(null)
+    if (!data.error) closeLot()
   }
 
   const placeBid = async (lotId, amount) => {
@@ -1016,30 +1377,23 @@ export default function App() {
     const data = await res.json()
     setToast(data.error || 'Bid placed')
     setTimeout(() => setToast(''), 2000)
-    setSelected(null)
+    if (!data.error) {
+      fetch(API + '/api/lots/' + encodeURIComponent(lotId)).then(r => r.json()).then(d => { if (d.lot) setSelected(d.lot) }).catch(() => {})
+      loadLots({ append: false })
+    }
   }
 
-  let filtered = lots.filter(l => {
-    const text = (l.title + ' ' + (l.brand || '') + ' ' + (l.description || '')).toLowerCase()
-    const matchSearch = !search || text.includes(search.toLowerCase())
-    if (cat === 'All') return matchSearch
-    const slugs = (CATS.find(c => c.id === cat) || {}).slugs || []
-    return matchSearch && slugs.includes(l.category)
-  })
-
+  const browseLots = tab === 'watchlist' ? watchLots : lots
   const colCount = 4
   const cols = Array.from({ length: colCount }, () => [])
-  if (tab === 'watchlist') filtered = filtered.filter(l => watch.includes(l.id))
-  if (tab === 'auctions') filtered = ended
-  if (tab === 'account') filtered = myBids
-  filtered.forEach((lot, i) => cols[i % colCount].push(lot))
+  if (tab === 'home' || tab === 'watchlist') browseLots.forEach((lot, i) => cols[i % colCount].push(lot))
 
   return (
     <div style={{ fontFamily: 'system-ui', background: '#faf9f7', minHeight: '100vh', color: '#1a1a1a' }}>
       <header style={{ background: '#0f0f0f', color: '#fff', padding: '20px 20px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.8px' }}>Lot-ly</div>
+            <div onClick={() => go('/')} style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer' }}>Lot-ly</div>
             <div style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>BID. WIN. OWN.</div>
           </div>
           <div>
@@ -1055,13 +1409,13 @@ export default function App() {
         </div>
         <div style={{ marginTop: 16, background: '#1c1c1c', borderRadius: 12, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ color: '#666' }}>🔍</span>
-          <input placeholder="Search auctions..." value={search} onChange={e => setSearch(e.target.value)} style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 14, outline: 'none' }} />
+          <input placeholder="Search listings..." value={searchInput} onChange={e => setSearchInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') applyFilters({ ...(tab === 'home' ? filters : DEFAULT_FILTERS), q: searchInput }, true) }} style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 14, outline: 'none' }} />
         </div>
       </header>
 
       <div style={{ background: '#0f0f0f', padding: '0 20px 16px', display: 'flex', gap: 20, overflowX: 'auto' }}>
         {CATS.map(c => (
-          <div key={c.id} onClick={() => setCat(c.id)} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none' }}>
+          <div key={c.id} onClick={() => applyFilters({ ...filters, category: c.id === 'All' ? '' : (c.slugs[0] || '') })} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none' }}>
             {c.id}
           </div>
         ))}
@@ -1077,17 +1431,17 @@ export default function App() {
             {stats && !stats.error && accountSection === 'overview' && (
               <div style={{ marginBottom: 12 }}>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 6 }}>
-                  <StatTile label="Sales" value={stats.sales || 0} onClick={() => setAccountSection('dashboard')} />
-                  <StatTile label="Active" value={stats.active || 0} onClick={() => setAccountSection('dashboard')} />
-                  <StatTile label="Revenue" value={money(stats.revenue, 0)} onClick={() => setAccountSection('dashboard')} />
-                  <StatTile label="Offers" value={stats.pendingOffers || 0} onClick={() => setAccountSection('offers')} />
+                  <StatTile label="Sales" value={stats.sales || 0} onClick={() => go('/account/dashboard')} />
+                  <StatTile label="Active" value={stats.active || 0} onClick={() => go('/account/dashboard')} />
+                  <StatTile label="Revenue" value={money(stats.revenue, 0)} onClick={() => go('/account/dashboard')} />
+                  <StatTile label="Offers" value={stats.pendingOffers || 0} onClick={() => go('/account/offers')} />
                 </div>
-                <div onClick={() => setAccountSection('dashboard')} style={{ fontSize: 12, color: '#666', cursor: 'pointer', textAlign: 'right' }}>Seller dashboard →</div>
+                <div onClick={() => go('/account/dashboard')} style={{ fontSize: 12, color: '#666', cursor: 'pointer', textAlign: 'right' }}>Seller dashboard →</div>
               </div>
             )}
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
               {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', ...(user.is_admin ? ['admin'] : [])].map(s => (
-                <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && adminClaims.length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}</div>
+                <div key={s} onClick={() => go('/account/' + s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && adminClaims.length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}</div>
               ))}
             </div>
           </div>
@@ -1103,10 +1457,10 @@ export default function App() {
           <div style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
               <div style={{ fontSize: 14, fontWeight: 600 }}>Recent orders</div>
-              <div onClick={() => setAccountSection('orders')} style={{ fontSize: 12, color: '#666', cursor: 'pointer' }}>View all</div>
+              <div onClick={() => go('/account/orders')} style={{ fontSize: 12, color: '#666', cursor: 'pointer' }}>View all</div>
             </div>
             {orders.slice(0, 3).map(o => (
-              <div key={o.id} onClick={() => { setOrderView(o.role === 'seller' ? 'selling' : 'buying'); setAccountSection('orders') }} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}>
+              <div key={o.id} onClick={() => { setOrderView(o.role === 'seller' ? 'selling' : 'buying'); go('/account/orders') }} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}>
                 <div>
                   <div style={{ fontSize: 14 }}>{o.title}</div>
                   <div style={{ fontSize: 12, color: '#888', textTransform: 'capitalize' }}>{o.role === 'seller' ? 'Sold' : 'Bought'} · {o.status}</div>
@@ -1117,7 +1471,7 @@ export default function App() {
           </div>
         )}
         {tab === 'account' && user && accountSection === 'dashboard' && (
-          <SellerDashboard stats={stats} myLots={myLots} onNav={(sec, view) => { if (view) setOrderView(view); setAccountSection(sec) }} onSell={() => setShowCreate(true)} onRelist={relistLot} onOpenLot={(id) => { const l = lots.find(x => x.id === id) || ended.find(x => x.id === id) || myLots.find(x => x.id === id); if (l) setSelected(l); else { setToast('Listing is no longer active'); setTimeout(() => setToast(''), 2000) } }} />
+          <SellerDashboard stats={stats} myLots={myLots} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={relistLot} onOpenLot={(id) => openLot(id)} />
         )}
         {tab === 'account' && user && accountSection === 'claims' && (
           <div style={{ marginBottom: 16 }}>
@@ -1148,7 +1502,7 @@ export default function App() {
               <div style={{ color: '#888', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
             )}
             {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).map(o => (
-              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); setAccountSection('claims') }} />
+              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} />
             ))}
           </div>
         )}
@@ -1157,7 +1511,7 @@ export default function App() {
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Favorites</div>
             {lots.filter(l => watch.includes(l.id)).length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No favorites yet</div>}
             {lots.filter(l => watch.includes(l.id)).map(l => (
-              <div key={l.id} onClick={() => setSelected(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
+              <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
                 <div style={{ fontSize: 13, color: '#888' }}>${(l.current_bid / 100).toFixed(2)}</div>
               </div>
@@ -1169,7 +1523,7 @@ export default function App() {
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Your bids</div>
             {myBids.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No bids yet</div>}
             {myBids.map(l => (
-              <div key={l.id} onClick={() => setSelected(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
+              <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
                 <div style={{ fontSize: 13, color: '#888' }}>Your bid: ${(l.my_bid / 100).toFixed(2)} · Current: ${(l.current_bid / 100).toFixed(2)}</div>
               </div>
@@ -1201,48 +1555,77 @@ export default function App() {
             <button onClick={() => setShowAuth(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '12px 24px', borderRadius: 10, fontSize: 14, fontWeight: 600 }}>Sign in</button>
           </div>
         )}
-        {tab === 'home' && filtered[0] && (
-          <div onClick={() => setSelected(filtered[0])} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
+        {tab === 'seller' && route.id && (
+          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} />
+        )}
+        {(tab === 'home') && (
+          <FilterBar filters={filters} total={lotsLoading && !lots.length ? undefined : lotTotal} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} />
+        )}
+        {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
+        {tab === 'home' && !filtersActive(filters) && browseLots[0] && (
+          <div onClick={() => openLot(browseLots[0])} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
             <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0 }}>
-              <img src={lotImageSrc(filtered[0].image_keys)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <img src={lotImageSrc(browseLots[0].image_keys)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             </div>
             <div style={{ padding: '20px 20px 20px 0', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
               <div style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 4 }}>FEATURED</div>
-              <div style={{ fontSize: 18, fontWeight: 700 }}>{filtered[0].title}</div>
-              <div style={{ fontSize: 24, fontWeight: 700, marginTop: 8 }}>${(filtered[0].current_bid / 100).toFixed(0)}</div>
-              {filtered[0].bid_count > 0 && <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>{filtered[0].bid_count} bids</div>}
+              <div style={{ fontSize: 18, fontWeight: 700 }}>{browseLots[0].title}</div>
+              <div style={{ fontSize: 24, fontWeight: 700, marginTop: 8 }}>${(browseLots[0].current_bid / 100).toFixed(0)}</div>
+              {browseLots[0].bid_count > 0 && <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>{browseLots[0].bid_count} bids</div>}
             </div>
           </div>
         )}
-        {filtered.length === 0 && tab === 'home' && (
+        {tab === 'home' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#888', padding: 40, fontSize: 14 }}>Loading listings…</div>}
+        {tab === 'home' && !lotsLoading && browseLots.length === 0 && (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#888' }}>
-            <div style={{ fontSize: 18, fontWeight: 600, color: '#333', marginBottom: 8 }}>No auctions yet</div>
-            <div style={{ marginBottom: 16 }}>Be the first to list something</div>
-            <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600 }}>List a lot</button>
+            <div style={{ fontSize: 18, fontWeight: 600, color: '#333', marginBottom: 8 }}>{filtersActive(filters) ? 'No items match your filters' : 'No listings yet'}</div>
+            <div style={{ marginBottom: 16 }}>{filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : 'Be the first to list something'}</div>
+            {filtersActive(filters)
+              ? <button onClick={() => applyFilters(DEFAULT_FILTERS)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Clear filters</button>
+              : <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>List a lot</button>}
           </div>
         )}
+        {tab === 'watchlist' && watchLots.length === 0 && (
+          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888', fontSize: 14 }}>Save items you like and they’ll show up here.</div>
+        )}
+        {(tab === 'home' || tab === 'watchlist') && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
             <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {col.map(lot => (
-                <LotCard key={lot.id} lot={lot} onClick={() => setSelected(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={relistLot} />
+                <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={relistLot} />
               ))}
             </div>
           ))}
         </div>
+        )}
+        {tab === 'home' && lotHasMore && (
+          <div ref={sentinelRef} style={{ textAlign: 'center', marginTop: 16 }}>
+            <button type="button" onClick={() => loadLots({ append: true })} disabled={lotsLoadingMore} style={{ padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lotsLoadingMore ? 'Loading…' : 'Load more'}</button>
+          </div>
+        )}
       </div>
 
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
         {['Home', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} onClick={() => i === 1 ? setShowCreate(true) : setTab(item.toLowerCase())} style={{ textAlign: 'center', color: (i !== 1 && tab === item.toLowerCase()) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
+          <div key={item} onClick={() => i === 1 ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: (i !== 1 && ((item === 'Home' && (tab === 'home' || tab === 'seller')) || (item === 'Watchlist' && tab === 'watchlist') || (item === 'Account' && tab === 'account'))) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
             <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '+', '♡', '👤'][i]}{item === 'Account' && unreadTotal > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal}</span>}</div>
             {item}
           </div>
         ))}
       </div>
 
-      {claimOrder && <ClaimModal order={claimOrder} onClose={() => setClaimOrder(null)} onDone={(c) => { setClaimOrder(null); setToast('Claim opened. The seller has been notified.'); setTimeout(() => setToast(''), 2500); setOpenClaimId(c.id); setAccountSection('claims'); claimsChanged() }} />}
-      <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onRelist={relistLot} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
+      {claimOrder && <ClaimModal order={claimOrder} onClose={() => setClaimOrder(null)} onDone={(c) => { setClaimOrder(null); setToast('Claim opened. The seller has been notified.'); setTimeout(() => setToast(''), 2500); setOpenClaimId(c.id); go('/account/claims'); claimsChanged() }} />}
+      {route.name === 'item' && itemError && !selected && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={closeLot}>
+          <div style={{ background: '#fff', borderRadius: 20, padding: 28, maxWidth: 360, width: '100%', textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Listing not found</div>
+            <div style={{ fontSize: 14, color: '#666', marginBottom: 16 }}>{itemError}</div>
+            <button onClick={closeLot} style={{ padding: '12px 20px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontWeight: 600, cursor: 'pointer' }}>Back to Lot-ly</button>
+          </div>
+        </div>
+      )}
+      <LotDetail lot={selected} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
       {toast && <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowAuth(false)}>
@@ -1274,10 +1657,13 @@ export default function App() {
           if (upData.key) keys.push(upData.key)
         }
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
-        await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }, body: JSON.stringify({ title, brand, description, category, condition, size, shipping, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents }) })
+        const created = await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }, body: JSON.stringify({ title, brand, description, category, condition, size, shipping, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents }) }).then(r => r.json())
         setShowCreate(false)
-        setToast('Lot listed')
-        setTimeout(() => location.reload(), 1000)
+        setToast(created.error || 'Lot listed')
+        setTimeout(() => setToast(''), 2000)
+        loadMyLots()
+        loadLots({ append: false })
+        if (created.id) openLot(created.id)
       }} />}
     </div>
   )

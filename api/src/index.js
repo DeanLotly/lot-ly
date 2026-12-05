@@ -112,6 +112,109 @@ const canRelistLot = async (env, lot) => {
 };
 
 
+
+const LOT_SELECT = `l.*, u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
+          (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count`;
+
+const b64urlEnc = (obj) => btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64urlDec = (str) => {
+  try {
+    const s = String(str).replace(/-/g, "+").replace(/_/g, "/");
+    const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+    return JSON.parse(atob(s + pad));
+  } catch {
+    return null;
+  }
+};
+const escapeLike = (s) => String(s).replace(/([\\%_])/g, "\\$1");
+
+const listLots = async (env, url) => {
+  const q = url.searchParams;
+  const status = q.get("status") || "active";
+  const category = (q.get("category") || "").trim();
+  const sellerId = (q.get("seller_id") || q.get("seller") || "").trim();
+  const condition = (q.get("condition") || "").trim();
+  const size = (q.get("size") || "").trim();
+  const brand = (q.get("brand") || "").trim();
+  let type = (q.get("type") || q.get("listing_type") || "").trim().toLowerCase();
+  if (type === "buy_now" || type === "buynow" || type === "buy-now") type = "fixed";
+  const text = (q.get("q") || q.get("query") || "").trim();
+  const requestedSort = (q.get("sort") || "newest").trim().toLowerCase();
+  const minPrice = q.get("min_price") != null && q.get("min_price") !== "" ? parseInt(q.get("min_price"), 10) : null;
+  const maxPrice = q.get("max_price") != null && q.get("max_price") !== "" ? parseInt(q.get("max_price"), 10) : null;
+  const limit = Math.min(60, Math.max(1, parseInt(q.get("limit") || "24", 10) || 24));
+  let page = Math.max(1, parseInt(q.get("page") || "1", 10) || 1);
+
+  const SORT = {
+    newest: { sql: "l.created_at DESC, l.id DESC", col: "created_at", dir: "desc" },
+    price_asc: { sql: "l.current_bid ASC, l.id ASC", col: "current_bid", dir: "asc" },
+    price_desc: { sql: "l.current_bid DESC, l.id DESC", col: "current_bid", dir: "desc" },
+    ending: { sql: "l.ends_at ASC, l.id ASC", col: "ends_at", dir: "asc" },
+    ending_soon: { sql: "l.ends_at ASC, l.id ASC", col: "ends_at", dir: "asc" },
+    views: { sql: "COALESCE(l.views, 0) DESC, l.id DESC", col: "views", dir: "desc" },
+    most_viewed: { sql: "COALESCE(l.views, 0) DESC, l.id DESC", col: "views", dir: "desc" },
+  };
+  const sortKey = SORT[requestedSort] ? requestedSort : "newest";
+  const sort = SORT[sortKey];
+
+  const where = ["l.status = ?"];
+  const binds = [status];
+  if (category && category !== "All") { where.push("l.category = ?"); binds.push(category); }
+  if (sellerId) { where.push("l.seller_id = ?"); binds.push(sellerId); }
+  if (condition) { where.push("LOWER(COALESCE(l.condition, '')) = LOWER(?)"); binds.push(condition); }
+  if (size) { where.push("LOWER(TRIM(COALESCE(l.size, ''))) = LOWER(?)"); binds.push(size); }
+  if (brand) { where.push("LOWER(COALESCE(l.brand, '')) LIKE LOWER(?) ESCAPE '\\'"); binds.push("%" + escapeLike(brand) + "%"); }
+  if (type === "fixed") where.push("l.listing_type = 'fixed'");
+  else if (type === "auction") where.push("(l.listing_type IS NULL OR l.listing_type != 'fixed')");
+  if (minPrice != null && !Number.isNaN(minPrice)) { where.push("l.current_bid >= ?"); binds.push(minPrice); }
+  if (maxPrice != null && !Number.isNaN(maxPrice)) { where.push("l.current_bid <= ?"); binds.push(maxPrice); }
+  if (text) {
+    const like = "%" + escapeLike(text) + "%";
+    where.push("(LOWER(l.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(l.description, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(l.brand, '')) LIKE LOWER(?) ESCAPE '\\')");
+    binds.push(like, like, like);
+  }
+
+  const baseWhere = where.join(" AND ");
+  const countRow = await env.DB.prepare(`SELECT COUNT(*) AS n FROM lots l WHERE ${baseWhere}`).bind(...binds).first();
+  const total = countRow?.n || 0;
+
+  let listWhere = baseWhere;
+  const listBinds = binds.slice();
+  const cursor = q.get("cursor") ? b64urlDec(q.get("cursor")) : null;
+  const useCursor = !!(cursor && cursor.id && cursor.k != null && cursor.sort === sortKey);
+  if (useCursor) {
+    if (sort.dir === "desc") listWhere += ` AND (l.${sort.col} < ? OR (l.${sort.col} = ? AND l.id < ?))`;
+    else listWhere += ` AND (l.${sort.col} > ? OR (l.${sort.col} = ? AND l.id > ?))`;
+    listBinds.push(cursor.k, cursor.k, cursor.id);
+  }
+  const offset = useCursor ? 0 : (page - 1) * limit;
+
+  const { results } = await env.DB.prepare(`
+    SELECT ${LOT_SELECT}
+    FROM lots l LEFT JOIN users u ON u.id = l.seller_id
+    WHERE ${listWhere}
+    ORDER BY ${sort.sql}
+    LIMIT ? OFFSET ?
+  `).bind(...listBinds, limit + 1, offset).all();
+
+  const extra = results.length > limit;
+  const lots = extra ? results.slice(0, limit) : results;
+  const last = lots[lots.length - 1];
+  const next_cursor = last && (useCursor ? extra : offset + lots.length < total)
+    ? b64urlEnc({ sort: sortKey, k: last[sort.col] ?? 0, id: last.id })
+    : null;
+  const has_more = useCursor ? extra : (offset + lots.length) < total;
+  return {
+    lots, total, limit,
+    page: useCursor ? null : page,
+    sort: sortKey,
+    next_cursor,
+    next_page: !useCursor && has_more ? page + 1 : null,
+    has_more,
+  };
+};
+
+
 export default {
   async scheduled(_event, env) {
     const now = Math.floor(Date.now() / 1000);
@@ -155,7 +258,7 @@ export default {
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots)/.test(path)) await runMaintenance(env, now);
+    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers)/.test(path)) await runMaintenance(env, now);
     if (path === "/api/register" && request.method === "POST") {
       try {
         const { email, password, name } = await request.json();
@@ -194,18 +297,37 @@ export default {
       return json({ user });
     }
     if (path === "/api/lots" && request.method === "GET") {
-      const status = url.searchParams.get("status") || "active";
-      const category = url.searchParams.get("category");
-      const where = category && category !== "All" ? "AND l.category = ?" : "";
-      const binds = category && category !== "All" ? [status, category] : [status];
-      const { results } = await env.DB.prepare(`
-        SELECT l.*, u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
-          (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count
+      try {
+        const result = await listLots(env, url);
+        return json(result);
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
+    if (path.match(/^\/api\/lots\/[^/]+$/) && request.method === "GET") {
+      const lotId = path.split("/")[3];
+      const lot = await env.DB.prepare(`
+        SELECT ${LOT_SELECT}
         FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-        WHERE l.status = ? ${where}
-        ORDER BY CASE WHEN l.listing_type = 'fixed' THEN 1 ELSE 0 END, l.ends_at DESC LIMIT 200
-      `).bind(...binds).all();
-      return json({ lots: results });
+        WHERE l.id = ?
+      `).bind(lotId).first();
+      if (!lot) return json({ error: "Listing not found" }, 404);
+      return json({ lot });
+    }
+    if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
+      const sellerId = decodeURIComponent(path.split("/")[3]);
+      const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at FROM users WHERE id = ?").bind(sellerId).first();
+      if (!seller) return json({ error: "Seller not found" }, 404);
+      const listUrl = new URL(url);
+      if (!listUrl.searchParams.get("seller_id") && !listUrl.searchParams.get("seller")) listUrl.searchParams.set("seller_id", sellerId);
+      if (!listUrl.searchParams.get("status")) listUrl.searchParams.set("status", "active");
+      try {
+        const result = await listLots(env, listUrl);
+        const counts = await env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(sellerId).first();
+        return json({ seller: { id: seller.id, name: seller.name || seller.username || "Seller", username: seller.username, is_demo: seller.is_demo, member_since: seller.created_at }, active_count: counts?.active || 0, sold_count: counts?.sold || 0, ...result });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
     }
     if (path === "/api/lots" && request.method === "POST") {
       try {
