@@ -5,7 +5,7 @@ import { lotMatchesFilters } from "./catalog.js";
 import { publicizeLots } from "./auction.js";
 
 export const FEED_CACHE_TTL = 60;
-export const FEED_POOL_LIMIT = 400;
+export const FEED_POOL_LIMIT = 150;
 export const FEED_LOOKBACK_DAYS = 30;
 export const MAX_PER_SELLER = 3;
 export const MAX_SAME_CATEGORY_RUN = 2;
