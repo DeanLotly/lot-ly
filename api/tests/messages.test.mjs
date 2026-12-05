@@ -97,3 +97,24 @@ test('archive and unarchive persist per user on a thread', async () => {
   await unarchiveThread(env, { userId: 'a', otherId: 'b', lotId: 'lot' })
   assert.equal(state.get(k).archived_at, null)
 })
+
+test('offer thread copy names a bundle when several items are in play', () => {
+  assert.equal(
+    offerThreadBody('sent', { amount: 4000, title: 'Green coat', itemCount: 3 }),
+    'Offered $40.00 on Green coat + 2 more.'
+  )
+  assert.equal(
+    offerThreadBody('accepted', { amount: 4000, itemCount: 2 }),
+    'Offer of $40.00 on a bundle of 2 items was accepted.'
+  )
+  assert.equal(
+    offerThreadBody('sent', { amount: 1200, title: 'Green coat' }),
+    'Offered $12.00 on Green coat.'
+  )
+})
+
+test('order thread copy mentions a bundle on placement', () => {
+  const text = orderThreadBody('placed', { status: 'awaiting_checkout', item_count: 3 })
+  assert.match(text, /bundle of 3 items/)
+  assert.match(text, /Complete checkout/)
+})

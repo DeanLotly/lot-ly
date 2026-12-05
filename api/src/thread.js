@@ -19,8 +19,11 @@ export function stateLotKey(lotId) {
   return lotId ? String(lotId) : "";
 }
 
-export function offerThreadBody(action, { amount, title, previousAmount } = {}) {
-  const item = title || "the listing";
+export function offerThreadBody(action, { amount, title, previousAmount, itemCount } = {}) {
+  const n = Number(itemCount) || 0;
+  const item = n > 1
+    ? (title ? `${title} + ${n - 1} more` : `a bundle of ${n} items`)
+    : (title || "the listing");
   const price = moneyText(amount);
   if (action === "sent") return `Offered ${price} on ${item}.`;
   if (action === "seller_sent") return `The seller offered ${price} on ${item}.`;
@@ -39,10 +42,12 @@ export function orderThreadBody(event, order = {}) {
   switch (event) {
     case "paid":
       return "Order paid. The seller can ship now.";
-    case "placed":
-      return order.status === "pending"
+    case "placed": {
+      const bundle = Number(order.item_count) > 1 ? ` This is a bundle of ${order.item_count} items.` : "";
+      return (order.status === "pending"
         ? "Order paid. The seller can ship now."
-        : "Order placed. Complete checkout so the seller can ship.";
+        : "Order placed. Complete checkout so the seller can ship.") + bundle;
+    }
     case "shipped":
       return tracking ? `The seller shipped this order (${tracking}).` : "The seller shipped this order.";
     case "delivered":
@@ -114,10 +119,10 @@ export async function setThreadArchived(env, { userId, otherId, lotId, archived,
 }
 
 export async function postOfferThreadMessage(env, now, {
-  action, offerId, lotId, lotTitle, amount, previousAmount, fromUser, toUser, id,
+  action, offerId, lotId, lotTitle, amount, previousAmount, fromUser, toUser, id, itemCount,
 }) {
   if (!fromUser || !toUser || !offerId) return null;
-  const body = offerThreadBody(action, { amount, title: lotTitle, previousAmount });
+  const body = offerThreadBody(action, { amount, title: lotTitle, previousAmount, itemCount });
   const mid = id || `msg_off_${action}_${offerId}`;
   try {
     await postThreadEvent(env, {
