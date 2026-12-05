@@ -143,10 +143,20 @@ export const ACCOUNT_LABELS = {
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites', recent: 'Recently viewed',
   addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', admin: 'Admin',
 }
+export const PAGE_MAX = 1240
+export function pageGutter(width) {
+  if (width >= 1024) return 24
+  if (width >= 768) return 16
+  return 12
+}
+export function pageShellStyle(gutter, extra) {
+  return { width: '100%', maxWidth: PAGE_MAX, marginLeft: 'auto', marginRight: 'auto', paddingLeft: gutter, paddingRight: gutter, boxSizing: 'border-box', minWidth: 0, ...(extra || {}) }
+}
 export function useMedia() {
   const read = () => {
     const w = typeof window === 'undefined' ? 400 : window.innerWidth
-    return { width: w, cols: w < 560 ? 2 : w < 900 ? 3 : 4, narrow: w < 560, phone: w < 768 }
+    const cols = w >= 1240 ? 5 : w >= 1024 ? 4 : w >= 768 ? 3 : 2
+    return { width: w, cols, gutter: pageGutter(w), narrow: w < 560, phone: w < 768 }
   }
   const [m, setM] = useState(read)
   useEffect(() => {
@@ -176,11 +186,62 @@ export function useLockBody(lock = true) {
   }, [lock])
 }
 
+export const CARD_ASPECT_MIN = 3 / 4
+export const CARD_ASPECT_MAX = 4 / 3
+export const CARD_ASPECT_FALLBACK = 4 / 5
+export const MASONRY_GAP = 10
+export const MASONRY_META = 114
+
+/** Width/height for a card photo box. Unknown ratios fall back to 4:5; extremes clamp to 3:4–4:3. */
+export function lotCardAspect(lot) {
+  const w = Number(lot && lot.image_width)
+  const h = Number(lot && lot.image_height)
+  if (!w || !h || w <= 0 || h <= 0) return CARD_ASPECT_FALLBACK
+  let r = w / h
+  if (r < CARD_ASPECT_MIN) r = CARD_ASPECT_MIN
+  if (r > CARD_ASPECT_MAX) r = CARD_ASPECT_MAX
+  return r
+}
+
+/** Shortest-column masonry. Ties go left so reading order stays left to right when heights match. */
+export function packMasonry(lots, colCount, { width, gutter } = {}) {
+  const n = Math.max(1, colCount || 2)
+  const cols = Array.from({ length: n }, () => [])
+  const heights = Array(n).fill(0)
+  const avail = Math.max(120, (Math.min(Number(width) || PAGE_MAX, PAGE_MAX) - 2 * (gutter || 12) - (n - 1) * MASONRY_GAP))
+  const colWidth = avail / n
+  for (const lot of lots || []) {
+    const photoH = colWidth / lotCardAspect(lot)
+    const h = photoH + MASONRY_META + MASONRY_GAP
+    let i = 0
+    for (let c = 1; c < n; c++) if (heights[c] < heights[i] - 0.5) i = c
+    cols[i].push(lot)
+    heights[i] += h
+  }
+  return cols
+}
+
+export function useLayoutMedia() {
+  const live = useMedia()
+  const skip = useRef(true)
+  const [layout, setLayout] = useState(live)
+  useEffect(() => {
+    if (skip.current) {
+      skip.current = false
+      setLayout(live)
+      return
+    }
+    const t = setTimeout(() => setLayout(live), 160)
+    return () => clearTimeout(t)
+  }, [live.width, live.cols, live.gutter, live.narrow, live.phone])
+  return layout
+}
+
 export function LotGrid({ cols, children }) {
   return (
-    <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}>
-      {cols.map((col, ci) => (
-        <div key={ci} style={{ flex: '1 1 0', minWidth: 0, maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ display: 'flex', gap: MASONRY_GAP, alignItems: 'flex-start', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}>
+      {(cols || []).map((col, ci) => (
+        <div key={ci} style={{ flex: '1 1 0', minWidth: 0, maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: MASONRY_GAP }}>
           {col.map(children)}
         </div>
       ))}
@@ -560,7 +621,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const [followBusy, setFollowBusy] = useState(false)
   const [bundleMode, setBundleMode] = useState(false)
   const [picked, setPicked] = useState([])
-  const { cols: colCount, narrow, phone } = useMedia()
+  const { cols: colCount, narrow, phone, width, gutter } = useLayoutMedia()
   useEffect(() => { setBundleMode(false); setPicked([]) }, [sellerId])
   useEffect(() => {
     if (bundleSeed && bundleSeed.sellerId === sellerId) {
@@ -599,8 +660,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       if (!d.error) setSeller(prev => prev ? { ...prev, following: !!d.following, follower_count: d.follower_count } : prev)
     } finally { setFollowBusy(false) }
   }
-  const cols = Array.from({ length: colCount }, () => [])
-  lots.forEach((lot, i) => cols[i % colCount].push(lot))
+  const cols = packMasonry(lots, colCount, { width, gutter })
   const isFixedActive = (l) => l.listing_type === 'fixed' && (l.status === 'active' || !l.status)
   const bundleEligible = lots.filter(isFixedActive)
   const canBundle = !!seller && !seller.is_demo && !seller.away && !(user && user.id === sellerId) && bundleEligible.length >= 2
@@ -977,8 +1037,8 @@ export function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage,
 export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, pick, priority }) {
   const imgSrc = lotImageSrc(lot.image_keys, 0, { w: 400 })
   return (
-    <div onClick={onClick} style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box' }}>
-      <div style={{ aspectRatio: '4 / 5', background: '#f0ebe6', position: 'relative', overflow: 'hidden' }}>
+    <div onClick={onClick} style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ aspectRatio: String(lotCardAspect(lot)), background: '#f0ebe6', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
         <img src={imgSrc} alt="" loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', maxWidth: '100%', display: 'block' }} />
         {lot.listing_type === 'fixed' && <div style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Fixed</div>}
         {lotImageList(lot.image_keys).length > 1 && <div style={{ position: 'absolute', bottom: 8, right: 8, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>📷 {lotImageList(lot.image_keys).length}</div>}
@@ -989,9 +1049,9 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
           {watched ? '♥' : '♡'}{Number(lot.favorite_count) > 0 ? <span style={{ fontSize: 10, marginLeft: 3, color: '#666' }}>{lot.favorite_count}</span> : null}
         </button>
       </div>
-      <div style={{ padding: '10px 10px 12px' }}>
-        <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{lot.title}</div>
-        <div style={{ fontSize: 11, color: '#888', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <div style={{ padding: '10px 10px 12px', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, minHeight: '2.6em', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{lot.title}</div>
+        <div style={{ fontSize: 11, color: '#888', marginTop: 3, minHeight: '1.2em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {[lot.brand, lot.size, lot.condition && lot.condition.replace(/-/g, ' ')].filter(Boolean).join(' · ')}
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, alignItems: 'flex-end', gap: 6, flexWrap: 'wrap' }}>

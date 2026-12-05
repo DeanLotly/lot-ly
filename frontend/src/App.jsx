@@ -6,11 +6,11 @@ import {
   API, authHeaders, getToken, apiFetch, apiJson, sessionListeners, clearStoredSession,
   navItemActive, CATS, lotImageSrc, lotImageList,
   LIMIT, DEFAULT_FILTERS, ACCOUNT_SECTIONS, ACCOUNT_LABELS,
-  useMedia, LotGrid, LotCard, LotRail, SearchBox,
+  LotGrid, LotCard, LotRail, SearchBox,
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
   parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, browsePath,
   FilterBar, SellerPage, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
-  groupOfferChains, useLockBody,
+  groupOfferChains, useLockBody, pageShellStyle, packMasonry, useLayoutMedia,
 } from './lib.jsx'
 
 const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m.HelpPages })))
@@ -839,13 +839,15 @@ export default function App() {
   }
 
   const browseLots = tab === 'watchlist' ? watchLots : lots
-  const { cols: colCount, narrow, phone } = useMedia()
-  const cols = Array.from({ length: colCount }, () => [])
-  if (tab === 'home' || tab === 'watchlist' || tab === 'following') browseLots.forEach((lot, i) => cols[i % colCount].push(lot))
+  const { cols: colCount, narrow, phone, gutter, width } = useLayoutMedia()
+  const cols = (tab === 'home' || tab === 'watchlist' || tab === 'following')
+    ? packMasonry(browseLots, colCount, { width, gutter })
+    : Array.from({ length: colCount }, () => [])
 
   return (
     <div style={{ fontFamily: 'system-ui', background: '#faf9f7', minHeight: '100vh', color: '#1a1a1a', overflowX: 'clip', maxWidth: '100%' }}>
-      <header style={{ background: '#0f0f0f', color: '#fff', padding: '16px 16px 14px', minHeight: phone ? 148 : 156 }}>
+      <header style={{ background: '#0f0f0f', color: '#fff', padding: '16px 0 14px', minHeight: phone ? 148 : 156 }}>
+        <div style={pageShellStyle(gutter)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
             <div onClick={() => go('/')} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer' }}>Lot-ly</div>
@@ -880,17 +882,21 @@ export default function App() {
           recent={recentSearches}
           onClearRecent={() => { writeJsonKey(RECENT_SEARCH_KEY, []); setRecentSearches([]); if (getToken()) apiFetch('/api/recent-searches', { method: 'DELETE', headers: authHeaders() }).catch(() => {}) }}
         />
+        </div>
       </header>
 
-      {tab === 'home' && <div style={{ background: '#0f0f0f', padding: '0 16px 16px', display: 'flex', gap: 20, overflowX: 'auto', maxWidth: '100%', WebkitOverflowScrolling: 'touch', minHeight: 48 }}>
+      {tab === 'home' && <div style={{ background: '#0f0f0f' }}>
+        <div style={pageShellStyle(gutter, { display: 'flex', gap: 20, overflowX: 'auto', paddingBottom: 16, WebkitOverflowScrolling: 'touch', minHeight: 48 })}>
         {CATS.map(c => (
-          <div key={c.id} onClick={() => applyFilters({ ...filters, category: c.id === 'All' ? '' : (c.slugs[0] || '') })} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none' }}>
+          <div key={c.id} onClick={() => applyFilters({ ...filters, category: c.id === 'All' ? '' : (c.slugs[0] || '') })} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none', flexShrink: 0 }}>
             {c.id}
           </div>
         ))}
+        </div>
       </div>}
 
-      <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: phone ? '16px 12px calc(88px + env(safe-area-inset-bottom, 0px))' : '16px 12px 40px' }}>
+      <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '16px 0 40px' }}>
+        <div style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
         {isInfoRoute(route.name) && <Suspense fallback={<Fallback />}><HelpPages page={route.name} onGo={go} /></Suspense>}
         {user && user.suspended && (
@@ -1065,7 +1071,7 @@ export default function App() {
             {recentLots.length === 0 ? (
               <div style={{ color: '#888', fontSize: 14, padding: '20px 0' }}>Listings you open will show up here.</div>
             ) : (
-              <LotGrid cols={(() => { const c = Array.from({ length: colCount }, () => []); recentLots.forEach((lot, i) => c[i % colCount].push(lot)); return c })()}>
+              <LotGrid cols={packMasonry(recentLots, colCount, { width, gutter })}>
                 {(lot) => (
                   <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={relistLot} />
                 )}
@@ -1168,7 +1174,7 @@ export default function App() {
                 </div>
               </div>
             )}
-            <LotGrid cols={Array.from({ length: colCount }, (_, ci) => Array.from({ length: 2 }, (_, i) => ({ id: 'sk-' + ci + '-' + i })))}>
+            <LotGrid cols={packMasonry(Array.from({ length: colCount * 2 }, (_, i) => ({ id: 'sk-' + i })), colCount, { width, gutter })}>
               {(item) => (
                 <div key={item.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, overflow: 'hidden' }}>
                   <div style={{ aspectRatio: '4 / 5', background: '#f0ebe6' }} />
@@ -1221,6 +1227,7 @@ export default function App() {
           </div>
         )}
         </Suspense>
+        </div>
       </div>
 
       {phone && <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
