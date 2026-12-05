@@ -1,0 +1,61 @@
+{
+  "destinationCity": "CEDAR RAPIDS",
+  "destinationState": "IA",
+  "destinationZIP": "52404",
+  "emailEnabled": "true",
+  "kahalaIndicator": "false",
+  "mailClass": "Priority Mail<SUP>&reg;</SUP>",
+  "mailType": "DM",
+  "originCity": "RICHMOND",
+  "originState": "VA",
+  "originZIP": "23227",
+  "proofOfDeliveryEnabled": "false",
+  "restoreEnabled": "false",
+  "services": "USPS Tracking<SUP>&#174;</SUP>",
+  "serviceTypeCode": "14",
+  "trackingNumber": "9400111899223196426611",
+  "status": "Notice Left (No Secure Location Available)",
+  "statusCategory": "Alert",
+  "statusSummary": "The carrier left a notice because a secure location was not available.",
+  "trackingEvents": [
+    {
+      "eventType": "USPS in possession of item",
+      "eventTimestamp": "2023-08-02T07:31:00Z",
+      "eventCountry": null,
+      "eventCity": "RICHMOND",
+      "eventState": "VA",
+      "eventZIP": "23227",
+      "firm": null,
+      "name": null,
+      "authorizedAgent": "false",
+      "eventCode": "03",
+      "additionalProp": null
+    },
+    {
+      "eventType": "Arrived at USPS Regional Facility",
+      "eventTimestamp": "2023-08-03T14:10:00Z",
+      "eventCountry": null,
+      "eventCity": "DES MOINES",
+      "eventState": "IA",
+      "eventZIP": "50395",
+      "firm": null,
+      "name": null,
+      "authorizedAgent": "false",
+      "eventCode": "A1",
+      "additionalProp": null
+    },
+    {
+      "eventType": "Exception, notice left",
+      "eventTimestamp": "2023-08-04T11:00:00Z",
+      "eventCountry": null,
+      "eventCity": "CEDAR RAPIDS",
+      "eventState": "IA",
+      "eventZIP": "52404",
+      "firm": null,
+      "name": null,
+      "authorizedAgent": "false",
+      "eventCode": "29",
+      "additionalProp": null
+    }
+  ]
+}
