@@ -4,6 +4,7 @@ import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, Emai
 import { SiteFooter } from './SiteFooter.jsx'
 import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSections, EmptyState, AwningStripe, useHearthCounts, usePastTiles } from './HearthHome.jsx'
 import { PAGE_META, isInfoRoute } from './page-meta.js'
+import { helpStaticMeta } from '../../shared/help.js'
 import {
   API, authHeaders, getToken, apiFetch, apiJson, sessionListeners, clearStoredSession,
   navItemActive, CATS, lotImageSrc, lotImageList,
@@ -18,6 +19,7 @@ import {
 } from './lib.jsx'
 
 const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m.HelpPages })))
+const SupportInbox = lazy(() => import('./SupportInbox.jsx').then((m) => ({ default: m.SupportInbox })))
 const CreateModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CreateModal })))
 const CheckoutModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CheckoutModal })))
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
@@ -38,7 +40,25 @@ const ClaimList = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: 
 const ClaimDetail = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimDetail })))
 const Fallback = () => <div style={{ padding: 24, color: '#888', fontSize: 14 }}>Loading…</div>
 
-export default function App() {
+export default 
+function readLotBoot() {
+  if (typeof document === 'undefined') return null
+  const el = document.getElementById('lot-boot')
+  if (!el || !el.textContent) return null
+  try {
+    const data = JSON.parse(el.textContent)
+    if (!data || !data.lot) return null
+    const path = (window.location.pathname || '').replace(/\/+$/, '') || '/'
+    if (!path.startsWith('/item/')) return null
+    const id = path.slice('/item/'.length)
+    if (!id || !matchesItemParam(data.lot, id)) return null
+    return data
+  } catch {
+    return null
+  }
+}
+
+function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
   const [myLots, setMyLots] = useState([])
@@ -58,7 +78,7 @@ export default function App() {
   const [claimOrder, setClaimOrder] = useState(null)
   const [adminClaims, setAdminClaims] = useState([])
   const [stats, setStats] = useState(null)
-  const [selected, setSelected] = useState(null)
+  const [selected, setSelected] = useState(() => (readLotBoot() && readLotBoot().lot) || null)
   const [similarLots, setSimilarLots] = useState([])
   const [moreFromSeller, setMoreFromSeller] = useState([])
   const [recentLots, setRecentLots] = useState(() => loadLocalRecentLots())
@@ -88,7 +108,6 @@ export default function App() {
   const [filters, setFilters] = useState(() => filtersFromSearch(window.location.search))
   const [searchInput, setSearchInput] = useState(() => filtersFromSearch(window.location.search).q || '')
   const [lotTotal, setLotTotal] = useState(0)
-  const hearthCounts = useHearthCounts(lotTotal)
   const [lotHasMore, setLotHasMore] = useState(false)
   const [lotCursor, setLotCursor] = useState(null)
   const lotCursorRef = useRef(null)
@@ -99,6 +118,7 @@ export default function App() {
   const lotSeq = useRef(0)
   const route = parsePath(loc.split('?')[0] || '/', loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
   const tab = (route.name === 'search' || route.name === 'category') ? 'home' : (route.name === 'shop' ? 'seller' : route.name)
+  const hearthCounts = useHearthCounts(lotTotal, tab === 'item' || tab === 'seller')
   const accountSection = route.name === 'account' ? route.section : 'overview'
   const cat = (CATS.find(c => (c.slugs || [])[0] === filters.category) || {}).id || (filters.category ? filters.category : 'All')
   const showTiles = tab === 'home' && !filtersActive(filters)
@@ -364,7 +384,10 @@ export default function App() {
     try { seen = JSON.parse(sessionStorage.getItem('lotly-viewed') || '[]') } catch {}
     if (seen.includes(selected.id)) return
     sessionStorage.setItem('lotly-viewed', JSON.stringify([...seen, selected.id]))
-    apiFetch('/api/lots/' + selected.id + '/view', { method: 'POST', headers: authHeaders() }).catch(() => {})
+    const t = window.setTimeout(() => {
+      apiFetch('/api/lots/' + selected.id + '/view', { method: 'POST', headers: authHeaders() }).catch(() => {})
+    }, 2500)
+    return () => window.clearTimeout(t)
   }, [selected && selected.id])
 
   useEffect(() => {
@@ -671,9 +694,10 @@ export default function App() {
       .then(d => {
         if (d.lot) {
           setSelected(d.bid_history ? { ...d.lot, bid_history: d.bid_history } : d.lot)
-          setSimilarLots(d.similar || [])
-          setMoreFromSeller(d.more_from_seller || [])
           setLikerOffer(d.liker_offer || null)
+          const rails = () => { setSimilarLots(d.similar || []); setMoreFromSeller(d.more_from_seller || []) }
+          if (typeof requestIdleCallback === 'function') requestIdleCallback(rails, { timeout: 1500 })
+          else setTimeout(rails, 800)
         } else { setSelected(null); setSimilarLots([]); setMoreFromSeller([]); setLikerOffer(null); setItemError(d.error || 'Listing not found') }
       })
       .catch(() => { setItemError('Could not load listing') })
@@ -737,6 +761,12 @@ export default function App() {
       title = (filters.q ? ('“' + filters.q + '” · ') : '') + 'Search | Lot-ly'
       desc = filters.q ? ('Search results for “' + filters.q + '” on Lot-ly, a secondhand marketplace.') : PAGE_META.search.description
       path = '/search' + (loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
+    } else if (route.name === 'help') {
+      const pagePath = (loc.split('?')[0] || '/help')
+      const meta = helpStaticMeta(pagePath)
+      title = (meta && meta.title) || 'Lot-ly Help Center'
+      desc = (meta && meta.description) || PAGE_META.help.description
+      path = (meta && meta.path) || pagePath
     } else if (PAGE_META[route.name]) {
       title = PAGE_META[route.name].title
       desc = PAGE_META[route.name].description
@@ -1112,7 +1142,7 @@ export default function App() {
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
         <div className="page-main">
-        {isInfoRoute(route.name) && <Suspense fallback={<Fallback />}><HelpPages page={route.name} onGo={go} /></Suspense>}
+        {isInfoRoute(route.name) && <Suspense fallback={<Fallback />}><HelpPages page={route.name} path={(loc.split('?')[0] || '/')} onGo={go} user={user} /></Suspense>}
         {user && !!user.suspended && (
           <div style={{ margin: '0 0 12px', padding: '12px 14px', background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
             This account is suspended{user.suspend_reason ? ': ' + user.suspend_reason : '.'}
@@ -1350,6 +1380,7 @@ export default function App() {
         )}
         {tab === 'account' && user && accountSection === 'email' && <EmailSettings user={user} api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
         {tab === 'account' && user && accountSection === 'security' && <SecuritySettings api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} onLoggedOut={logout} />}
+        {tab === 'account' && user && accountSection === 'support' && <Suspense fallback={<Fallback />}><SupportInbox user={user} ticketId={route.ticketId} onGo={go} /></Suspense>}
         {tab === 'account' && !user && (
           <EmptyState
             title="Your stall is just a sign-in away"

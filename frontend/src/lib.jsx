@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, usesMaterial, CATALOG_BRANDS, splitFilter, joinFilter, normalizeCondition } from './catalog.js'
 import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unavailableCopy, isUnavailableLot, matchesItemParam } from '../../shared/seo.js'
 import { memberSinceLabel } from '../../shared/shop.js'
+import { BIDDING_HELP, BUYER_PROTECTION_HELP, FEE_HELP, parseHelpPath } from '../../shared/help.js'
 
 export const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 export function authHeaders(json) {
@@ -140,11 +141,11 @@ export function AwayNotice({ until, own }) {
 
 export const LIMIT = 24
 export const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', color: '', material: '', type: '', sort: 'newest' }
-export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'settings', 'notifications', 'email', 'security', 'admin']
+export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'settings', 'notifications', 'email', 'security', 'support', 'admin']
 export const ACCOUNT_LABELS = {
   overview: 'Overview', wallet: 'Wallet', dashboard: 'Dashboard', listings: 'My listings', orders: 'Orders', returns: 'Returns', claims: 'Claims',
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites', following: 'Following', recent: 'Recently viewed',
-  addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', admin: 'Admin',
+  addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', support: 'Support', admin: 'Admin',
 }
 export const PAGE_MAX = 1240
 export function pageGutter(width) {
@@ -467,13 +468,16 @@ export function parsePath(pathname, search) {
     const parts = path === '/account' ? ['overview'] : path.slice('/account/'.length).split('/').filter(Boolean)
     const section = ACCOUNT_SECTIONS.includes(parts[0]) ? parts[0] : 'overview'
     const convId = section === 'messages' && parts[1] ? decodeURIComponent(parts.slice(1).join('/')) : null
-    return { name: 'account', section, convId }
+    const ticketId = section === 'support' && parts[1] ? parts[1] : null
+    return { name: 'account', section, convId, ticketId }
   }
   if (path === '/search') return { name: 'search' }
   if (path === '/reset-password') return { name: 'reset-password', token: new URLSearchParams(search || '').get('token') || '' }
   if (path === '/verify-email') return { name: 'verify-email', token: new URLSearchParams(search || '').get('token') || '' }
   if (path === '/unsubscribe') { const q = new URLSearchParams(search || ''); return { name: 'unsubscribe', u: q.get('u') || '', t: q.get('t') || 'all', s: q.get('s') || '' } }
-  if (path === '/help' || path === '/buyer-protection' || path === '/terms' || path === '/privacy') return { name: path.slice(1) }
+  if (path === '/terms' || path === '/privacy') return { name: path.slice(1) }
+  const help = parseHelpPath(path)
+  if (help) return help
   return { name: 'home' }
 }
 
@@ -1287,7 +1291,8 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
   const list = lotImageList(lot.image_keys)
   const prev = () => setIdx(i => (i - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1))
   const next = () => setIdx(i => (i + 1) % Math.max(list.length, 1))
-  const imgSrc = list.length > 0 ? lotImageSrc(lot.image_keys, idx) : PLACEHOLDERS[0]
+  const heroW = 800
+  const imgSrc = list.length > 0 ? lotImageSrc(lot.image_keys, idx, { w: idx === 0 ? heroW : 1200 }) : lotImageSrc('', 0, { w: heroW })
   const ship = shippingInfo(lot)
   const pretty = (v) => String(v || '').replace(/-/g, ' ')
   const detailRows = [
@@ -1312,7 +1317,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
         touchX.current = null
         if (Math.abs(dx) > 40) { if (dx < 0) next(); else prev() }
       }}>
-      <img src={imgSrc} alt={lot.title || ''} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      <img src={imgSrc} alt={lot.title || ''} width={800} height={800} fetchPriority={idx === 0 ? 'high' : 'low'} loading={idx === 0 ? 'eager' : 'lazy'} decoding={idx === 0 ? 'async' : 'async'} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
       <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
       <button onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
@@ -1403,7 +1408,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
       <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee (5% + $0.70)</span><span>{money(Math.round(lot.current_bid * 0.05) + 70)}</span></div>
       <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Shipping</span><span>{ship.type === 'pickup' ? 'Pickup' : ship.cents ? money(ship.cents) : 'Free'}</span></div>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#111', borderTop: '1px solid #cfe9db', marginTop: 4, paddingTop: 4 }}><span>You pay</span><span>{money(lot.current_bid + Math.round(lot.current_bid * 0.05) + 70 + ship.cents)}</span></div>
-      <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>{ship.type === 'pickup' ? 'No shipping address is needed for local pickup. ' : "You'll confirm a shipping address at checkout. "}The seller is only paid once you confirm your item arrived. If it doesn't arrive, or isn't as described, open a claim within 2 days of delivery for a full refund. <a href="/buyer-protection" style={{ color: '#1b6b45' }}>How Buyer Protection works</a></div>
+      <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>{ship.type === 'pickup' ? 'No shipping address is needed for local pickup. ' : "You'll confirm a shipping address at checkout. "}The seller is only paid once you confirm your item arrived. If it doesn't arrive, or isn't as described, open a claim within 2 days of delivery for a full refund. <a href={BUYER_PROTECTION_HELP} style={{ color: '#1b6b45' }}>How Buyer Protection works</a> · <a href={FEE_HELP} style={{ color: '#1b6b45' }}>Fees</a></div>
     </div>
   ) : (lot.listing_type !== 'fixed' && !lot.seller_is_demo ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 10 }}>🛡 Buyer Protection applies to every order</div> : null)
 
@@ -1499,6 +1504,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
           <div style={{ fontSize: 12, color: '#5C4A3A', marginBottom: 6 }}>
             Enter your maximum. We'll bid the minimum needed, up to that amount. Min bid {money(item.min_bid || item.current_bid)}.
             {item.my_max ? ' Your max: ' + money(item.my_max) + '.' : ''}
+            {' '}<a href={BIDDING_HELP} style={{ color: '#5C4A3A' }}>How bidding works</a>
           </div>
           <div className="bid-quick" style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
             {[0, 1, 2].map((n) => {
@@ -1719,6 +1725,7 @@ export const NOTIF_PREF_LABELS = {
   return_received: 'Returns received',
   return_refunded: 'Return refunds',
   return_escalated: 'Returns escalated',
+  support_reply: 'Support replies',
 }
 
 export function NotificationList({ items, loaded, onOpen, empty = 'No notifications yet' }) {

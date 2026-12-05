@@ -278,16 +278,17 @@ export function collectHearthSections(lots) {
   return { ending, listed, under, spotlight }
 }
 
-export function useHearthCounts(listedCount) {
+export function useHearthCounts(listedCount, skip) {
   const [auctionCount, setAuctionCount] = useState(null)
   useEffect(() => {
+    if (skip) { setAuctionCount(null); return }
     let dead = false
     apiFetch('/api/lots?type=auction&limit=1')
       .then((r) => r.json())
       .then((d) => { if (!dead) setAuctionCount(d && typeof d.total === 'number' ? d.total : (d && d.lots && d.lots.length) || 0) })
       .catch(() => { if (!dead) setAuctionCount(null) })
     return () => { dead = true }
-  }, [])
+  }, [skip])
   return { listedCount, auctionCount }
 }
 
