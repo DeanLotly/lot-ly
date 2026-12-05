@@ -169,7 +169,14 @@ test('seller insights: sold-price chart, price above market nudge, lower-to, sal
   match(await card.locator('caption').innerText(), /7 days/)
   match(await card.locator('tfoot').innerText(), /All sales\s+5/)
   const nudgeCard = sp.locator('section[aria-labelledby="price-nudges-h"]')
-  await nudgeCard.waitFor({ state: 'visible', timeout: 20000 })
+  // The comparable pools are reused for up to 30 s inside each worker instance (and there are several), so a pool read
+  // that happened just before this run's sales can lag; reload until it catches up.
+  for (let i = 0; ; i++) {
+    if (await nudgeCard.waitFor({ state: 'visible', timeout: i ? 12000 : 8000 }).then(() => true, () => false)) break
+    if (i >= 4) throw new Error('price nudge never appeared on the dashboard')
+    await sp.waitForTimeout(8000)
+    await goto(sp, t.base, '/account/dashboard')
+  }
   await nudgeCard.getByRole('region', { name: new RegExp('^Price above market: ' + word) }).waitFor({ state: 'visible' })
   await card.evaluate((e) => e.scrollIntoView({ block: 'center' }))
   if (sh) await sp.locator('.sales-breakdown').screenshot({ path: sh + `/sales-breakdown-${t.project}.png` })

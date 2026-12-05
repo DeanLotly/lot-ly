@@ -8,7 +8,7 @@
 import { priceNudge, shapeBreakdown, parseRangeDays } from "../../shared/insights.js";
 import { cachedSoldPool, cachedActivePool, marketFromPools } from "./pricing.js";
 
-const MEMO_MS = 60_000;
+const MEMO_MS = 30_000;
 const memo = new Map();
 const memoGet = (key, bypass) => {
   const hit = memo.get(key);

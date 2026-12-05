@@ -38,7 +38,7 @@ export const loadActivePool = async (env, { category = "", showDemo = true, limi
 };
 
 // Feature 40: the active-listing pool is shared by every seller's nudge, so it is reused briefly inside the isolate.
-const POOL_MEMO_MS = 60_000;
+const POOL_MEMO_MS = 30_000;
 const poolMemo = new Map();
 export const _resetPoolMemo = () => poolMemo.clear();
 const memoPool = async (key, bypass, load) => {

@@ -192,7 +192,7 @@ test("priceNudgesFor: only my active fixed-price listings, biggest overshoot fir
   assert.equal((await priceNudgesFor(env, "b1", {})).nudges.length, 0);
 });
 
-test("priceNudgesFor is reused for a minute and dropped when the seller changes a price", async () => {
+test("priceNudgesFor is reused briefly and dropped when the seller changes a price", async () => {
   const { raw, env, lot, sell } = setup();
   [2000, 2400, 2600, 3000, 2800].forEach((p, i) => sell(lot({ title: "Levi 501 jeans", seller: "s2" }), p, NOW - 1000 * (i + 1), { seller: "s2" }));
   const mine = lot({ title: "Levi 501 jeans", price: 9000 });
