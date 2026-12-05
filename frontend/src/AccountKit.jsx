@@ -15,6 +15,7 @@ import {
   miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig, PriceNudgeCard
 } from './lib.jsx'
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
+import { StockEditor, initialStock } from './Variations.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
 export function RelistModal({ lot, onClose, onConfirm }) {
@@ -323,13 +324,15 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
     try { alts = lot.image_alts ? (Array.isArray(lot.image_alts) ? lot.image_alts : JSON.parse(lot.image_alts)) : [] } catch { alts = [] }
     return lotImageList(lot.image_keys).map((k, i) => ({ id: 'k' + i + k, key: k, url: lotImageSrc(k), alt: alts[i] || '' }))
   })
+  // Feature 41: quantity and variations (buy now only).
+  const [stock, setStock] = useState(() => initialStock(lot, photos))
   const [uploading, setUploading] = useState(false)
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
     setFormErr('')
     setFormHelp('')
-    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock: listingType === 'fixed' ? stock : null, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
     setUploading(false)
     if (result && result.error) {
       setFormErr(result.error)
@@ -471,6 +474,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           {listingType === 'fixed' && (
             <input type="number" step="0.01" min="0" placeholder="Minimum offer (optional)" value={minOffer} onChange={e => setMinOffer(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           )}
+          {listingType === 'fixed' && <StockEditor value={stock} onChange={setStock} photos={photos} basePrice={Math.round(parseFloat(bid) * 100) || 0} />}
           {listingType === 'auction' && (() => {
             const startC = Math.round(parseFloat(bid) * 100) || 0
             const minC = Math.ceil(startC * 1.3 - 1e-9)
@@ -1031,7 +1035,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
   return (
     <div style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 10, border: '1px solid #eee' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
-        <div style={{ fontSize: 14, fontWeight: 600 }}>{order.title}</div>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>{order.title}{order.line_label ? <div className="order-line" style={{ fontSize: 12, fontWeight: 500, color: '#5C4A3A', marginTop: 2 }}>{order.line_label}</div> : null}</div>
         <div style={{ fontSize: 14, fontWeight: 600, color: isSeller ? '#2a7' : '#111' }}>${((isSeller ? order.amount : order.total) / 100).toFixed(2)}</div>
       </div>
       <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>
@@ -1042,7 +1046,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           {order.items.map(it => (
             <div key={it.lot_id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0' }}>
               <img src={lotThumb(it.image_keys)} alt="" style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
-              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</span>
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}{it.variant_label ? ' · ' + it.variant_label : ''}{it.quantity > 1 ? ' × ' + it.quantity : ''}</span>
               <span>{money(it.price)}</span>
             </div>
           ))}
@@ -1251,7 +1255,7 @@ export function AddressFields({ value, onChange }) {
   )
 }
 
-export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
+export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onClose, onDone }) {
   useLockBody()
   const modalRef = useRef(null)
   useFocusTrap(true, modalRef, { onEscape: onClose })
@@ -1264,9 +1268,11 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
   const load = async () => {
     let res
     if (bundle) {
-      res = await apiFetch('/api/bundles/quote', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_ids: bundle.lotIds, seller_id: bundle.sellerId }) })
+      res = await apiFetch('/api/bundles/quote', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_ids: bundle.lotIds, seller_id: bundle.sellerId, variants: bundle.variants || undefined }) })
     } else {
-      const qs = orderId ? ('order_id=' + encodeURIComponent(orderId)) : ('lot_id=' + encodeURIComponent(lotId))
+      let qs = orderId ? ('order_id=' + encodeURIComponent(orderId)) : ('lot_id=' + encodeURIComponent(lotId))
+      if (!orderId && variantId) qs += '&variant_id=' + encodeURIComponent(variantId)
+      if (!orderId && quantity > 1) qs += '&quantity=' + encodeURIComponent(quantity)
       res = await apiFetch('/api/checkout?' + qs, { headers: authHeaders() })
     }
     const d = await res.json()
@@ -1278,14 +1284,14 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
       setAddr({ name: def.name, line1: def.line1, line2: def.line2 || '', city: def.city, state: def.state, zip: def.zip, country: def.country || 'US' })
     }
   }
-  useEffect(() => { load().catch(() => setError('Could not load checkout')) }, [lotId, orderId, bundle && bundle.lotIds.join(',')])
+  useEffect(() => { load().catch(() => setError('Could not load checkout')) }, [lotId, orderId, variantId, quantity, bundle && bundle.lotIds.join(',')])
   const submit = async () => {
     setBusy(true); setError('')
     const pickup = quote && quote.shipping_type === 'pickup'
     const body = { save_address: pickup ? false : saveAddress }
     if (orderId) body.order_id = orderId
-    else if (bundle) { body.lot_ids = bundle.lotIds; body.seller_id = bundle.sellerId }
-    else body.lot_id = lotId
+    else if (bundle) { body.lot_ids = bundle.lotIds; body.seller_id = bundle.sellerId; if (bundle.variants) body.variants = bundle.variants }
+    else { body.lot_id = lotId; if (variantId) body.variant_id = variantId; if (quantity > 1) body.quantity = quantity }
     if (!pickup) {
       if (addressId) body.address_id = addressId
       else body.address = addr
@@ -1321,7 +1327,7 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
                   {quote.items.map(it => (
                     <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 0', borderTop: '1px solid #f3f3f3' }}>
                       <img src={lotThumb(it.image_keys)} alt={lotPhotoAlt(it, 0)} style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
-                      <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
+                      <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}{it.variant_label ? <span style={{ color: '#5C4A3A' }}> · {it.variant_label}</span> : null}</div>
                       <div style={{ fontSize: 13 }}>{money(it.price)}</div>
                     </div>
                   ))}
@@ -1330,6 +1336,11 @@ export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
             ) : (
               <>
                 <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>{quote.lot && quote.lot.title}</div>
+                {(quote.variant_label || quote.quantity > 1) ? (
+                  <div className="checkout-line" style={{ fontSize: 13, color: '#2A1C12', marginBottom: 4 }}>
+                    {quote.variant_label || ''}{quote.variant_label && quote.quantity > 1 ? ' · ' : ''}{quote.quantity > 1 ? `Quantity ${quote.quantity} × ${money(quote.unit_price)}` : ''}
+                  </div>
+                ) : null}
                 <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>{quote.lot && quote.lot.seller_name ? ('Sold by ' + quote.lot.seller_name) : ''}</div>
               </>
             )}
@@ -1483,11 +1494,12 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
     <div className="msg-offer">
       <div className="msg-offer-label">{offer && offer.is_bundle ? 'Bundle offer' : 'Offer'}</div>
       <div className="msg-offer-amt">{offer ? money(offer.amount) : ''}</div>
+      {offer && !offer.is_bundle && offer.variant_label ? <div className="msg-offer-variant" style={{ fontSize: 12, color: '#5C4A3A' }}>{offer.variant_label}</div> : null}
       {offer && offer.items && offer.items.length > 1 ? (
         <div className="msg-offer-items" style={{ margin: '6px 0 8px', fontSize: 12, lineHeight: 1.4 }}>
           {offer.items.map((it) => (
             <div key={it.lot_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</span>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}{it.variant_label ? ' · ' + it.variant_label : ''}</span>
               <span style={{ flexShrink: 0 }}>{money(it.price)}</span>
             </div>
           ))}
@@ -1724,6 +1736,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="msg-item-title">{bundleTitle}</div>
             <div className="msg-item-meta"><b>{money((order && (order.amount || order.total)) || lot.current_bid)}</b> · {bundleItems.length > 1 ? 'Bundle · ' : ''}{statusLabel}</div>
+            {order && order.line_label && bundleItems.length <= 1 ? <div className="msg-item-line" style={{ fontSize: 12, color: '#5C4A3A', marginTop: 2 }}>{order.line_label}</div> : null}
             {bundleItems.length > 1 ? (
               <div style={{ fontSize: 11, color: '#8A7460', marginTop: 4 }}>
                 {bundleItems.map((it) => (
@@ -1930,7 +1943,7 @@ export function OfferChainCard({ chain, user, onRespond }) {
   return (
     <div style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-        <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.is_bundle && latest.item_count > 1 ? ((latest.title || 'Bundle') + ' + ' + (latest.item_count - 1) + ' more') : latest.title}</div>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.is_bundle && latest.item_count > 1 ? ((latest.title || 'Bundle') + ' + ' + (latest.item_count - 1) + ' more') : latest.title}{!latest.is_bundle && latest.variant_label ? <div className="offer-variant" style={{ fontSize: 12, fontWeight: 500, color: '#5C4A3A' }}>{latest.variant_label}</div> : null}</div>
         <div style={{ fontSize: 12, color: statusColor[latest.status] || '#6b6b6b', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.auto_action ? ' automatically' : ''}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
       </div>
       {latest.list_price ? <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{latest.is_bundle ? 'Bundled price' : 'List price'} {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
@@ -2350,6 +2363,32 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
           </div>
         ))}
       </div>
+      {stats.stock && ((stats.stock.listings || []).length > 0 || (stats.stock.recent || []).length > 0) && (
+        <section className="stock-panel" aria-labelledby="stock-panel-h" style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+          <h2 id="stock-panel-h" style={{ fontSize: 13, fontWeight: 600, margin: '0 0 8px' }}>Stock</h2>
+          {(stats.stock.listings || []).map(l => (
+            <div key={l.id} className="stock-row" onClick={() => onOpenLot(l.id)} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3', cursor: 'pointer' }}>
+              <img src={lotThumb(l.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title}</div>
+                <div style={{ fontSize: 11, color: '#6b5d50' }}>{l.variant_dims && l.variant_dims.length ? 'Options: ' + l.variant_dims.join(' & ') : 'Multiple quantity'}</div>
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: l.sold_out || l.quantity <= 2 ? '#7A3B16' : '#1C4A32', whiteSpace: 'nowrap' }}>{l.sold_out ? 'Sold out' : l.quantity + ' left'}</div>
+            </div>
+          ))}
+          {(stats.stock.recent || []).length > 0 && (
+            <>
+              <h3 style={{ fontSize: 12, fontWeight: 600, color: '#5C4A3A', margin: '10px 0 4px' }}>Latest sales from stock</h3>
+              {stats.stock.recent.map(r => (
+                <div key={r.order_id + r.lot_id} className="stock-sale" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, padding: '4px 0', borderTop: '1px solid #f3f3f3' }}>
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}{r.line_label ? <span style={{ color: '#5C4A3A' }}> · {r.line_label}</span> : null}</span>
+                  <span style={{ fontWeight: 600, flexShrink: 0 }}>{money(r.price)}</span>
+                </div>
+              ))}
+            </>
+          )}
+        </section>
+      )}
       {myLots && myLots.some(l => l.can_relist) && (
         <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Relist ended or refunded items</div>

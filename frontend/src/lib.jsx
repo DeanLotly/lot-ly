@@ -6,6 +6,8 @@ import { memberSinceLabel } from '../../shared/shop.js'
 import { BIDDING_HELP, BUYER_PROTECTION_HELP, FEE_HELP, parseHelpPath } from '../../shared/help.js'
 import { lotPhotoAlt, groupNotifications } from '../../shared/notify-prefs.js'
 import { buildChart, shortDate } from '../../shared/insights.js'
+import { findVariant, unitPriceOf } from '../../shared/variants.js'
+import { VariantPicker, QuantitySelect } from './Variations.jsx'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -1358,6 +1360,10 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const [likerAmt, setLikerAmt] = useState('')
   const [likerHours, setLikerHours] = useState(48)
   const [likerBusy, setLikerBusy] = useState(false)
+  // Feature 41: chosen variant and quantity.
+  const [picked, setPicked] = useState([])
+  const [buyQty, setBuyQty] = useState(1)
+  const [pickErr, setPickErr] = useState('')
   const touchX = useRef(null)
   const { narrow, width } = useMedia()
   const desktop = width >= 900
@@ -1367,7 +1373,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   useFocusTrap(!!lot, overlayRef, { onEscape: onClose })
   const [liveLot, setLiveLot] = useState(null)
   const [bidHistory, setBidHistory] = useState([])
-  useEffect(() => { setIdx(0); setLiveLot(null); setBidHistory([]); setAmount('') }, [lot && lot.id])
+  useEffect(() => { setIdx(0); setLiveLot(null); setBidHistory([]); setAmount(''); setPicked([]); setBuyQty(1); setPickErr('') }, [lot && lot.id])
   useEffect(() => {
     const el = typeof document !== 'undefined' ? document.getElementById('item-boot-photo') : null
     if (!el) return
@@ -1457,6 +1463,26 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const item = (liveLot && liveLot.id === lot.id) ? { ...lot, ...liveLot } : lot
   const active = item.status === 'active' || !item.status
   const list = lotImageList(lot.image_keys)
+  // Feature 41: stocked listings (quantity / variations).
+  const vDims = item.listing_type === 'fixed' && Array.isArray(item.variant_dims) && item.variant_dims.length ? item.variant_dims : null
+  const vList = Array.isArray(item.variants) ? item.variants : []
+  const chosen = vDims ? findVariant(vDims, vList, picked) : null
+  const stocked = item.listing_type === 'fixed' && item.quantity != null
+  const stockLeft = vDims ? (chosen ? Number(chosen.quantity) || 0 : 0) : (stocked ? Number(item.quantity) || 0 : 1)
+  const unitCents = unitPriceOf(item, chosen)
+  const qtyNow = stocked ? Math.max(1, Math.min(buyQty, stockLeft || 1)) : 1
+  const lineCents = unitCents * qtyNow
+  const needPick = () => {
+    if (vDims && !chosen) { setPickErr('Choose ' + vDims.map((d) => d.toLowerCase()).join(' and ') + ' first.'); return true }
+    if (vDims && chosen && !(Number(chosen.quantity) > 0)) { setPickErr('That option is sold out.'); return true }
+    setPickErr('')
+    return false
+  }
+  const onPickVariant = (next) => {
+    setPicked(next); setPickErr(''); setBuyQty(1)
+    const v = vDims ? findVariant(vDims, vList, next) : null
+    if (v && v.image_key) { const at = list.indexOf(v.image_key); if (at >= 0) setIdx(at) }
+  }
   const prev = () => setIdx(i => (i - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1))
   const next = () => setIdx(i => (i + 1) % Math.max(list.length, 1))
   const heroW = 800
@@ -1526,9 +1552,10 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const priceBlock = (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '8px 0 12px' }}>
       <div>
-        <div style={{ fontSize: 12, color: '#5C4A3A' }}>{item.listing_type === 'fixed' ? 'Price' : 'Current bid'}</div>
+        <div style={{ fontSize: 12, color: '#5C4A3A' }}>{item.listing_type === 'fixed' ? (vDims && !chosen && item.price_from ? 'From' : 'Price') : 'Current bid'}</div>
         <div aria-live="polite" aria-atomic="true">
-          <PriceView lot={item} />
+          <PriceView lot={chosen ? { ...item, current_bid: unitCents, previous_price: chosen.price_cents != null ? null : item.previous_price } : (vDims && item.price_from && active ? { ...item, current_bid: item.price_from, previous_price: null } : item)} />
+          {stocked && active && !vDims ? <div className="stock-left" style={{ fontSize: 13, color: '#5C4A3A', marginTop: 4 }}>{item.quantity} available</div> : null}
           {item.listing_type !== 'fixed' && item.my_bid_state ? <div style={{ marginTop: 6 }}><BidStateBadge lot={item} /></div> : null}
         </div>
       </div>
@@ -1576,10 +1603,10 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const protectionBox = lot.listing_type === 'fixed' && !lot.seller_is_demo ? (
     <div style={{ fontSize: 13, color: '#666', marginBottom: 12, padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10 }}>
       <div style={{ fontWeight: 700, color: '#1b6b45', marginBottom: 4 }}>🛡 Buyer Protection</div>
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Item</span><span>{money(lot.current_bid)}</span></div>
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee (5% + $0.70)</span><span>{money(Math.round(lot.current_bid * 0.05) + 70)}</span></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{qtyNow > 1 ? `Item × ${qtyNow}` : 'Item'}</span><span>{money(lineCents)}</span></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee (5% + $0.70)</span><span>{money(Math.round(lineCents * 0.05) + 70)}</span></div>
       <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Shipping</span><span>{ship.type === 'pickup' ? 'Pickup' : ship.cents ? money(ship.cents) : 'Free'}</span></div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#111', borderTop: '1px solid #cfe9db', marginTop: 4, paddingTop: 4 }}><span>You pay</span><span>{money(lot.current_bid + Math.round(lot.current_bid * 0.05) + 70 + ship.cents)}</span></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#111', borderTop: '1px solid #cfe9db', marginTop: 4, paddingTop: 4 }}><span>You pay</span><span>{money(lineCents + Math.round(lineCents * 0.05) + 70 + ship.cents)}</span></div>
       <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 6 }}>{ship.type === 'pickup' ? 'No shipping address is needed for local pickup. ' : "You'll confirm a shipping address at checkout. "}The seller is only paid once you confirm your item arrived. If it doesn't arrive, or isn't as described, open a claim within 2 days of delivery for a full refund. <a href={BUYER_PROTECTION_HELP} style={{ color: '#1b6b45' }}>How Buyer Protection works</a> · <a href={FEE_HELP} style={{ color: '#1b6b45' }}>Fees</a></div>
     </div>
   ) : (lot.listing_type !== 'fixed' && !lot.seller_is_demo ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 10 }}>🛡 Buyer Protection applies to every order</div> : null)
@@ -1605,12 +1632,13 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         <div style={{ fontSize: 13, color: '#555', background: '#f6f4f1', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
           {lot.views || 0} views · {lot.favorite_count || 0} watching
           {lot.status === 'draft' ? ' · Draft' : ''}
+          {stocked ? ' · ' + (item.sold_out ? 'Sold out' : (Number(item.quantity) || 0) + ' in stock') : ''}
           {lot.listing_type !== 'fixed' && Number(lot.buy_now_cents) > 0 ? ' · Buy It Now ' + money(lot.buy_now_cents) + (lot.buy_now_available ? '' : ' (ended)') : ''}
         </div>
       )}
       {user && lot.seller_id === user.id && lot.status === 'active' && !lot.seller_is_demo && onLowerPrice ? <OwnerMarket lot={lot} onLowerPrice={onLowerPrice} /> : null}
-      {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft') && !(Number(lot.bid_count) > 0) && onEdit && (
-        <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : 'Edit listing'}</button>
+      {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft' || item.sold_out) && !(Number(lot.bid_count) > 0) && onEdit && (
+        <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : (item.sold_out ? 'Restock or edit listing' : 'Edit listing')}</button>
       )}
       {lot.listing_type === 'fixed' && lot.min_offer_cents > 0 && lot.status === 'active' && !lot.seller_is_demo && (
         <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Minimum offer {money(lot.min_offer_cents)}</div>
@@ -1623,7 +1651,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
           {onAddToBundle ? (
             (bundle && bundle.items && bundle.items.some((i) => i.id === lot.id))
               ? <button type="button" onClick={() => onAddToBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 8, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>In your bundle · tap to remove</button>
-              : <button type="button" onClick={() => onAddToBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 8, background: '#f8f4ec', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>🧺 Add to bundle</button>
+              : <button type="button" onClick={() => { if (needPick()) return; onAddToBundle(lot, chosen ? { variantId: chosen.id, variantLabel: [vDims[0] + ': ' + chosen.opt1, chosen.opt2 && vDims[1] ? vDims[1] + ': ' + chosen.opt2 : ''].filter(Boolean).join(' · '), unit: unitCents } : {}) }} style={{ width: '100%', padding: '11px 14px', marginBottom: 8, background: '#f8f4ec', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>🧺 Add to bundle</button>
           ) : null}
           {onShopBundle ? (
             <button type="button" onClick={() => onShopBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 10, background: '#fff', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
@@ -1669,10 +1697,15 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         </div>
       )}
       {active && !lot.seller_is_demo && !lot.seller_away && (lot.listing_type === 'fixed' ? (
+        <>
+        {vDims ? <VariantPicker lot={item} picked={picked} onPick={onPickVariant} /> : null}
+        {stocked && !(user && user.id === lot.seller_id) && stockLeft > 1 ? <QuantitySelect stock={stockLeft} value={qtyNow} onChange={setBuyQty} /> : null}
+        {pickErr ? <div role="alert" className="variant-error" style={{ fontSize: 13, color: '#A33B24', marginBottom: 8 }}>{pickErr}</div> : null}
         <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-          <button onClick={() => onPurchase && onPurchase(lot)} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Buy</button>
-          <button onClick={() => { onOffer && onOffer(lot.id, amount); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
+          <button onClick={() => { if (needPick()) return; onPurchase && onPurchase(lot, { variantId: chosen ? chosen.id : undefined, quantity: qtyNow }) }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>{qtyNow > 1 ? `Buy ${qtyNow}` : 'Buy'}</button>
+          <button onClick={() => { if (amount && needPick()) return; onOffer && onOffer(lot.id, amount, chosen ? { variantId: chosen.id } : undefined); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
         </div>
+        </>
       ) : active && !lot.seller_is_demo && !lot.seller_away ? (
         <div className="bid-panel" style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 12, color: '#5C4A3A', marginBottom: 6 }}>
@@ -1813,11 +1846,13 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
       <div style={{ padding: '10px 10px 12px', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
         <div className="lot-title" style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, minHeight: '2.6em', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}><a href={itemPath(lot)} className="lot-card-open" onClick={(e) => { e.preventDefault(); onClick && onClick(e) }}>{lot.title}</a></div>
         <div className="lot-meta" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 3, minHeight: '1.2em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {[lot.brand, lot.size, lot.condition && lot.condition.replace(/-/g, ' ')].filter(Boolean).join(' · ')}
+          {[lot.brand, lot.size, Array.isArray(lot.variant_dims) && lot.variant_dims.length ? 'More ' + lot.variant_dims.map((d) => d.toLowerCase()).join(' & ') + ' options' : '', lot.condition && lot.condition.replace(/-/g, ' ')].filter(Boolean).join(' · ')}
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, alignItems: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
-          <PriceView lot={lot} compact />
-          {lot.status === 'sold' ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>{isFixed ? 'Bought' : 'Won'}</div> : isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
+          {lot.price_from && lot.status === 'active'
+            ? <div style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}><span style={{ fontSize: 11, color: '#5C4A3A' }}>from</span><PriceView lot={{ ...lot, current_bid: lot.price_from, previous_price: null }} compact /></div>
+            : <PriceView lot={lot} compact />}
+          {lot.sold_out ? <div className="lot-sold-out" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Sold out</div> : lot.status === 'sold' ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>{isFixed ? 'Bought' : 'Won'}</div> : isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
         <div className="lot-seller" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
         {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <div className="lot-bundle-flag" style={{ fontSize: 11, color: '#7a6a3a', marginTop: 3 }}>Bundle discount available</div> : null}

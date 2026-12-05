@@ -40,6 +40,7 @@ const SavedSearchesPage = lazy(() => import('./AccountKit.jsx').then((m) => ({ d
 const SellerSettings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerSettings })))
 import { FeedOnboardingSheet, FeedPrefsPage } from './FeedOnboarding.jsx'
 import TurnstileBox from './Turnstile.jsx'
+import { stockPayload } from './Variations.jsx'
 const ClaimModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimModal })))
 const ClaimList = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimList })))
 const ClaimDetail = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimDetail })))
@@ -300,12 +301,19 @@ export default function App() {
     title: lot.title,
     image_keys: lot.image_keys,
     current_bid: lot.current_bid,
+    variant_id: lot.variant_id || null,
+    variant_label: lot.variant_label || null,
     shipping_type: lot.shipping_type,
     shipping_cents: lot.shipping_cents,
     seller_id: lot.seller_id,
     listing_type: lot.listing_type,
     status: lot.status || 'active',
   })
+  const bundleVariants = (cart) => {
+    const out = {}
+    for (const i of (cart && cart.items) || []) if (i.variant_id) out[i.id] = i.variant_id
+    return Object.keys(out).length ? out : undefined
+  }
   const showToast = (msg, ms) => { setToast(msg); setTimeout(() => setToast(''), ms || 2500) }
   const setBundleAndPersist = (next) => {
     setShopBundleCart(next)
@@ -332,8 +340,15 @@ export default function App() {
       return
     }
     if (user.id === lot.seller_id) return
+    // Feature 41: a listing with variations goes in the bundle as the chosen option.
+    const inCart = shopBundleCart && (shopBundleCart.items || []).some((i) => i.id === lot.id)
+    if (!inCart && Array.isArray(lot.variant_dims) && lot.variant_dims.length && !extra.variantId) {
+      showToast('Choose ' + lot.variant_dims.map((d) => d.toLowerCase()).join(' and ') + ' first')
+      return
+    }
+    if (!inCart && lot.sold_out) { showToast('This item is sold out'); return }
     setShopBundleCart((prev) => {
-      const item = slimBundleLot(lot)
+      const item = slimBundleLot(extra.variantId ? { ...lot, variant_id: extra.variantId, variant_label: extra.variantLabel, current_bid: extra.unit != null ? extra.unit : lot.current_bid } : lot)
       let next
       if (prev && prev.sellerId && prev.sellerId !== lot.seller_id) {
         setTimeout(() => showToast('Started a new bundle with ' + (lot.seller_name || extra.sellerName || 'this seller')), 0)
@@ -1145,11 +1160,11 @@ export default function App() {
     go('/account/messages/' + encodeURIComponent(convId))
   }
 
-  const placePurchase = (lot) => {
+  const placePurchase = (lot, opts = {}) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
     const id = typeof lot === 'string' ? lot : lot.id
-    setCheckout({ lotId: id })
+    setCheckout({ lotId: id, variantId: opts.variantId || undefined, quantity: opts.quantity > 1 ? opts.quantity : undefined })
   }
 
   const openCheckout = (opts) => {
@@ -1184,8 +1199,8 @@ export default function App() {
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
     const payload = (opts && opts.lotIds && opts.lotIds.length >= 2)
-      ? { lot_ids: opts.lotIds, seller_id: opts.sellerId, amount }
-      : { lot_id: lotId, amount }
+      ? { lot_ids: opts.lotIds, seller_id: opts.sellerId, amount, variants: opts.variants || undefined }
+      : { lot_id: lotId, amount, variant_id: (opts && opts.variantId) || undefined }
     const res = await apiFetch('/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(payload) })
     const data = await res.json()
     const autoAccepted = !data.error && data.auto_accepted && data.order_id
@@ -1715,16 +1730,16 @@ export default function App() {
           quoteError={bundleQuoteError}
           onRemove={removeBundleItem}
           onClear={clearBundleCart}
-          onCheckout={() => openCheckout({ bundle: { sellerId: shopBundleCart.sellerId, lotIds: (shopBundleCart.items || []).map((i) => i.id) } })}
+          onCheckout={() => openCheckout({ bundle: { sellerId: shopBundleCart.sellerId, lotIds: (shopBundleCart.items || []).map((i) => i.id), variants: bundleVariants(shopBundleCart) } })}
           onRequest={async (amount) => {
-            const ok = await placeOffer(null, amount, { lotIds: (shopBundleCart.items || []).map((i) => i.id), sellerId: shopBundleCart.sellerId, stay: true })
+            const ok = await placeOffer(null, amount, { lotIds: (shopBundleCart.items || []).map((i) => i.id), sellerId: shopBundleCart.sellerId, variants: bundleVariants(shopBundleCart), stay: true })
             if (ok) clearBundleCart()
             return ok
           }}
           onShopSeller={() => go(shopPath({ id: shopBundleCart.sellerId, username: shopBundleCart.sellerUsername }))}
         />
       ) : null}
-      {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); setToast(d.status === 'payment_required' ? 'Order saved. Open Orders and choose Pay now to finish paying by card.' : (d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total)))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
+      {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} variantId={checkout.variantId} quantity={checkout.quantity} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); setToast(d.status === 'payment_required' ? 'Order saved. Open Orders and choose Pay now to finish paying by card.' : (d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total)))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
       {reportTarget && <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onDone={() => { setReportTarget(null); setToast('Report submitted. Thanks, our team will review it.'); setTimeout(() => setToast(''), 2500); if (user && user.is_admin) loadAdminClaims() }} />}
       {route.name === 'item' && itemError && !selected && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={closeLot}>
@@ -1773,18 +1788,20 @@ export default function App() {
         </div>
       )}
       {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
-      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
+      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock, edit, lotId, draft, publish }) => {
         const keys = []
         const alts = []
+        const photoKeys = {}
         for (const ph of photos || []) {
-          if (ph.key) { keys.push(ph.key); alts.push(ph.alt || ''); continue }
+          if (ph.key) { keys.push(ph.key); alts.push(ph.alt || ''); photoKeys[ph.id] = ph.key; continue }
           const form = new FormData()
           form.append('file', ph.file)
           const up = await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })
           const upData = await up.json()
           if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return { error: upData.error } }
-          if (upData.key) { keys.push(upData.key); alts.push(ph.alt || '') }
+          if (upData.key) { keys.push(upData.key); alts.push(ph.alt || ''); photoKeys[ph.id] = upData.key }
         }
+        const stockFields = listingType === 'fixed' && stock ? stockPayload(stock, photoKeys) : {}
         const shippingCents = shippingType === 'flat' && shippingCost ? Math.round(parseFloat(shippingCost) * 100) : 0
         const minOfferVal = minOffer === '' || minOffer == null ? null : Math.round(parseFloat(minOffer) * 100)
         if (edit && lotId) {
@@ -1798,6 +1815,7 @@ export default function App() {
           if (keys.length) { body.image_keys = keys.join(','); body.image_alts = alts }
           else if (alts.some(Boolean)) body.image_alts = alts
           if (publish) body.publish = true
+          Object.assign(body, stockFields)
           const updated = await apiFetch('/api/lots/' + encodeURIComponent(lotId), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) }).then(r => r.json())
           if (updated.error) {
             setToast(updated.error)
@@ -1822,6 +1840,7 @@ export default function App() {
           else if (cents(buyNow)) payload.buy_now_cents = cents(buyNow)
         }
         if (listingType === 'auction') payload.auto_relist_max = parseInt(autoRelist, 10) || 0
+        Object.assign(payload, stockFields)
         const created = await apiFetch('/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) }).then(r => r.json())
         if (created.error) {
           setToast(created.error)
