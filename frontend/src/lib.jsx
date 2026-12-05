@@ -391,6 +391,12 @@ export function shippingInfo(lot) {
   if (typed === 'free' || (!typed && /free|included|prepaid/.test(lower))) return { type: 'free', cents: 0, label: text || 'Free shipping' }
   return { type: 'flat', cents, label: text || (cents ? ('Flat-rate shipping ' + money(cents)) : 'Shipping') }
 }
+export const PACKAGE_PRESETS = {
+  small: { key: 'small', label: 'Small', length_in: 8, width_in: 6, height_in: 4, weight_oz: 16, hint: '8 × 6 × 4 in, 1 lb' },
+  medium: { key: 'medium', label: 'Medium', length_in: 12, width_in: 10, height_in: 8, weight_oz: 48, hint: '12 × 10 × 8 in, 3 lb' },
+  large: { key: 'large', label: 'Large', length_in: 18, width_in: 14, height_in: 12, weight_oz: 160, hint: '18 × 14 × 12 in, 10 lb' },
+}
+
 export function detectCarrier(raw) {
   const t = String(raw || '').replace(/[\s-]/g, '').toUpperCase()
   if (!t) return null

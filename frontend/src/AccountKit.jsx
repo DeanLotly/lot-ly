@@ -4,7 +4,7 @@ import {
   StarRating, RatingLabel, CATS, PLACEHOLDERS, lotImageSrc, lotImageList,
   MAX_PHOTOS, parseTiers, tierPct, tierText, fmtAway, AwayNotice,
   LIMIT, useMedia, useLockBody, LotGrid, LotCard,
-  DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr,
+  DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
   Countdown, PriceView, money, timeAgo, lotThumb, StatTile,
   miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS
 } from './lib.jsx'
@@ -129,13 +129,18 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const [pickupCity, setPickupCity] = useState(lot ? (lot.pickup_city || '') : '')
   const [handlingDays, setHandlingDays] = useState(lot && lot.handling_days ? String(lot.handling_days) : '')
   const [returnPolicy, setReturnPolicy] = useState(lot ? (lot.return_policy || 'none') : 'none')
+  const [packagePreset, setPackagePreset] = useState(lot && lot.package_preset ? lot.package_preset : '')
+  const [pkgLen, setPkgLen] = useState(lot && lot.package_length_in ? String(lot.package_length_in) : '')
+  const [pkgWid, setPkgWid] = useState(lot && lot.package_width_in ? String(lot.package_width_in) : '')
+  const [pkgHt, setPkgHt] = useState(lot && lot.package_height_in ? String(lot.package_height_in) : '')
+  const [pkgWt, setPkgWt] = useState(lot && lot.package_weight_oz ? String(lot.package_weight_oz) : '')
   const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
   const [photos, setPhotos] = useState(() => lot ? lotImageList(lot.image_keys).map((k, i) => ({ id: 'k' + i + k, key: k, url: lotImageSrc(k) })) : [])
   const [uploading, setUploading] = useState(false)
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
-    await onCreate({ title, brand, bid, hours, photos, listingType, description, category, condition, size, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    await onCreate({ title, brand, bid, hours, photos, listingType, description, category, condition, size, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
     setUploading(false)
   }
   return (
@@ -169,6 +174,28 @@ export function CreateModal({ onClose, onCreate, lot }) {
               <option value="4">Ships in 4 business days</option>
               <option value="5">Ships in 5 business days</option>
             </select>
+          )}
+          {shippingType !== 'pickup' && (
+            <div>
+              <div style={{ fontSize: 12, color: '#666', margin: '4px 0 8px' }}>Package size (optional, used later for USPS rate quotes)</div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                {['', 'small', 'medium', 'large'].map(k => (
+                  <button key={k || 'custom'} type="button" onClick={() => {
+                    setPackagePreset(k)
+                    if (k && PACKAGE_PRESETS[k]) {
+                      const p = PACKAGE_PRESETS[k]
+                      setPkgLen(String(p.length_in)); setPkgWid(String(p.width_in)); setPkgHt(String(p.height_in)); setPkgWt(String(p.weight_oz))
+                    }
+                  }} style={{ flex: 1, padding: '10px 8px', borderRadius: 10, border: '1px solid ' + (packagePreset === k ? '#111' : '#e5e5e5'), background: packagePreset === k ? '#111' : '#fff', color: packagePreset === k ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{k ? PACKAGE_PRESETS[k].label : 'Custom'}</button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input placeholder="L in" value={pkgLen} onChange={e => { setPkgLen(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="W in" value={pkgWid} onChange={e => { setPkgWid(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="H in" value={pkgHt} onChange={e => { setPkgHt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="Oz" value={pkgWt} onChange={e => { setPkgWt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+              </div>
+            </div>
           )}
           <select value={returnPolicy} onChange={e => setReturnPolicy(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
             <option value="none">No returns</option>
@@ -470,7 +497,7 @@ export function ReturnPanel({ order, isSeller, onReload }) {
 }
 
 export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onCheckout, onReload }) {
-  const [carrier, setCarrier] = useState('')
+  const [carrier, setCarrier] = useState('USPS')
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState(false)
   const [stars, setStars] = useState(0)
@@ -549,6 +576,28 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           )
         })}
       </div>
+      {order.usps_flagged_at ? (
+        <div style={{ marginBottom: 10, padding: 10, background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
+          {order.usps_flag_reason === 'return_to_sender' ? 'USPS is returning this package to the sender.' : 'USPS reported an exception on this shipment.'} Open the tracking timeline below for details.
+        </div>
+      ) : null}
+      {order.shipment_events && order.shipment_events.length > 0 && (
+        <div style={{ marginBottom: 12, padding: '10px 0 0' }}>
+          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: '#333' }}>Tracking history</div>
+          {order.shipment_events.map((ev, i) => (
+            <div key={i} style={{ display: 'flex', gap: 10, alignItems: 'stretch' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 12 }}>
+                <div style={{ width: 8, height: 8, borderRadius: '50%', marginTop: 4, background: i === order.shipment_events.length - 1 ? '#2a7' : '#ccc' }} />
+                {i < order.shipment_events.length - 1 && <div style={{ flex: 1, width: 2, background: '#eee', minHeight: 12 }} />}
+              </div>
+              <div style={{ paddingBottom: 8, fontSize: 12, color: '#333' }}>
+                <div style={{ fontWeight: 600 }}>{ev.event_type || ev.status || 'Update'}</div>
+                <div style={{ color: '#888' }}>{[ev.event_at ? fmtDate(ev.event_at) : null, [ev.city, ev.state, ev.zip].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {order.status === 'awaiting_checkout' && !isSeller && (
         <div style={{ marginBottom: 10, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Complete checkout</div>
@@ -569,10 +618,17 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         <div>
           {order.ship_by ? <div style={{ fontSize: 12, color: (order.ship_by < Date.now()/1000 && !order.shipped_at) ? '#a11' : '#666', marginBottom: 6 }}>Ship by {fmtDate(order.ship_by)}{order.handling_days ? ` · ${order.handling_days}-day handling` : ''}</div> : null}
           <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            <input placeholder="Carrier (auto-detected)" value={carrier} onChange={e => setCarrier(e.target.value)} style={input} />
+            <select aria-label="Carrier" value={carrier} onChange={e => setCarrier(e.target.value)} style={input}>
+              <option value="USPS">USPS (recommended)</option>
+              <option value="UPS">UPS</option>
+              <option value="FedEx">FedEx</option>
+              <option value="DHL">DHL</option>
+              <option value="">Other</option>
+            </select>
             <input placeholder="Tracking number" value={tracking} onChange={e => setTracking(e.target.value)} style={input} />
           </div>
-          {detectCarrier(tracking) && !carrier ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 8 }}>Detected {detectCarrier(tracking)}</div> : null}
+          {detectCarrier(tracking) && detectCarrier(tracking) !== carrier ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 8 }}>Detected {detectCarrier(tracking)}</div> : null}
+          {order.usps_labels_enabled ? <button type="button" disabled={busy} onClick={() => act('label')} style={{ ...btn, background: '#fff', color: '#111', border: '1px solid #111', marginBottom: 8 }}>Print label</button> : null}
           <button disabled={busy} onClick={() => act('ship', { carrier: carrier || detectCarrier(tracking) || undefined, tracking_number: tracking })} style={btn}>Mark as shipped</button>
         </div>
       )}
