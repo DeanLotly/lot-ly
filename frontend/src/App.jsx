@@ -1591,7 +1591,7 @@ export default function App() {
         </div>
       )}
       {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
-      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
+      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
         const keys = []
         for (const ph of photos || []) {
           if (ph.key) { keys.push(ph.key); continue }
@@ -1599,7 +1599,7 @@ export default function App() {
           form.append('file', ph.file)
           const up = await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })
           const upData = await up.json()
-          if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return }
+          if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return { error: upData.error } }
           if (upData.key) keys.push(upData.key)
         }
         const shippingCents = shippingType === 'flat' && shippingCost ? Math.round(parseFloat(shippingCost) * 100) : 0
@@ -1612,13 +1612,18 @@ export default function App() {
           if (keys.length) body.image_keys = keys.join(',')
           if (publish) body.publish = true
           const updated = await apiFetch('/api/lots/' + encodeURIComponent(lotId), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) }).then(r => r.json())
+          if (updated.error) {
+            setToast(updated.error)
+            setTimeout(() => setToast(''), 4000)
+            return updated
+          }
           setEditLot(null)
-          setToast(updated.error || (publish ? 'Listing published' : 'Listing updated'))
+          setToast(publish ? 'Listing published' : 'Listing updated')
           setTimeout(() => setToast(''), 2000)
           loadMyLots()
           loadLots({ append: false })
           if (updated.lot) setSelected(updated.lot)
-          return
+          return updated
         }
         const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
@@ -1626,13 +1631,19 @@ export default function App() {
         if (listingType === 'fixed' && Number.isFinite(minOfferVal) && minOfferVal > 0) payload.min_offer_cents = minOfferVal
         if (listingType === 'auction') payload.auto_relist_max = parseInt(autoRelist, 10) || 0
         const created = await apiFetch('/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) }).then(r => r.json())
+        if (created.error) {
+          setToast(created.error)
+          setTimeout(() => setToast(''), 4000)
+          return created
+        }
         setShowCreate(false)
-        setToast(created.error || (draft ? 'Draft saved' : 'Lot listed'))
+        setToast(draft ? 'Draft saved' : 'Lot listed')
         setTimeout(() => setToast(''), 2000)
         loadMyLots()
         loadLots({ append: false })
-        if (!created.error && created.id && !draft) openLot(created.id)
-        else if (!created.error && draft) go('/account/listings')
+        if (created.id && !draft) openLot(created.id)
+        else if (draft) go('/account/listings')
+        return created
       }} />}
       </Suspense>
     </div>

@@ -260,9 +260,11 @@ export function PhotoManager({ photos, setPhotos }) {
   )
 }
 
-export function CreateModal({ onClose, onCreate, lot }) {
+export function CreateModal({ onClose, onCreate, lot, limits }) {
   useLockBody()
   const editing = !!lot
+  const [formErr, setFormErr] = useState('')
+  const [formHelp, setFormHelp] = useState('')
   const [title, setTitle] = useState(lot ? (lot.title || '') : '')
   const [brand, setBrand] = useState(lot ? (lot.brand || '') : '')
   const [bid, setBid] = useState(lot ? String(((lot.current_bid || 0) / 100)) : '10')
@@ -294,8 +296,14 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
-    await onCreate({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    setFormErr('')
+    setFormHelp('')
+    const result = await onCreate({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
     setUploading(false)
+    if (result && result.error) {
+      setFormErr(result.error)
+      setFormHelp(result.help || ((/prohibited|can't be published/i).test(result.error) ? '/help/account-safety/prohibited-items' : ''))
+    }
   }
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
@@ -304,6 +312,17 @@ export function CreateModal({ onClose, onCreate, lot }) {
           <div style={{ fontSize: 20, fontWeight: 700 }}>{editing ? (lot.status === 'draft' ? 'Edit draft' : 'Edit listing') : 'List a lot'}</div>
           <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
         </div>
+        {limits && limits.new_account && (
+          <div className="listing-limit-note" style={{ background: '#faf6ea', border: '1px solid #ead9a8', color: '#7a6a3a', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.45, marginBottom: 12 }}>
+            New accounts can list up to {limits.listings.cap} active items, start {limits.chats.cap} new conversations a day, and send {limits.offers.cap} offers a day. Caps lift when your account is 7 days old and you have a completed sale. You've used {limits.listings.used} of {limits.listings.cap} active listings.
+          </div>
+        )}
+        {formErr && (
+          <div style={{ background: '#fdf2f0', border: '1px solid #f0c4be', color: '#8B3410', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.45, marginBottom: 12 }}>
+            {formErr}
+            {formHelp && <> <a href={formHelp} style={{ color: '#8B3410', fontWeight: 700 }}>Read Prohibited items</a>.</>}
+          </div>
+        )}
         <div style={{ display: 'grid', gap: 12 }}>
           <div style={{ display: 'flex', gap: 10 }}>
             <select value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
@@ -485,12 +504,23 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
   const [reviews, setReviews] = useState([])
   const cfg = usePublicConfig()
   const cardOn = !!(cfg && cfg.stripe_enabled)
+  const [flags, setFlags] = useState([])
+  const [flagStatus, setFlagStatus] = useState('open')
+  const [audit, setAudit] = useState([])
+  const [trust, setTrust] = useState(null)
+  const [modBusy, setModBusy] = useState('')
   const [pay, setPay] = useState(null)
   const loadPayments = () => apiFetch('/api/admin/payments', { headers: authHeaders() }).then(r => r.json()).then(d => setPay(d.error ? { error: d.error } : d)).catch(() => setPay({ error: 'Could not load payments' }))
   useEffect(() => { if (cardOn) loadPayments() }, [cardOn])
   const loadStats = () => apiFetch('/api/admin/stats', { headers: authHeaders() }).then(r => r.json()).then(d => { if (!d.error) setStats(d) })
   const loadReturns = () => apiFetch('/api/admin/returns?status=escalated', { headers: authHeaders() }).then(r => r.json()).then(d => setRets(d.returns || []))
-  useEffect(() => { loadStats(); loadReturns() }, [])
+  const loadModeration = (st) => apiFetch('/api/admin/moderation?status=' + encodeURIComponent(st || flagStatus), { headers: authHeaders() }).then(r => r.json()).then(d => setFlags(d.flags || [])).catch(() => setFlags([]))
+  const loadAudit = () => apiFetch('/api/admin/moderation/audit', { headers: authHeaders() }).then(r => r.json()).then(d => setAudit(d.audit || [])).catch(() => setAudit([]))
+  const loadTrust = async (id) => {
+    const d = await (await apiFetch('/api/admin/users/' + encodeURIComponent(id) + '/trust', { headers: authHeaders() })).json()
+    setTrust(d.trust || null)
+  }
+  useEffect(() => { loadStats(); loadReturns(); loadModeration(); loadAudit() }, [])
   const searchUsers = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/users?q=' + encodeURIComponent(qUser), { headers: authHeaders() })).json(); setUsers(d.users || []) }
   const searchLots = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/listings?q=' + encodeURIComponent(qLot), { headers: authHeaders() })).json(); setListings(d.listings || []) }
   const searchReviews = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/reviews?all=1&q=' + encodeURIComponent(qReview), { headers: authHeaders() })).json(); setReviews(d.reviews || []) }
@@ -498,7 +528,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
     const d = await (await apiFetch(path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body || {}) })).json()
     if (d.error) { setMsg(d.error); return }
     setMsg('Saved')
-    loadStats(); loadReturns(); onReloadReports && onReloadReports()
+    loadStats(); loadReturns(); loadModeration(); loadAudit(); onReloadReports && onReloadReports()
     if (users.length) searchUsers()
     if (listings.length) searchLots()
     if (reviews.length) searchReviews()
@@ -514,6 +544,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('stats', 'Stats')}
         {tab('claims', 'Claims', claims && claims.length)}
         {tab('reports', 'Reports', reports && reports.length)}
+        {tab('moderation', 'Moderation', flags && flags.length)}
         {tab('returns', 'Returns', rets.length)}
         {tab('users', 'Users')}
         {tab('listings', 'Listings')}
@@ -547,7 +578,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
       {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginBottom: 8 }}>{msg}</div>}
       {view === 'stats' && stats && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
-          {[['Users', stats.users], ['Suspended', stats.users_suspended], ['Active listings', stats.listings_active], ['Orders', stats.orders], ['GMV', moneyish(stats.gmv)], ['Completed GMV', moneyish(stats.gmv_completed)], ['Open claims', stats.claims_open], ['Escalated claims', stats.claims_escalated], ['Escalated returns', stats.returns_escalated], ['Open reports', stats.reports_open]].map(([k, v]) => (
+          {[['Users', stats.users], ['Suspended', stats.users_suspended], ['Active listings', stats.listings_active], ['Orders', stats.orders], ['GMV', moneyish(stats.gmv)], ['Completed GMV', moneyish(stats.gmv_completed)], ['Open claims', stats.claims_open], ['Escalated claims', stats.claims_escalated], ['Escalated returns', stats.returns_escalated], ['Open reports', stats.reports_open], ['Open flags', stats.flags_open]].map(([k, v]) => (
             <div key={k} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
               <div style={{ fontSize: 11, color: '#888' }}>{k}</div>
               <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>{v}</div>
@@ -603,6 +634,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
             <div key={u.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
               <div style={{ fontWeight: 600 }}>{u.name || u.username || u.email} {u.is_demo ? '· demo' : ''}{u.is_admin ? ' · admin' : ''}</div>
               <div style={{ fontSize: 12, color: '#666' }}>{u.email} · id {u.id.slice(0, 8)}{u.suspended_at ? ' · SUSPENDED: ' + (u.suspend_reason || '') : ''}</div>
+              <button type="button" onClick={() => loadTrust(u.id)} style={{ marginTop: 8, marginRight: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Trust signals</button>
               {!u.is_admin && !u.suspended_at && <button type="button" onClick={() => { const reason = window.prompt('Reason for suspension?'); if (!reason) return; act('/api/admin/users/' + u.id + '/suspend', { reason }) }} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Suspend</button>}
               {u.suspended_at && !u.is_admin && <button type="button" onClick={() => act('/api/admin/users/' + u.id + '/unsuspend', { action: 'unsuspend' })} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Unsuspend</button>}
             </div>
@@ -639,6 +671,87 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
                 : <button type="button" onClick={() => { if (window.confirm('Hide this review from the public shop?')) act('/api/reviews/' + r.id + '/hide', {}) }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Hide review</button>}
             </div>
           ))}
+        </div>
+      )}
+      {view === 'moderation' && (
+        <div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            {[['open', 'Open'], ['all', 'All']].map(([id, label]) => (
+              <button key={id} type="button" onClick={() => { setFlagStatus(id); loadModeration(id) }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #eee', background: flagStatus === id ? '#111' : '#fff', color: flagStatus === id ? '#fff' : '#333', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{label}</button>
+            ))}
+            <button type="button" onClick={() => { loadModeration(); loadAudit() }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Refresh</button>
+          </div>
+          {flags.length === 0 && <div style={{ color: '#888', fontSize: 14, marginBottom: 16 }}>No {flagStatus === 'open' ? 'open ' : ''}items in the queue.</div>}
+          {flags.map(f => {
+            const label = ({ payment_app: 'Off-platform payment', phone: 'Phone number', email: 'Email address', chat_app: 'Off-platform chat app', link: 'External link', prohibited_hard: 'Prohibited item', prohibited_soft: 'Possible prohibited item', repeat_offender: 'Repeated message flags', new_account: 'New-account anomaly', report: 'Member report' })[f.signal] || f.signal || f.kind
+            const when = f.created_at ? new Date(f.created_at * 1000).toLocaleString() : ''
+            const actFlag = async (action) => {
+              let body = {}
+              if (action === 'warn') {
+                const note = window.prompt('Warning to send (in-app only, no email):', 'Please follow Lot-ly\'s community rules and keep payments and contact on the platform.')
+                if (note == null) return
+                body = { note }
+              }
+              if (action === 'suspend') {
+                const reason = window.prompt('Reason for suspension?')
+                if (!reason) return
+                body = { reason }
+              }
+              setModBusy(f.id + action)
+              await act('/api/admin/moderation/' + f.id + '/' + action, body)
+              setModBusy('')
+              loadModeration()
+              loadAudit()
+            }
+            return (
+              <div key={f.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>{label} · {f.kind}</div>
+                  <div style={{ fontSize: 12, color: '#888' }}>{f.status} · {when}</div>
+                </div>
+                <div style={{ fontSize: 13, color: '#555', margin: '4px 0' }}>{f.user_name || f.user_email || (f.user_id ? f.user_id.slice(0, 8) : 'Unknown user')}{f.note ? ' · ' + f.note : ''}</div>
+                {f.message && <div style={{ fontSize: 13, background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 8, padding: '8px 10px', margin: '8px 0', whiteSpace: 'pre-wrap' }}>{f.message.body}</div>}
+                {f.listing && <div style={{ fontSize: 13, margin: '6px 0' }}>Listing: {f.listing.title} · {f.listing.status} · {f.listing.id.slice(0, 8)}</div>}
+                {f.report && <div style={{ fontSize: 13, margin: '6px 0' }}>Report: {f.report.reason}{f.report.note ? ' — ' + f.report.note : ''}</div>}
+                {f.trust && f.trust.user && <div style={{ fontSize: 12, color: '#666' }}>Trust: {f.trust.user.age_days}d old · {f.trust.user.email_verified ? 'email verified' : 'email unverified'} · {f.trust.completed_sales} sales · {f.trust.flags.open} open flags</div>}
+                {f.status === 'open' && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                    <button type="button" disabled={!!modBusy} onClick={() => actFlag('approve')} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Approve</button>
+                    <button type="button" disabled={!!modBusy} onClick={() => actFlag('hide')} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Hide listing</button>
+                    <button type="button" disabled={!!modBusy} onClick={() => actFlag('warn')} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Warn user</button>
+                    <button type="button" disabled={!!modBusy} onClick={() => actFlag('suspend')} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Suspend</button>
+                    <button type="button" disabled={!!modBusy} onClick={() => actFlag('dismiss')} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Dismiss</button>
+                    {f.user_id && <button type="button" disabled={!!modBusy} onClick={() => loadTrust(f.user_id)} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Trust signals</button>}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <div style={{ fontSize: 14, fontWeight: 700, margin: '18px 0 8px' }}>Audit log</div>
+          {audit.length === 0 && <div style={{ color: '#888', fontSize: 13 }}>No moderation actions yet.</div>}
+          {audit.slice(0, 40).map(a => (
+            <div key={a.id} style={{ fontSize: 12, color: '#555', padding: '6px 0', borderBottom: '1px solid #f2f2f2' }}>
+              <strong>{a.action}</strong> by {a.admin_name || (a.admin_id && a.admin_id.slice(0, 8))} · {a.created_at ? new Date(a.created_at * 1000).toLocaleString() : ''}{a.note ? ' — ' + a.note : ''}
+            </div>
+          ))}
+        </div>
+      )}
+      {trust && trust.user && (
+        <div style={{ background: '#fff', border: '1px solid #ead9a8', borderRadius: 12, padding: 14, marginTop: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontSize: 15, fontWeight: 700 }}>Trust signals · {trust.user.name || trust.user.username || trust.user.email}</div>
+            <button type="button" onClick={() => setTrust(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888', fontSize: 18 }}>×</button>
+          </div>
+          <div style={{ fontSize: 13, color: '#555', marginTop: 8, display: 'grid', gap: 4 }}>
+            <div>Account age: {trust.user.age_days} day{trust.user.age_days === 1 ? '' : 's'} (joined {trust.user.created_at ? new Date(trust.user.created_at * 1000).toLocaleDateString() : '—'})</div>
+            <div>Email: {trust.user.email} · {trust.user.email_verified ? 'verified' : 'not verified'}</div>
+            <div>Completed sales: {trust.completed_sales} · Active listings: {trust.active_listings}</div>
+            <div>Reviews: {trust.reviews.count ? ((trust.reviews.average != null ? Number(trust.reviews.average).toFixed(1) : '—') + ' average, ' + trust.reviews.count) : 'none yet'}</div>
+            <div>Reports against user: {trust.reports.against_user} · against listings: {trust.reports.against_listings} · filed: {trust.reports.filed}</div>
+            <div>Flags: {trust.flags.open} open / {trust.flags.total} total ({trust.flags.messages} messages, {trust.flags.listings} listings)</div>
+            {trust.limited ? <div>New-account caps are currently on.</div> : <div>New-account caps are off.</div>}
+            {trust.user.suspended_at ? <div style={{ color: '#b42318' }}>Suspended: {trust.user.suspend_reason || '—'}</div> : null}
+          </div>
         </div>
       )}
       {view === 'tickets' && <AdminTickets />}
@@ -1291,6 +1404,8 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   const lastCount = useRef(0)
   const lastOfferKey = useRef('')
   const fileRef = useRef(null)
+  const [safetyNotice, setSafetyNotice] = useState(false)
+  const safetyTimer = useRef(null)
   const base = '/api/conversations/' + encodeURIComponent(convId)
   const convDot = String(convId || '').indexOf('.')
   const threadLotId = convDot > 0 && convId.slice(0, convDot) !== 'none' ? convId.slice(0, convDot) : null
@@ -1317,10 +1432,24 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   }
 
   useEffect(() => {
+    setSafetyNotice(false)
+    if (safetyTimer.current) clearTimeout(safetyTimer.current)
+    const body = text.trim()
+    if (!body) return
+    safetyTimer.current = setTimeout(async () => {
+      try {
+        const d = await (await apiFetch('/api/messages/safety-check', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ body }) })).json()
+        setSafetyNotice(!!(d && d.notice))
+      } catch { /* keep the composer usable if the check fails */ }
+    }, 400)
+    return () => { if (safetyTimer.current) clearTimeout(safetyTimer.current) }
+  }, [text, convId])
+  useEffect(() => {
     setData(null)
     setThreadOffers([])
     lastCount.current = 0
     setMenuOpen(false)
+    setSafetyNotice(false)
     let cancelled = false
     let timer = 0
     let delay = 5000
@@ -1517,6 +1646,9 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
                     {new Date(m.created_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                     {m.kind === 'auto' ? ' · Automatic reply' : ''}{m.mine && i === lastMineIdx && m.read_at ? ' · Seen' : ''}
                   </div>
+                  {!m.mine && m.safety_notice && (
+                    <div className="msg-safety" role="status">Stay protected: pay only through Lot-ly</div>
+                  )}
                 </div>
               </div>
               )}
@@ -1526,6 +1658,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
         <div ref={endRef} />
       </div>
       {error && <div style={{ color: '#8B3410', fontSize: 12, padding: '6px 12px' }}>{error}</div>}
+      {safetyNotice && <div className="msg-safety-warn" role="status">Please keep payment and contact on Lot-ly. The other person will see a reminder to stay protected and pay only through Lot-ly.</div>}
       {activeLot ? (
         <div className="msg-quick">
           {!isSeller ? <button type="button" onClick={() => send('Still available?')}>Still available?</button> : null}
