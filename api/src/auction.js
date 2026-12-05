@@ -140,6 +140,9 @@ export const publicizeLot = (lot, viewerId, nowSecs) => {
     // Offer thresholds are private to the seller.
     delete out.auto_accept_cents;
     delete out.auto_decline_cents;
+    // Feature 44: where the seller ships from is private to them.
+    delete out.ship_from_zip;
+    delete out.shipping_preset_id;
   }
   // Feature 42: "Reserved" when someone holds the item (or every remaining unit). Only the seller sees how many are held.
   {

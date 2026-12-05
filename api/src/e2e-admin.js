@@ -93,6 +93,7 @@ export async function purgeE2eData(env, { run = "", keepUserId = "" } = {}) {
     [`DELETE FROM notification_prefs WHERE user_id IN (${U})`, ub],
     [`DELETE FROM email_log WHERE user_id IN (${U})`, ub],
     [`DELETE FROM addresses WHERE user_id IN (${U})`, ub],
+    [`DELETE FROM shipping_presets WHERE user_id IN (${U})`, ub],
     [`DELETE FROM auth_tokens WHERE user_id IN (${U})`, ub],
     [`DELETE FROM sessions WHERE user_id IN (${U})`, ub],
     [`DELETE FROM reservations WHERE lot_id IN (${L}) OR buyer_id IN (${U})`, [...ub, ...ub]],

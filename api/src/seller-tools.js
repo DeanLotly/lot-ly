@@ -101,8 +101,8 @@ export const parseRelistOptions = (body, lot, now) => {
 export const parseBulkBody = (body) => {
   const src = body && typeof body === "object" ? body : {};
   const action = String(src.action || "").replace(/-/g, "_");
-  if (!["price", "sold_elsewhere", "draft", "delete"].includes(action)) {
-    return { error: "Choose a bulk action: price, sold_elsewhere, draft, or delete" };
+  if (!["price", "sold_elsewhere", "draft", "delete", "shipping_preset"].includes(action)) {
+    return { error: "Choose a bulk action: price, sold_elsewhere, draft, delete, or shipping_preset" };
   }
   const ids = Array.isArray(src.ids) ? [...new Set(src.ids.map((id) => String(id || "").trim()).filter(Boolean))] : [];
   if (!ids.length) return { error: "Select at least one listing" };
@@ -121,7 +121,12 @@ export const parseBulkBody = (body) => {
       price = { mode, cents };
     }
   }
-  return { action, ids, price };
+  let presetId = null;
+  if (action === "shipping_preset") {
+    presetId = String(src.preset_id || "").trim();
+    if (!presetId) return { error: "Choose a shipping preset" };
+  }
+  return { action, ids, price, presetId };
 };
 
 export const nextBulkPrice = (lot, price) => {
@@ -231,6 +236,13 @@ export const insertListingCopy = async (env, now, lot, opts = {}) => {
     }
   } catch (_e) { /* dims are optional */ }
   try { await saveLotPackage(env, id, lot); } catch (_e) { /* package columns may not exist yet */ }
+  // Feature 44: a duplicate or relist keeps its shipping preset link, ship-from ZIP and placeholder flag.
+  if (lot.shipping_preset_id || lot.ship_from_zip || lot.shipping_calc) {
+    try {
+      await env.DB.prepare("UPDATE lots SET shipping_preset_id = ?, ship_from_zip = ?, shipping_calc = ? WHERE id = ?")
+        .bind(lot.shipping_preset_id || null, lot.ship_from_zip || null, lot.shipping_calc || null, id).run();
+    } catch (_e) { /* columns arrive with migration 0042 */ }
+  }
   // Feature 39: a copy or relist keeps the Buy It Now price / private offer thresholds that still fit its price.
   try {
     let buyNow = null; let accept = null; let decline = null;

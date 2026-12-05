@@ -148,3 +148,40 @@ export const sweepUnpaidOrders = async (env, now, deps) => {
     return n;
   } catch (_e) { return 0; } // columns arrive with migration 0041
 };
+
+/**
+ * Feature 44: a gentle heads-up on an auction listing when this seller's verified-email or prior-purchase rule would stop
+ * the signed-in viewer from bidding. Only those two rules are ever mentioned: never blocks, never unpaid-strike gating.
+ * Returns null when there is nothing to say, else { code, message, steps, threshold_cents }.
+ */
+export const bidNotice = async (env, now, { viewerId, lot }) => {
+  if (!viewerId || !lot || lot.listing_type === "fixed" || lot.seller_id === viewerId || lot.status !== "active") return null;
+  let seller = null;
+  try {
+    seller = await env.DB.prepare("SELECT req_verified_email, req_prior_purchase, req_bid_threshold_cents FROM users WHERE id = ?").bind(lot.seller_id).first();
+  } catch (_e) { return null; }
+  if (!seller || (Number(seller.req_verified_email) !== 1 && Number(seller.req_prior_purchase) !== 1)) return null;
+  // Someone who can't deal with this seller at all hears nothing here; the polite refusal comes if they try.
+  const blk = await env.DB.prepare("SELECT 1 AS x FROM blocks WHERE (blocker_id = ?1 AND blocked_id = ?2) OR (blocker_id = ?2 AND blocked_id = ?1) LIMIT 1").bind(viewerId, lot.seller_id).first();
+  if (blk) return null;
+  const threshold = Math.max(0, Number(seller.req_bid_threshold_cents) || 0);
+  const unmet = [];
+  if (Number(seller.req_verified_email) === 1) {
+    const me = await env.DB.prepare("SELECT email_verified_at FROM users WHERE id = ?").bind(viewerId).first();
+    if (!me || !me.email_verified_at) unmet.push("verify_email");
+  }
+  if (Number(seller.req_prior_purchase) === 1 && !(await hasCompletedPurchase(env, viewerId))) unmet.push("needs_purchase");
+  if (!unmet.length) return null;
+  const where = threshold > 0 ? ` on bids over ${money(threshold)}` : "";
+  const steps = [];
+  if (unmet.includes("verify_email")) steps.push("Verify your email: open the link we sent you, or ask for a new one in your account settings.");
+  if (unmet.includes("needs_purchase")) steps.push("Complete one purchase on Lot-ly first, then come back and bid.");
+  const what = unmet.includes("verify_email") && unmet.includes("needs_purchase")
+    ? "a verified email and at least one completed purchase"
+    : (unmet.includes("verify_email") ? "a verified email" : "at least one completed purchase");
+  return {
+    code: unmet[0], unmet,
+    message: `This seller asks bidders${where} to have ${what}.`,
+    steps, threshold_cents: threshold || null,
+  };
+};
