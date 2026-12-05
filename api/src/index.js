@@ -30,6 +30,7 @@ import {
 } from "./seller-tools.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes } from "./e2e-admin.js";
+import { handleAnalyticsRoutes, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
   releaseStripeOrder, refundStripeOrder, expireUnpaidOrders, retryDueTransfers, pruneStripeEvents, startOrderPayment, connectOnboard,
@@ -233,6 +234,7 @@ const createOrder = async (env, now, { lot, buyerId, amount, source, id, status,
     ).bind(crypto.randomUUID(), orderId, lot.id, amount, lot.title || null, lot.image_keys || null, now),
     ...(card ? [cardOrderSql(env, orderId, now)] : []),
   ]);
+  try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lot.id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   return { id: orderId, amount, fee, shipping: ship.cents, shipping_type: ship.type, total, status: st, checkout_completed_at: checked };
 };
 
@@ -528,6 +530,7 @@ const runMaintenance = async (env, now) => {
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
   try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ }
   try { await backfillLotImageDims(env, now); } catch (_e) { /* image dims are best-effort */ }
+  try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
   try {
     await pollUspsShipments(env, now, {
       hooks: {
@@ -1044,6 +1047,7 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
     if (/NOT NULL|UNIQUE|constraint/i.test(msg)) return { conflict: true };
     throw e;
   }
+  try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lots[0] && lots[0].id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   return { id: orderId };
 };
 
@@ -1445,6 +1449,8 @@ const handleRequest = async (request, env, ctx) => {
     // ---- Feature 34: admin-only seed/cleanup for the e2e regression suite (qa-e2e-*@lot-ly.test only) ----
     const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession } });
     if (e2eRes) return e2eRes;
+    const analyticsRes = await handleAnalyticsRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, ctx, clientIp, cors });
+    if (analyticsRes) return analyticsRes;
 
     // ---- Feature 30: Stripe Connect (404s unless STRIPE_ENABLED=true and all three secrets are set) ----
     if (path.startsWith("/api/stripe/") || /^\/api\/orders\/[^/]+\/pay$/.test(path) || path === "/api/admin/payments" || /^\/api\/admin\/orders\/[^/]+\/clear-flag$/.test(path)) {
@@ -1843,6 +1849,12 @@ const handleRequest = async (request, env, ctx) => {
         if (hit) return hit;
         const viewer = await userIdFromRequest();
         const result = await listLots(env, url, viewer);
+        const q = (url.searchParams.get("q") || "").trim();
+        if (q && !(result && result.lots && result.lots.length)) {
+          const pending = logEvent(env, { name: EVENT_SEARCH_ZERO, query: q, at: now });
+          if (ctx && ctx.waitUntil) ctx.waitUntil(pending);
+          else await pending;
+        }
         return await cachePublicJson(result);
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -2562,6 +2574,7 @@ const handleRequest = async (request, env, ctx) => {
         // the seller looking at their own listing doesn't count as a view
         const r = await env.DB.prepare("UPDATE lots SET views = views + 1 WHERE id = ? AND seller_id != ?").bind(vm[1], viewer || "").run();
         if (viewer) { try { await recordRecentView(env, viewer, vm[1], now); } catch (_e) {} }
+        if (r.meta.changes > 0) { try { await logEvent(env, { name: EVENT_VIEW, lotId: vm[1], at: now }); } catch (_e) {} }
         return json({ counted: r.meta.changes > 0 });
       }
     }

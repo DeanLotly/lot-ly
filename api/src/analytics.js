@@ -468,7 +468,7 @@ export const bustOverviewCache = async (env) => {
   try { await env.DB.prepare("DELETE FROM app_cache WHERE key LIKE 'analytics:overview:%'").run(); } catch (_e) { /* ignore */ }
 };
 
-export async function handleAnalyticsRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, ctx, clientIp }) {
+export async function handleAnalyticsRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, ctx, clientIp, cors = {} }) {
   if (path === "/api/analytics/events" && request.method === "POST") {
     if (!(await rateAllow(env, `analytics:event:ip:${clientIp || "unknown"}`, 120, 3600, now))) {
       return json({ error: "Too many attempts. Try again later." }, 429);
@@ -509,6 +509,7 @@ export async function handleAnalyticsRoutes({ path, request, url, env, now, user
     return new Response(csv, {
       status: 200,
       headers: {
+        ...cors,
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="${name}"`,
         "Cache-Control": "private, no-store",
