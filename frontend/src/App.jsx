@@ -215,7 +215,7 @@ function fmtDate(ts) {
   return new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-function OrderCard({ order, onAction }) {
+function OrderCard({ order, onAction, onClaim }) {
   const [carrier, setCarrier] = useState('')
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState(false)
@@ -276,6 +276,9 @@ function OrderCard({ order, onAction }) {
       {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the seller to ship.</div>}
       {isSeller && order.status === 'delivered' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the buyer to confirm receipt.</div>}
       {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
+      {!isSeller && order.status !== 'pending' && onClaim && (
+        <button onClick={() => onClaim(order.lot_id)} style={{ marginTop: 8, padding: '6px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>Open claim</button>
+      )}
     </div>
   )
 }
@@ -288,6 +291,7 @@ export default function App() {
   const [orders, setOrders] = useState([])
   const [orderView, setOrderView] = useState('buying')
   const [messages, setMessages] = useState([])
+  const [stats, setStats] = useState(null)
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
   const [search, setSearch] = useState('')
@@ -334,6 +338,7 @@ export default function App() {
     if (token) {
       fetch(API + '/api/my-bids', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
+      fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
       fetch(API + '/api/messages', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMessages(d.messages || [])).catch(() => {})
       loadOrders()
@@ -372,6 +377,16 @@ export default function App() {
       localStorage.setItem('lotly-watch', JSON.stringify(next))
       return next
     })
+  }
+
+  const openClaim = async (lotId) => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) return
+    const reason = prompt('Reason for claim:')
+    if (!reason) return
+    await fetch(API + '/api/claims', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, reason }) })
+    setToast('Claim opened')
+    setTimeout(() => setToast(''), 2000)
   }
 
   const respondOffer = async (offerId, action) => {
@@ -479,6 +494,26 @@ export default function App() {
               <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
               <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
             </div>
+            {stats && accountSection === 'overview' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Sales</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.sales || 0}</div>
+                </div>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Active</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.active || 0}</div>
+                </div>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Revenue</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>${((stats.revenue || 0) / 100).toFixed(0)}</div>
+                </div>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Offers</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.pendingOffers || 0}</div>
+                </div>
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
               {['overview', 'orders', 'bids', 'offers', 'messages', 'favorites'].map(s => (
                 <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}</div>
@@ -527,7 +562,7 @@ export default function App() {
               <div style={{ color: '#888', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
             )}
             {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).map(o => (
-              <OrderCard key={o.id} order={o} onAction={orderAction} />
+              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} />
             ))}
           </div>
         )}
