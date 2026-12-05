@@ -1081,7 +1081,7 @@ export default function App() {
         <Suspense fallback={<Fallback />}>
         <div className="page-main">
         {isInfoRoute(route.name) && <Suspense fallback={<Fallback />}><HelpPages page={route.name} onGo={go} /></Suspense>}
-        {user && user.suspended && (
+        {user && !!user.suspended && (
           <div style={{ margin: '0 0 12px', padding: '12px 14px', background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
             This account is suspended{user.suspend_reason ? ': ' + user.suspend_reason : '.'}
           </div>
@@ -1207,7 +1207,7 @@ export default function App() {
               : <ClaimList claims={claims} loaded={claimsLoaded} onOpen={setOpenClaimId} />}
           </div>
         )}
-        {tab === 'account' && user && user.is_admin && accountSection === 'admin' && (
+        {tab === 'account' && user && !!user.is_admin && accountSection === 'admin' && (
           openClaimId
             ? <ClaimDetail claimId={openClaimId} admin onBack={() => { setOpenClaimId(null); claimsChanged() }} onChanged={claimsChanged} />
             : <AdminConsole claims={adminClaims} reports={adminReports} onOpenClaim={setOpenClaimId} onReloadReports={loadAdminClaims} />
