@@ -1,3 +1,4 @@
+import { rulesOf } from '../../shared/combined-shipping.js'
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { InstallHint, registerServiceWorker, reloadWithWaitingWorker } from './pwa.jsx'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
@@ -24,6 +25,7 @@ const SupportInbox = lazy(() => import('./SupportInbox.jsx').then((m) => ({ defa
 const CreateModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CreateModal })))
 const CheckoutModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CheckoutModal })))
 const PayoutsPage = lazy(() => import('./PayoutsPages.jsx').then((m) => ({ default: m.PayoutsPage })))
+import { AccountTabs } from './AccountTabs.jsx'
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
 const SellerDashboard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerDashboard })))
 const MyListings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.MyListings })))
@@ -328,8 +330,8 @@ export default function App() {
     if (!user) { setShowAuth(true); return }
     setShopBundleCart((prev) => {
       const next = (prev && prev.sellerId === info.sellerId)
-        ? { ...prev, sellerName: info.sellerName || prev.sellerName, tiers: info.tiers || prev.tiers, shippingCents: info.shippingCents != null ? info.shippingCents : prev.shippingCents }
-        : { sellerId: info.sellerId, sellerName: info.sellerName, tiers: info.tiers || [], shippingCents: info.shippingCents != null ? info.shippingCents : null, items: [] }
+        ? { ...prev, sellerName: info.sellerName || prev.sellerName, tiers: info.tiers || prev.tiers, shippingCents: info.shippingCents != null ? info.shippingCents : prev.shippingCents, combined: info.combined !== undefined ? info.combined : prev.combined }
+        : { sellerId: info.sellerId, sellerName: info.sellerName, tiers: info.tiers || [], shippingCents: info.shippingCents != null ? info.shippingCents : null, combined: info.combined || null, items: [] }
       try { sessionStorage.setItem('lotly-bundle-tray', JSON.stringify(next)) } catch {}
       return next
     })
@@ -353,7 +355,7 @@ export default function App() {
       let next
       if (prev && prev.sellerId && prev.sellerId !== lot.seller_id) {
         setTimeout(() => showToast('Started a new bundle with ' + (lot.seller_name || extra.sellerName || 'this seller')), 0)
-        next = { sellerId: lot.seller_id, sellerName: lot.seller_name || extra.sellerName, tiers: parseTiers(lot.seller_bundle_tiers || extra.tiers), shippingCents: extra.shippingCents != null ? extra.shippingCents : null, items: [item] }
+        next = { sellerId: lot.seller_id, sellerName: lot.seller_name || extra.sellerName, tiers: parseTiers(lot.seller_bundle_tiers || extra.tiers), shippingCents: extra.shippingCents != null ? extra.shippingCents : (lot.seller_bundle_ship_cents != null ? lot.seller_bundle_ship_cents : null), combined: rulesOf(lot.seller_combined_ship) || extra.combined || null, items: [item] }
       } else if (prev && (prev.items || []).some((i) => i.id === lot.id)) {
         next = { ...prev, items: prev.items.filter((i) => i.id !== lot.id) }
         if (!next.items.length) next = { ...next, items: [] }
@@ -364,7 +366,8 @@ export default function App() {
           sellerId: lot.seller_id,
           sellerName: (prev && prev.sellerName) || lot.seller_name || extra.sellerName,
           tiers: (prev && prev.tiers && prev.tiers.length) ? prev.tiers : parseTiers(lot.seller_bundle_tiers || extra.tiers),
-          shippingCents: prev && prev.shippingCents != null ? prev.shippingCents : (extra.shippingCents != null ? extra.shippingCents : null),
+          shippingCents: prev && prev.shippingCents != null ? prev.shippingCents : (extra.shippingCents != null ? extra.shippingCents : (lot.seller_bundle_ship_cents != null ? lot.seller_bundle_ship_cents : null)),
+          combined: (prev && prev.combined) || rulesOf(lot.seller_combined_ship) || extra.combined || null,
           items,
         }
       }
@@ -450,6 +453,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return
+    if (phone) { try { const el = document.querySelector('.account-tabs [aria-current="page"]'); if (el && el.scrollIntoView) el.scrollIntoView({ inline: 'nearest', block: 'nearest' }) } catch (_e) { /* cosmetic */ } }
     if (accountSection === 'dashboard') loadOrders()
     if (accountSection === 'listings') loadMyLots()
     if (accountSection === 'offers') loadOffers()
@@ -1213,7 +1217,7 @@ export default function App() {
     const data = await res.json()
     const autoAccepted = !data.error && data.auto_accepted && data.order_id
     setToast(data.error || (autoAccepted ? 'Your offer was accepted. Complete checkout to finish.' : (payload.lot_ids ? 'Bundle offer sent' : 'Offer sent')))
-    setTimeout(() => setToast(''), data.error ? 4500 : 2500)
+    setTimeout(() => setToast(''), data.error ? (data.can_resend ? 9000 : 4500) : 2500)
     if (autoAccepted) {
       closeLot(); loadOffers(); loadOrders()
       openCheckout({ orderId: data.order_id })
@@ -1311,8 +1315,8 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: phone ? 0 : 18, flexWrap: 'wrap', justifyContent: 'flex-end', minHeight: 44 }}>
             {!phone && (
               <nav className="header-nav" aria-label="Primary" style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                {[['Home', '/'], ['Following', '/following'], ['Watchlist', '/watchlist'], ['Account', user ? '/account' : null]].map(([label, path]) => (
-                  <button key={label} type="button" onClick={() => path ? go(path) : (setShowAuth(true), go('/account'))} style={{ background: 'none', border: 'none', color: navItemActive(label, route.name) ? '#fff' : '#bbb', fontWeight: navItemActive(label, route.name) ? 700 : 500, fontSize: 14, cursor: 'pointer', padding: '8px 10px', minHeight: 36 }}>{label}</button>
+                {[['Home', '/'], ['Following', '/following'], ['Watchlist', '/watchlist'], ['Account', user ? '/account' : null], ...(user && user.is_admin ? [['Admin', '/account/admin']] : [])].map(([label, path]) => (
+                  <button key={label} type="button" className={label === 'Admin' ? 'nav-admin' : undefined} onClick={() => path ? go(path) : (setShowAuth(true), go('/account'))} style={{ background: 'none', border: 'none', color: (label === 'Admin' ? (route.name === 'account' && accountSection === 'admin') : navItemActive(label, route.name)) ? '#fff' : '#bbb', fontWeight: (label === 'Admin' ? (route.name === 'account' && accountSection === 'admin') : navItemActive(label, route.name)) ? 700 : 500, fontSize: 14, cursor: 'pointer', padding: '8px 10px', minHeight: 36 }}>{label}</button>
                 ))}
                 <button type="button" className="btn-sell" onClick={() => user ? setShowCreate(true) : setShowAuth(true)} style={{ background: '#fff', color: '#111', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer', padding: '8px 12px', minHeight: 36 }}>Sell</button>
               </nav>
@@ -1393,11 +1397,9 @@ export default function App() {
         {route.name === 'unsubscribe' && <UnsubscribePage params={route} api={apiFetch} onGo={go} />}
         {tab === 'account' && user && (
           <div>
-            <div className="account-tabs" tabIndex={0} aria-label="Account sections" style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', maxWidth: '100%', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
-              {ACCOUNT_SECTIONS.filter(s => s !== 'admin' || (user && user.is_admin)).map(s => (
-                <div key={s} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '10px 14px', minHeight: 40, borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}{s === 'notifications' && unreadNotifs > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadNotifs}</span> : null}</div>
-              ))}
-            </div>
+            <AccountTabs sections={ACCOUNT_SECTIONS.filter(s => s !== 'admin' || (user && user.is_admin))} phone={phone} admin={!!(user && user.is_admin)} render={(s) => (
+              <div key={s} role="link" tabIndex={0} aria-current={accountSection === s ? 'page' : undefined} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('/account/' + s) } }} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '10px 14px', minHeight: 40, borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}{s === 'notifications' && unreadNotifs > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadNotifs}</span> : null}</div>
+            )} />
           </div>
         )}
         {tab === 'account' && user && accountSection === 'overview' && (
@@ -1624,7 +1626,7 @@ export default function App() {
             onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }}
           />
         )}
-        {tab === 'account' && user && accountSection === 'settings' && <SellerSettings onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
+        {tab === 'account' && user && accountSection === 'settings' && <SellerSettings user={user} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
         {tab === 'account' && user && accountSection === 'notifications' && (
           <NotificationsPage items={notifItems} loaded={notifLoaded} hasMore={notifHasMore} loadingMore={notifLoadingMore} onOpen={openNotification} onLoadMore={() => loadNotifs(true)} onMarkAll={markAllNotifs} unread={unreadNotifs} />
         )}

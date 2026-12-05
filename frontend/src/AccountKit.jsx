@@ -16,7 +16,9 @@ import {
 } from './lib.jsx'
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
 import { US_STATES, US_EXTRA_STATES, normalizeUsState, normalizeZip, isUsCountry, MAX_SAVED_ADDRESSES } from '../../shared/address.js'
+import { checkZipState } from '../../shared/zip-state.js'
 import { ShipFromCard, ShipFromNote, useShipFrom, ReplyLine } from './Away45.jsx'
+import { AutoReplyEditor, CombinedShippingCard } from './Away46.jsx'
 import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets, presetSummary } from './ShippingPresets.jsx'
 import { BuyerChip } from './Trust44.jsx'
 import { StockEditor, initialStock } from './Variations.jsx'
@@ -623,6 +625,9 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
   const [trust, setTrust] = useState(null)
   const [modBusy, setModBusy] = useState('')
   const [pay, setPay] = useState(null)
+  const [attn, setAttn] = useState(null)
+  const [attnDetail, setAttnDetail] = useState(null)
+  const loadAttention = (detail) => apiFetch('/api/admin/attention' + (detail ? '?detail=1' : ''), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.error) return; setAttn(d); if (detail) setAttnDetail(d) }).catch(() => {})
   const loadPayments = () => apiFetch('/api/admin/payments', { headers: authHeaders() }).then(r => r.json()).then(d => setPay(d.error ? { error: d.error } : d)).catch(() => setPay({ error: 'Could not load payments' }))
   useEffect(() => { if (cardOn) loadPayments() }, [cardOn])
   const loadStats = () => apiFetch('/api/admin/stats', { headers: authHeaders() }).then(r => r.json()).then(d => { if (!d.error) setStats(d) })
@@ -633,7 +638,8 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
     const d = await (await apiFetch('/api/admin/users/' + encodeURIComponent(id) + '/trust', { headers: authHeaders() })).json()
     setTrust(d.trust || null)
   }
-  useEffect(() => { loadStats(); loadReturns(); loadModeration(); loadAudit() }, [])
+  useEffect(() => { loadStats(); loadReturns(); loadModeration(); loadAudit(); loadAttention() }, [])
+  useEffect(() => { if (view === 'stuck' || view === 'users') loadAttention(true) }, [view])
   const searchUsers = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/users?q=' + encodeURIComponent(qUser), { headers: authHeaders() })).json(); setUsers(d.users || []) }
   const searchLots = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/listings?q=' + encodeURIComponent(qLot), { headers: authHeaders() })).json(); setListings(d.listings || []) }
   const searchReviews = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/reviews?all=1&q=' + encodeURIComponent(qReview), { headers: authHeaders() })).json(); setReviews(d.reviews || []) }
@@ -641,26 +647,44 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
     const d = await (await apiFetch(path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body || {}) })).json()
     if (d.error) { setMsg(d.error); return }
     setMsg('Saved')
-    loadStats(); loadReturns(); loadModeration(); loadAudit(); onReloadReports && onReloadReports()
+    loadStats(); loadReturns(); loadModeration(); loadAudit(); loadAttention(view === 'stuck' || view === 'users'); onReloadReports && onReloadReports()
     if (users.length) searchUsers()
     if (listings.length) searchLots()
     if (reviews.length) searchReviews()
   }
   const tab = (id, label, n) => (
-    <div key={id} onClick={() => setView(id)} style={{ padding: '8px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: view === id ? '#111' : '#fff', color: view === id ? '#fff' : '#333', border: '1px solid #eee' }}>{label}{n ? ` (${n})` : ''}</div>
+    <div key={id} role="tab" tabIndex={0} aria-selected={view === id} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView(id) } }} onClick={() => setView(id)} style={{ padding: '8px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: view === id ? '#111' : '#fff', color: view === id ? '#fff' : '#333', border: '1px solid #eee' }}>{label}{n ? ` (${n})` : ''}</div>
   )
   const moneyish = (c) => '$' + ((c || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const legacyStats = stats ? (
+    <div style={{ marginTop: 16 }}>
+      <div style={{ fontSize: 13, fontWeight: 700, margin: '0 0 8px' }}>Totals, all time</div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
+          {[['Users', stats.users], ['Suspended', stats.users_suspended], ['Active listings', stats.listings_active], ['Orders', stats.orders], ['GMV', moneyish(stats.gmv)], ['Completed GMV', moneyish(stats.gmv_completed)], ['Open claims', stats.claims_open], ['Escalated claims', stats.claims_escalated], ['Escalated returns', stats.returns_escalated], ['Open reports', stats.reports_open], ['Open flags', stats.flags_open]].map(([k, v]) => (
+            <div key={k} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
+              <div style={{ fontSize: 11, color: '#6b6b6b' }}>{k}</div>
+              <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>{v}</div>
+            </div>
+          ))}
+          <div style={{ gridColumn: '1 / -1', background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Orders by status</div>
+            {Object.entries(stats.orders_by_status || {}).map(([st, row]) => (
+              <div key={st} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}><span>{st}</span><span>{row.count} · {moneyish(row.amount)}</span></div>
+            ))}
+          </div>
+        </div>
+    </div>
+  ) : null
   return (
     <div>
       <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Admin</div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        {tab('overview', 'Overview')}
-        {tab('stats', 'Stats')}
-        {tab('claims', 'Claims', claims && claims.length)}
-        {tab('reports', 'Reports', reports && reports.length)}
-        {tab('moderation', 'Moderation', flags && flags.length)}
-        {tab('returns', 'Returns', rets.length)}
-        {tab('users', 'Users')}
+      <div className="admin-subtabs" role="tablist" aria-label="Admin sections" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        {tab('overview', 'Overview', attn ? (attn.claims + attn.returns + attn.reports + attn.moderation + attn.tickets + attn.flagged_users + attn.stuck_orders + (attn.payments_flagged || 0)) : 0)}
+        {tab('claims', 'Claims & returns', (claims ? claims.length : 0) + rets.length)}
+        {tab('reports', 'Reports & flags', (reports ? reports.length : 0) + (flags ? flags.filter(f => f.status === 'open').length : 0))}
+        {tab('stuck', 'Stuck orders', attn && attn.stuck_orders)}
+        {tab('users', 'Users', attn && attn.flagged_users)}
         {tab('listings', 'Listings')}
         {tab('reviews', 'Reviews')}
         {cardOn && tab('payments', 'Payments', pay && pay.flagged ? pay.flagged.length : (stats && stats.payments_flagged) || 0)}
@@ -691,27 +715,13 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
       )}
       {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginBottom: 8 }}>{msg}</div>}
       {view === 'overview' && (
-        <AdminOverview />
+        <AdminOverview attention={attn} onGo={setView} extra={legacyStats} />
       )}
-      {view === 'stats' && stats && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
-          {[['Users', stats.users], ['Suspended', stats.users_suspended], ['Active listings', stats.listings_active], ['Orders', stats.orders], ['GMV', moneyish(stats.gmv)], ['Completed GMV', moneyish(stats.gmv_completed)], ['Open claims', stats.claims_open], ['Escalated claims', stats.claims_escalated], ['Escalated returns', stats.returns_escalated], ['Open reports', stats.reports_open], ['Open flags', stats.flags_open]].map(([k, v]) => (
-            <div key={k} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
-              <div style={{ fontSize: 11, color: '#6b6b6b' }}>{k}</div>
-              <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>{v}</div>
-            </div>
-          ))}
-          <div style={{ gridColumn: '1 / -1', background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Orders by status</div>
-            {Object.entries(stats.orders_by_status || {}).map(([st, row]) => (
-              <div key={st} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}><span>{st}</span><span>{row.count} · {moneyish(row.amount)}</span></div>
-            ))}
-          </div>
-        </div>
-      )}
-      {view === 'claims' && (claims && claims.length ? <ClaimList claims={claims} loaded onOpen={onOpenClaim} /> : <div style={{ color: '#6b6b6b', fontSize: 14 }}>No escalated claims</div>)}
+      {view === 'claims' && <div style={{ fontSize: 13, fontWeight: 700, margin: '0 0 8px' }}>Escalated claims</div>}
+      {view === 'claims' && (claims && claims.length ? <ClaimList claims={claims} loaded onOpen={onOpenClaim} /> : <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>No escalated claims</div>)}
       {view === 'reports' && (
         <div>
+          <div style={{ fontSize: 13, fontWeight: 700, margin: '0 0 8px' }}>Open reports</div>
           {(!reports || !reports.length) && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No open reports</div>}
           {(reports || []).map(r => (
             <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
@@ -726,8 +736,9 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
           ))}
         </div>
       )}
-      {view === 'returns' && (
-        <div>
+      {view === 'claims' && (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, margin: '0 0 8px' }}>Escalated returns</div>
           {!rets.length && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No escalated returns</div>}
           {rets.map(r => (
             <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
@@ -741,12 +752,40 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
           ))}
         </div>
       )}
+      {view === 'stuck' && (
+        <div className="admin-stuck">
+          <div style={{ fontSize: 13, color: '#555', marginBottom: 10 }}>Paid orders unshipped for {(attn && attn.thresholds && attn.thresholds.unshipped_days) || 10}+ days (sellers who are away are left out), shipped orders not delivered after {(attn && attn.thresholds && attn.thresholds.undelivered_days) || 30}+ days, and orders with a payment flag.</div>
+          {!attnDetail && <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div>}
+          {attnDetail && (!attnDetail.stuck_list || !attnDetail.stuck_list.length) && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No stuck orders</div>}
+          {attnDetail && (attnDetail.stuck_list || []).map(o => (
+            <div key={o.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><div style={{ fontWeight: 600, fontSize: 14 }}>{o.title}</div><div style={{ fontSize: 13, fontWeight: 600 }}>{moneyish(o.total)}</div></div>
+              <div style={{ fontSize: 12, color: '#b42318', margin: '4px 0' }}>{o.why}</div>
+              <div style={{ fontSize: 12, color: '#6b6b6b' }}>Order {o.id.slice(0, 8)} · {o.status} · {o.buyer_name || 'Buyer'} → {o.seller_name || 'Seller'}</div>
+            </div>
+          ))}
+        </div>
+      )}
       {view === 'users' && (
         <div>
           <form onSubmit={searchUsers} style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
             <input value={qUser} onChange={e => setQUser(e.target.value)} placeholder="Search name, email or username" style={{ flex: 1, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10 }} />
             <button type="submit" style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontWeight: 600 }}>Search</button>
           </form>
+          {!users.length && attnDetail && attnDetail.flagged_list && attnDetail.flagged_list.length > 0 && (
+            <div className="admin-flagged-users" style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, margin: '0 0 8px' }}>Flagged users ({attnDetail.flagged_list.length})</div>
+              {attnDetail.flagged_list.map(u => (
+                <div key={u.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <div style={{ fontWeight: 600 }}>{u.name || u.username || u.email}</div>
+                    <div style={{ fontSize: 12, color: '#666' }}>{u.email} · {u.open_flags} open flag{u.open_flags === 1 ? '' : 's'} · {u.open_reports} open report{u.open_reports === 1 ? '' : 's'}</div>
+                  </div>
+                  <button type="button" onClick={() => { setQUser(u.email || u.name || ''); apiFetch('/api/admin/users?id=' + encodeURIComponent(u.id), { headers: authHeaders() }).then(r => r.json()).then(d => setUsers(d.users || [])) }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, cursor: 'pointer' }}>Review</button>
+                </div>
+              ))}
+            </div>
+          )}
           {users.map(u => (
             <div key={u.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
               <div style={{ fontWeight: 600 }}>{u.name || u.username || u.email} {u.is_demo ? '· demo' : ''}{u.is_admin ? ' · admin' : ''}</div>
@@ -790,8 +829,9 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
           ))}
         </div>
       )}
-      {view === 'moderation' && (
-        <div>
+      {view === 'reports' && (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, margin: '0 0 8px' }}>Moderation queue</div>
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
             {[['open', 'Open'], ['all', 'All']].map(([id, label]) => (
               <button key={id} type="button" onClick={() => { setFlagStatus(id); loadModeration(id) }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #eee', background: flagStatus === id ? '#111' : '#fff', color: flagStatus === id ? '#fff' : '#333', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{label}</button>
@@ -1190,7 +1230,8 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       )}
       {isSeller && order.status === 'pending' && !pickup && (
         <div>
-          {order.ship_by ? <div style={{ fontSize: 12, color: (order.ship_by < Date.now()/1000 && !order.shipped_at) ? '#a11' : '#666', marginBottom: 6 }}>Ship by {fmtDate(order.ship_by)}{order.handling_days ? ` · ${order.handling_days}-day handling` : ''}</div> : null}
+          {order.handling_paused ? <div className="handling-paused" style={{ fontSize: 12, color: '#5C4A3A', background: '#F6EFE4', borderRadius: 8, padding: '6px 10px', marginBottom: 6 }}>Handling time is paused while you're away, so this order won't count as late. Ship it whenever you're ready; the clock restarts when you're back.</div> : null}
+          {order.ship_by && !order.handling_paused ? <div style={{ fontSize: 12, color: (order.ship_by < Date.now()/1000 && !order.shipped_at) ? '#a11' : '#666', marginBottom: 6 }}>Ship by {fmtDate(order.ship_by)}{order.handling_days ? ` · ${order.handling_days}-day handling` : ''}</div> : null}
           <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
             <select aria-label="Carrier" value={carrier} onChange={e => setCarrier(e.target.value)} style={input}>
               <option value="USPS">USPS (recommended)</option>
@@ -1218,7 +1259,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       {!isSeller && order.status === 'picked_up' && !order.claim_active && (
         <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I picked it up</button>
       )}
-      {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : 'Waiting for the seller to ship.'}</div>}
+      {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : (order.handling_paused ? 'Waiting for the seller to ship. They are away right now, so the shipping clock is paused until they are back.' : 'Waiting for the seller to ship.')}</div>}
       {isSeller && (order.status === 'delivered' || order.status === 'picked_up') && <div style={{ fontSize: 12, color: '#6b6b6b' }}>Waiting for the buyer to confirm {pickup ? 'pickup' : 'receipt'}.</div>}
       {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
       {order.status === 'confirmed' && (() => {
@@ -1300,12 +1341,17 @@ export function addressIssues(v) {
   else if (us && !normalizeUsState(v.state)) e.state = 'Use a US state, like OR or Oregon'
   if (!String(v.zip || '').trim()) e.zip = 'Enter the ZIP code'
   else if (us && !normalizeZip(v.zip)) e.zip = 'Use 5 digits, or ZIP+4 like 97201-1234'
+  // Feature 46: a ZIP that belongs to another state is nearly always a typo; the person can confirm it's right.
+  if (us && !e.state && !e.zip && v.state && v.zip && !v.confirm_zip_state) {
+    const fit = checkZipState(v.zip, normalizeUsState(v.state))
+    if (!fit.ok) e.zip_state = fit.message
+  }
   return e
 }
 
 export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix = 'addr' }) {
   const [seen, setSeen] = useState({})
-  const set = (k, v) => onChange({ ...value, [k]: v })
+  const set = (k, v) => onChange({ ...value, [k]: v, ...((k === 'state' || k === 'zip') ? { confirm_zip_state: false } : {}) })
   const issues = addressIssues(value)
   const err = (k) => (showErrors || seen[k]) && issues[k] ? issues[k] : ''
   const blur = (k) => setSeen(x => ({ ...x, [k]: true }))
@@ -1341,6 +1387,15 @@ export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix
           {msg('zip')}
         </div>
       </div>
+      {issues.zip_state && (showErrors || (seen.zip && seen.state)) && (
+        <div className="addr-zip-state" role="alert" style={{ background: '#FFF4E5', border: '1px solid #E8C48F', borderRadius: 10, padding: '8px 10px', fontSize: 13, color: '#5C3A0A' }}>
+          <div>{issues.zip_state}</div>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, fontSize: 13 }}>
+            <input type="checkbox" name="confirm_zip_state" checked={!!value.confirm_zip_state} onChange={e => onChange({ ...value, confirm_zip_state: e.target.checked })} />
+            This address is correct, use it anyway
+          </label>
+        </div>
+      )}
       <input placeholder="Country" autoComplete="country" value={value.country} onChange={e => set('country', e.target.value)} style={input('country')} />
     </div>
   )
@@ -2216,7 +2271,7 @@ export function SalesChart({ daily }) {
   )
 }
 
-export function SellerSettings({ onToast }) {
+export function SellerSettings({ onToast, user }) {
   const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState('')
   const [tiers, setTiers] = useState([])
@@ -2227,6 +2282,10 @@ export function SellerSettings({ onToast }) {
   const [until, setUntil] = useState('')
   const [reply, setReply] = useState('')
   const [vacHide, setVacHide] = useState(false)
+  const [autoText, setAutoText] = useState('')
+  const [autoOn, setAutoOn] = useState(true)
+  const [combined, setCombined] = useState(null)
+  const [flatShipCents, setFlatShipCents] = useState(null)
   const sf = useShipFrom()
   const [liveAuctions, setLiveAuctions] = useState({ count: 0, auctions: [] })
   const [maxItems, setMaxItems] = useState(20)
@@ -2247,6 +2306,10 @@ export function SellerSettings({ onToast }) {
     setUntil(st.vacation_until && st.vacation_until * 1000 > Date.now() ? new Date(st.vacation_until * 1000).toLocaleDateString('en-CA') : '')
     setReply(st.vacation_message || '')
     setVacHide(!!st.vacation_hide)
+    setAutoText(st.vacation_reply || '')
+    setAutoOn(st.vacation_reply_on !== false)
+    setCombined(st.combined_ship || null)
+    setFlatShipCents(st.bundle_shipping_cents != null ? st.bundle_shipping_cents : null)
     if (st.max_bundle_items) setMaxItems(st.max_bundle_items)
     setAvatarKey(st.avatar_key || '')
     setCity(st.shop_city || '')
@@ -2266,7 +2329,7 @@ export function SellerSettings({ onToast }) {
       const res = await apiFetch('/api/seller-settings', { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) })
       const d = await res.json()
       if (d.error) setErr(d.error)
-      else { apply(d.settings); if (d.live_auctions) setLiveAuctions(d.live_auctions); onToast && onToast(which === 'bundles' ? 'Bundle discounts saved' : which === 'shop' ? 'Shop profile saved' : (d.settings.vacation_mode ? 'Vacation mode is on' : 'Vacation mode is off')) }
+      else { apply(d.settings); if (d.live_auctions) setLiveAuctions(d.live_auctions); onToast && onToast(which === 'bundles' ? 'Bundle discounts saved' : which === 'combined' ? 'Combined shipping saved' : which === 'shop' ? 'Shop profile saved' : (d.settings.vacation_mode ? 'Vacation mode is on' : 'Vacation mode is off')) }
     } catch { setErr('Could not save') }
     setBusy('')
   }
@@ -2281,7 +2344,7 @@ export function SellerSettings({ onToast }) {
       if (!Number.isFinite(t)) { setErr('Enter a valid return date'); return }
       untilSecs = Math.floor(t / 1000)
     }
-    const body = { vacation_mode: vac, vacation_until: untilSecs, vacation_message: reply, vacation_hide: vacHide }
+    const body = { vacation_mode: vac, vacation_until: untilSecs, vacation_message: reply, vacation_hide: vacHide, vacation_reply: autoText, vacation_reply_on: autoOn }
     if (vac && !vacActive && liveAuctions.count > 0) {
       const n = liveAuctions.count
       const ok = window.confirm(`You have ${n} live auction${n === 1 ? '' : 's'}. They will keep running, but buyers can't bid, buy, or offer while you're away. Turn vacation mode on anyway?`)
@@ -2357,6 +2420,7 @@ export function SellerSettings({ onToast }) {
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginBottom: 12 }}><input type="radio" checked={customShip} onChange={() => setCustomShip(true)} /> Flat bundle shipping $<input type="number" min="0" step="0.01" value={shipVal} onChange={e => { setShipVal(e.target.value); setCustomShip(true) }} style={{ ...field, width: 80 }} aria-label="Flat bundle shipping" /></label>
         <button type="button" disabled={busy === 'bundles'} onClick={saveBundles} style={{ ...small, opacity: busy === 'bundles' ? 0.6 : 1 }}>Save bundle settings</button>
       </div>
+      <CombinedShippingCard rules={combined} flatCents={flatShipCents} busy={busy === 'combined'} onSave={(body) => save('combined', body)} />
       <div style={card}>
         <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>🏝 Vacation mode</div>
         <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>While you're away your listings stay visible with an "Away until" banner, but nobody can buy, bid, make offers, and you can't reserve items. Running auctions are not cancelled — they keep counting down. Messages still arrive and get your automatic reply. Vacation mode turns itself off on your return date and the shops' followers are told you're back.</div>
@@ -2373,6 +2437,7 @@ export function SellerSettings({ onToast }) {
             <div style={{ fontSize: 11, color: '#6b6b6b', marginBottom: 10 }}>Vacation mode ends automatically after this day. Leave blank to stay away until you turn it off.</div>
             <div style={{ fontSize: 13, marginBottom: 6 }}>Automatic reply to messages (optional)</div>
             <textarea value={reply} onChange={e => setReply(e.target.value)} maxLength={500} rows={3} placeholder="Hi! I'm away right now and will reply when I'm back." style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 10 }} />
+            <AutoReplyEditor template={autoText} on={autoOn} onTemplate={setAutoText} onOn={setAutoOn} shopName={(user && user.name) || ''} until={until ? Math.floor(new Date(until + 'T23:59:59').getTime() / 1000) : null} note={reply} />
             <label className="vacation-hide" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, marginBottom: 10, lineHeight: 1.4 }}><input type="checkbox" name="vacation_hide" checked={vacHide} onChange={e => setVacHide(e.target.checked)} style={{ marginTop: 3 }} /> <span>Also hide my listings from browse and search while I'm away<span style={{ display: 'block', fontSize: 11, color: '#6b6b6b' }}>Leave this off and they stay visible with an "Away until" banner.</span></span></label>
           </>
         )}
