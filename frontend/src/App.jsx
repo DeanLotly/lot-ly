@@ -41,6 +41,7 @@ const SellerSettings = lazy(() => import('./AccountKit.jsx').then((m) => ({ defa
 import { FeedOnboardingSheet, FeedPrefsPage } from './FeedOnboarding.jsx'
 import TurnstileBox from './Turnstile.jsx'
 import { stockPayload } from './Variations.jsx'
+import { scheduleBody } from './Listing42.jsx'
 const ClaimModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimModal })))
 const ClaimList = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimList })))
 const ClaimDetail = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimDetail })))
@@ -733,6 +734,13 @@ export default function App() {
   }
 
   const unpublishLot = async (lot) => {
+    if (lot.status === 'scheduled') {
+      const r = await apiFetch('/api/lots/' + encodeURIComponent(lot.id), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ unschedule: true }) }).then(x => x.json()).catch(() => ({ error: 'Could not move to drafts' }))
+      if (r.error) return toastMsg(r.error)
+      toastMsg('Moved to drafts')
+      loadMyLots()
+      return
+    }
     const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id) + '/unpublish', { method: 'POST', headers: authHeaders(true) }).then(r => r.json()).catch(() => ({ error: 'Could not move to drafts' }))
     if (res.error) return toastMsg(res.error)
     toastMsg('Moved to drafts')
@@ -1089,9 +1097,9 @@ export default function App() {
     }
   }
 
-  const submitReview = async (orderId, rating, body, photoKey) => {
+  const submitReview = async (orderId, rating, body, photoKey, subRatings) => {
     try {
-      const res = await apiFetch('/api/reviews', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: orderId, rating, body, photo_key: photoKey || undefined }) })
+      const res = await apiFetch('/api/reviews', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: orderId, rating, body, photo_key: photoKey || undefined, sub_ratings: subRatings && Object.values(subRatings).some(Boolean) ? subRatings : undefined }) })
       const d = await res.json()
       if (!d.error) loadOrders()
       return d
@@ -1788,7 +1796,7 @@ export default function App() {
         </div>
       )}
       {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
-      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock, edit, lotId, draft, publish }) => {
+      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock, edit, lotId, draft, publish, schedule, wasScheduled }) => {
         const keys = []
         const alts = []
         const photoKeys = {}
@@ -1815,6 +1823,9 @@ export default function App() {
           if (keys.length) { body.image_keys = keys.join(','); body.image_alts = alts }
           else if (alts.some(Boolean)) body.image_alts = alts
           if (publish) body.publish = true
+          const sb = scheduleBody(schedule)
+          if (sb) Object.assign(body, sb)
+          else if (wasScheduled) body.unschedule = true
           Object.assign(body, stockFields)
           const updated = await apiFetch('/api/lots/' + encodeURIComponent(lotId), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) }).then(r => r.json())
           if (updated.error) {
@@ -1823,7 +1834,7 @@ export default function App() {
             return updated
           }
           setEditLot(null)
-          setToast(publish ? 'Listing published' : 'Listing updated')
+          setToast(publish ? 'Listing published' : (sb ? 'Listing scheduled' : (wasScheduled ? 'Moved to drafts' : 'Listing updated')))
           setTimeout(() => setToast(''), 2000)
           loadMyLots()
           loadLots({ append: false })
@@ -1841,6 +1852,8 @@ export default function App() {
         }
         if (listingType === 'auction') payload.auto_relist_max = parseInt(autoRelist, 10) || 0
         Object.assign(payload, stockFields)
+        const createSb = draft ? null : scheduleBody(schedule)
+        if (createSb) { Object.assign(payload, createSb); payload.ends_at = listingType === 'fixed' ? null : Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600) }
         const created = await apiFetch('/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) }).then(r => r.json())
         if (created.error) {
           setToast(created.error)
@@ -1848,12 +1861,12 @@ export default function App() {
           return created
         }
         setShowCreate(false)
-        setToast(draft ? 'Draft saved' : 'Lot listed')
+        setToast(draft ? 'Draft saved' : (createSb ? 'Listing scheduled' : 'Lot listed'))
         setTimeout(() => setToast(''), 2000)
         loadMyLots()
         loadLots({ append: false })
-        if (created.id && !draft) openLot(created.id)
-        else if (draft) go('/account/listings')
+        if (created.id && !draft && !createSb) openLot(created.id)
+        else if (draft || createSb) go('/account/listings')
         return created
       }} />}
       </Suspense>

@@ -151,6 +151,11 @@ export function VariantPicker({ lot, picked, onPick }) {
   if (!dims.length) return null
   const state = optionState(dims, variants, picked)
   const chosen = findVariant(dims, variants, picked)
+  // Feature 42: an option whose stock is all held for another buyer reads "reserved", not "sold out".
+  const heldOpt = (i, value) => {
+    const vs = variants.filter((v) => (i === 0 ? v.opt1 : v.opt2) === value)
+    return vs.length > 0 && vs.every((v) => (Number(v.quantity) || 0) <= 0) && vs.some((v) => Number(v._held) > 0)
+  }
   return (
     <div className="variant-picker" style={{ display: 'grid', gap: 10, margin: '4px 0 12px' }}>
       {dims.map((name, i) => (
@@ -168,7 +173,7 @@ export function VariantPicker({ lot, picked, onPick }) {
                   <input id={id} type="radio" name={`${uid}-dim${i}`} value={o.value} checked={on} disabled={!o.available}
                     onChange={() => { const next = [...picked]; next[i] = o.value; onPick(next) }}
                     style={{ position: 'absolute', opacity: 0, width: 1, height: 1, margin: 0 }} />
-                  {o.value}{o.available ? null : <span className="sr-only"> (sold out)</span>}
+                  {o.value}{o.available ? null : <span className="sr-only"> ({heldOpt(i, o.value) ? 'reserved' : 'sold out'})</span>}
                 </label>
               )
             })}
@@ -179,7 +184,7 @@ export function VariantPicker({ lot, picked, onPick }) {
         {chosen
           ? (Number(chosen.quantity) > 0
             ? <span><b style={{ color: '#1C4A32' }}>{money(unitPriceOf(lot, chosen))}</b> · {variantLabel(dims, chosen)} · {chosen.quantity} available</span>
-            : <span>{variantLabel(dims, chosen)} is sold out</span>)
+            : <span>{variantLabel(dims, chosen)} is {Number(chosen._held) > 0 ? 'reserved for another buyer' : 'sold out'}</span>)
           : <span>Choose {dims.map((d) => d.toLowerCase()).join(' and ')} to see price and stock</span>}
       </div>
     </div>
