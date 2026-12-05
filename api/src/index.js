@@ -13,6 +13,7 @@ import {
   notifyEndingSoon, leadingBidderForClose, minNextBid, bidIncrement,
 } from "./auction.js";
 import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
+import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -57,6 +58,7 @@ const NOTIFY_TYPES = [
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
+  "followed_seller_listing",
 ];
 
 const notifyEnabled = async (env, userId, type) => {
@@ -436,8 +438,8 @@ const computeSellerBadges = async (env, now) => {
   lastBadgeAt = now || Math.floor(Date.now() / 1000);
   await env.DB.prepare(`
     UPDATE users SET
-      seller_rating_avg = (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer'),
-      seller_rating_count = (SELECT COUNT(*) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer')
+      seller_rating_avg = (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL),
+      seller_rating_count = (SELECT COUNT(*) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer' AND r.hidden_at IS NULL)
   `).run();
   await env.DB.prepare(`
     UPDATE users SET badge_top_rated = CASE
@@ -482,6 +484,7 @@ const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   try { await notifyEndingSoon(env, now, notify); } catch (_e) { /* auction alerts are best-effort */ }
   try { await sendSavedSearchDigests(env, now); } catch (_e) { /* digest is best-effort */ }
+  try { await notifyFollowersOfNewListings(env, now, notify); } catch (_e) { /* follower notices are best-effort */ }
   await autoConfirmDue(env, now);
   await expireOffers(env, now);
   await remindLateShipments(env, now);
@@ -1064,7 +1067,7 @@ const ratingSummary = async (env, userId) => {
       COUNT(CASE WHEN role = 'seller' THEN 1 END) AS buyer_count,
       AVG(rating) AS avg,
       COUNT(*) AS count
-    FROM reviews WHERE reviewee_id = ?
+    FROM reviews WHERE reviewee_id = ? AND hidden_at IS NULL
   `).bind(userId).first();
   const num = (v) => (v == null ? null : Math.round(Number(v) * 10) / 10);
   return {
@@ -1899,8 +1902,8 @@ const handleRequest = async (request, env, ctx) => {
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       const sellerId = decodeURIComponent(path.split("/")[3]);
-      let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated FROM users WHERE id = ?").bind(sellerId).first();
-      if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
+      let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(sellerId).first();
+      if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
       await ensureUsername(env, seller);
       const resolvedSellerId = seller.id;
@@ -1911,20 +1914,34 @@ const handleRequest = async (request, env, ctx) => {
       if (!listUrl.searchParams.get("status")) listUrl.searchParams.set("status", "active");
       try {
         const result = await listLots(env, listUrl, viewer);
-        const [counts, rating, followRow, followingRow, blockedRow, reviewPage] = await Promise.all([
+        const [counts, rating, followRow, followingRow, blockedRow, reviewPage, shopMeta] = await Promise.all([
           env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(resolvedSellerId).first(),
           ratingSummary(env, resolvedSellerId),
           env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(resolvedSellerId).first(),
           viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, resolvedSellerId).first() : null,
           viewer ? env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer, resolvedSellerId).first() : null,
-          env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.is_demo, r.created_at, u.name AS reviewer_name
+          env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
+              l.id AS lot_id, l.title AS lot_title, l.image_keys AS lot_image_keys
             FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
-            WHERE r.reviewee_id = ? ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"} ORDER BY r.created_at DESC LIMIT 30`).bind(resolvedSellerId).all(),
+            LEFT JOIN orders o ON o.id = r.order_id
+            LEFT JOIN lots l ON l.id = o.lot_id
+            WHERE r.reviewee_id = ? AND r.hidden_at IS NULL AND r.role = 'buyer' ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"} ORDER BY r.created_at DESC LIMIT 30`).bind(resolvedSellerId).all(),
+          shopStats(env, resolvedSellerId, now),
         ]);
         return json({
           seller: {
             id: seller.id, name: seller.name || seller.username || "Seller", username: seller.username,
             is_demo: seller.is_demo, member_since: seller.created_at,
+            member_since_label: memberSinceLabel(seller.created_at),
+            avatar_key: seller.avatar_key || null,
+            city: seller.shop_city || null,
+            bio: seller.shop_bio || "",
+            policies: seller.shop_policies || "",
+            shipping_note: seller.shop_shipping || "",
+            returns_note: seller.shop_returns || "",
+            last_active: (shopMeta && shopMeta.last_active) || "",
+            last_active_at: (shopMeta && shopMeta.last_active_at) || null,
+            response_time: (shopMeta && shopMeta.response_time) || "",
             badge_fast_shipper: !!seller.badge_fast_shipper, badge_top_rated: !!seller.badge_top_rated,
             away: isAwayRow(seller, now), away_until: isAwayRow(seller, now) ? seller.vacation_until : null,
             bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null,
@@ -3424,14 +3441,20 @@ const handleRequest = async (request, env, ctx) => {
         const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
         const role = order.buyer_id === userId ? "buyer" : "seller";
         const revieweeId = role === "buyer" ? order.seller_id : order.buyer_id;
+        let photoKey = null;
+        if (body.photo_key || body.image_key) {
+          const k = String(body.photo_key || body.image_key || "").trim();
+          if (k && (k.includes("..") || k.includes("/"))) return json({ error: "That photo could not be attached" }, 400);
+          photoKey = k || null;
+        }
         const id = crypto.randomUUID();
         try {
-          await env.DB.prepare("INSERT INTO reviews (id, order_id, reviewer_id, reviewee_id, role, rating, body, is_demo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)").bind(id, order.id, userId, revieweeId, role, rating, text, now).run();
+          await env.DB.prepare("INSERT INTO reviews (id, order_id, reviewer_id, reviewee_id, role, rating, body, photo_key, is_demo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)").bind(id, order.id, userId, revieweeId, role, rating, text, photoKey, now).run();
         } catch (e) {
           if (/UNIQUE/i.test(String(e.message || e))) return json({ error: "You already reviewed this order" }, 409);
           throw e;
         }
-        const review = { id, order_id: order.id, reviewer_id: userId, reviewee_id: revieweeId, role, rating, body: text, created_at: now };
+        const review = { id, order_id: order.id, reviewer_id: userId, reviewee_id: revieweeId, role, rating, body: text, photo_key: photoKey, created_at: now };
         await notify(env, now, {
           userId: revieweeId, actorId: userId, type: "review_received",
           title: "You received a review", body: `${rating} star${rating === 1 ? "" : "s"}${text ? ": " + text : "."}`,
@@ -3450,13 +3473,44 @@ const handleRequest = async (request, env, ctx) => {
       const binds = roleSql ? [userId, role] : [userId];
       const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get("limit") || "30", 10) || 30));
       const { results } = await env.DB.prepare(`
-        SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.is_demo, r.created_at, u.name AS reviewer_name
+        SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.photo_key, r.reply, r.reply_at, r.is_demo, r.created_at, u.name AS reviewer_name,
+               l.id AS lot_id, l.title AS lot_title, l.image_keys AS lot_image_keys
         FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
-        WHERE r.reviewee_id = ? ${roleSql} ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"}
+        LEFT JOIN orders o ON o.id = r.order_id
+        LEFT JOIN lots l ON l.id = o.lot_id
+        WHERE r.reviewee_id = ? AND r.hidden_at IS NULL ${roleSql} ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"}
         ORDER BY r.created_at DESC LIMIT ?
       `).bind(...binds, limit).all();
       const summary = await ratingSummary(env, userId);
       return json({ reviews: results, ...summary });
+    }
+    {
+      const rm = path.match(/^\/api\/reviews\/([^/]+)\/(reply|hide|unhide)$/);
+      if (rm && request.method === "POST") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const reviewId = decodeURIComponent(rm[1]);
+        const action = rm[2];
+        const review = await env.DB.prepare("SELECT * FROM reviews WHERE id = ?").bind(reviewId).first();
+        if (!review) return json({ error: "Review not found" }, 404);
+        if (action === "reply") {
+          if (review.reviewee_id !== userId) return json({ error: "Only the seller can reply to this review" }, 403);
+          if (review.reply) return json({ error: "You already replied to this review" }, 409);
+          const body = await request.json().catch(() => ({}));
+          const text = typeof body.reply === "string" ? body.reply.trim() : (typeof body.body === "string" ? body.body.trim() : "");
+          if (!text) return json({ error: "Write a short reply" }, 400);
+          await env.DB.prepare("UPDATE reviews SET reply = ?, reply_at = ? WHERE id = ? AND reply IS NULL").bind(text.slice(0, 1000), now, review.id).run();
+          const fresh = await env.DB.prepare("SELECT * FROM reviews WHERE id = ?").bind(review.id).first();
+          return json({ review: fresh });
+        }
+        if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+        if (action === "hide") {
+          await env.DB.prepare("UPDATE reviews SET hidden_at = ?, hidden_by = ? WHERE id = ?").bind(now, userId, review.id).run();
+          return json({ ok: true, hidden: true, id: review.id });
+        }
+        await env.DB.prepare("UPDATE reviews SET hidden_at = NULL, hidden_by = NULL WHERE id = ?").bind(review.id).run();
+        return json({ ok: true, hidden: false, id: review.id });
+      }
     }
     if (path === "/api/follows" && request.method === "POST") {
       const userId = await userIdFromRequest();
@@ -3482,11 +3536,17 @@ const handleRequest = async (request, env, ctx) => {
       const userId = await userIdFromRequest();
       if (!userId) return json({ sellers: [] });
       const { results } = await env.DB.prepare(`
-        SELECT u.id, u.name, u.username, u.is_demo, f.created_at
+        SELECT u.id, u.name, u.username, u.is_demo, u.avatar_key, u.shop_city, u.seller_rating_avg, u.seller_rating_count, f.created_at
         FROM follows f JOIN users u ON u.id = f.seller_id
         WHERE f.follower_id = ? ORDER BY f.created_at DESC LIMIT 200
       `).bind(userId).all();
-      return json({ sellers: results });
+      return json({
+        sellers: (results || []).map((u) => ({
+          ...u,
+          city: u.shop_city || null,
+          path: shopPath(u),
+        })),
+      });
     }
     {
       const fm = path.match(/^\/api\/follows\/([^/]+)$/);
@@ -3885,6 +3945,26 @@ const handleRequest = async (request, env, ctx) => {
       }
       return json({ users: rows.results || [] });
     }
+    if (path === "/api/admin/reviews" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const q = (url.searchParams.get("q") || "").trim().slice(0, 80);
+      const includeHidden = url.searchParams.get("hidden") === "1" || url.searchParams.get("all") === "1";
+      const like = q ? "%" + escapeLike(q) + "%" : "%";
+      const { results } = await env.DB.prepare(
+        `SELECT r.id, r.order_id, r.rating, r.body, r.photo_key, r.reply, r.hidden_at, r.created_at, r.role,
+                bu.name AS reviewer_name, su.name AS seller_name, su.username AS seller_username, l.title AS lot_title
+           FROM reviews r
+           LEFT JOIN users bu ON bu.id = r.reviewer_id
+           LEFT JOIN users su ON su.id = r.reviewee_id
+           LEFT JOIN orders o ON o.id = r.order_id
+           LEFT JOIN lots l ON l.id = o.lot_id
+          WHERE (LOWER(COALESCE(r.body,'')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(bu.name,'')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(su.name,'')) LIKE LOWER(?) ESCAPE '\\' OR r.id = ? OR ? = '%')
+            AND (? = 1 OR r.hidden_at IS NULL)
+          ORDER BY r.created_at DESC LIMIT 50`
+      ).bind(like, like, like, q || "", like, includeHidden ? 1 : 0).all();
+      return json({ reviews: results || [] });
+    }
     if (path === "/api/admin/listings" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
@@ -3983,6 +4063,7 @@ const handleRequest = async (request, env, ctx) => {
     if (path === "/api/seller-settings" && (request.method === "GET" || request.method === "PUT" || request.method === "PATCH")) {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
+      const shopCols = "avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns";
       const shape = (u) => ({
         bundle_tiers: bundleTiersOf(u),
         bundle_shipping_cents: u.bundle_shipping_cents != null ? u.bundle_shipping_cents : null,
@@ -3991,9 +4072,15 @@ const handleRequest = async (request, env, ctx) => {
         vacation_until: u.vacation_until || null,
         vacation_message: u.vacation_message || "",
         max_bundle_items: BUNDLE_MAX_ITEMS,
+        avatar_key: u.avatar_key || null,
+        shop_city: u.shop_city || "",
+        shop_bio: u.shop_bio || "",
+        shop_policies: u.shop_policies || "",
+        shop_shipping: u.shop_shipping || "",
+        shop_returns: u.shop_returns || "",
       });
       if (request.method === "GET") {
-        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message FROM users WHERE id = ?").bind(userId).first();
+        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(userId).first();
         if (!u) return json({ error: "User not found" }, 404);
         return json({ settings: shape(u) });
       }
@@ -4035,9 +4122,14 @@ const handleRequest = async (request, env, ctx) => {
         if (Object.prototype.hasOwnProperty.call(body, "vacation_message")) {
           sets.push("vacation_message = ?"); binds.push(String(body.vacation_message || "").trim().slice(0, 500) || null);
         }
+        const shop = sanitizeShopFields(body);
+        if (shop.error) return json({ error: shop.error }, 400);
+        for (const [col, val] of Object.entries(shop)) {
+          sets.push(col + " = ?"); binds.push(val);
+        }
         if (!sets.length) return json({ error: "No changes" }, 400);
         await env.DB.prepare("UPDATE users SET " + sets.join(", ") + " WHERE id = ?").bind(...binds, userId).run();
-        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message FROM users WHERE id = ?").bind(userId).first();
+        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(userId).first();
         return json({ settings: shape(u) });
       } catch (e) {
         return json({ error: e.message }, 400);

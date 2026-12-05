@@ -28,6 +28,7 @@ export const EMAIL_TYPE_LABELS = {
   order_picked_up: "An order is marked picked up",
   saved_search_match: "New listings match a saved search (at most one digest email a day)",
   price_drop: "A watched item drops in price",
+  followed_seller_listing: "A seller you follow lists something new (included in the daily digest, at most one email a day)",
 };
 
 export const RESET_TTL = 3600;
@@ -268,7 +269,7 @@ export const emailPrefsFor = async (env, userId) => {
 export const queueNotificationEmail = (env, now, rec) => {
   if (!rec || !EMAIL_TYPE_LABELS[rec.type]) return;
   // Saved-search matches are emailed as a once-a-day digest from cron, not per listing.
-  if (rec.type === "saved_search_match") return;
+  if (rec.type === "saved_search_match" || rec.type === "followed_seller_listing") return;
   track(deliverNotification(env, now, rec));
 };
 
@@ -278,11 +279,11 @@ export const SAVED_SEARCH_DIGEST_SECS = 86400;
 export const sendSavedSearchDigests = async (env, now) => {
   const since = now - SAVED_SEARCH_DIGEST_SECS;
   const { results: rows } = await env.DB.prepare(
-    `SELECT n.user_id, n.body, n.link, n.entity_id, n.created_at, n.title
+    `SELECT n.user_id, n.body, n.link, n.entity_id, n.created_at, n.title, n.type
      FROM notifications n
-     WHERE n.type = 'saved_search_match' AND n.created_at > ?
+     WHERE n.type IN ('saved_search_match', 'followed_seller_listing') AND n.created_at > ?
      ORDER BY n.created_at DESC
-     LIMIT 400`
+     LIMIT 600`
   ).bind(since).all();
   const byUser = new Map();
   for (const r of rows || []) {
@@ -301,13 +302,21 @@ export const sendSavedSearchDigests = async (env, now) => {
     const user = await env.DB.prepare("SELECT id, email, name, is_demo, email_verified_at FROM users WHERE id = ?").bind(userId).first();
     if (!user || user.is_demo || !user.email_verified_at) continue;
     const prefs = await emailPrefsFor(env, user.id);
-    if (prefs.unsub_all || prefs.types.saved_search_match === false) continue;
+    if (prefs.unsub_all) continue;
+    const searchItems = items.filter((it) => it.type !== "followed_seller_listing");
+    const followItems = items.filter((it) => it.type === "followed_seller_listing");
+    const wantSearch = searchItems.length && prefs.types.saved_search_match !== false;
+    const wantFollow = followItems.length && prefs.types.followed_seller_listing !== false;
+    if (!wantSearch && !wantFollow) continue;
     if (undeliverableEmail(user.email)) continue;
-    const links = await unsubLinks(env, user.id, "saved_search_match");
+    const links = await unsubLinks(env, user.id, wantSearch ? "saved_search_match" : "followed_seller_listing");
     if (!links) continue;
-    const heading = items.length === 1 ? "A listing matches your saved search" : `${items.length} listings match your saved searches`;
-    const lines = items.map((it) => it.body || it.title || "A new listing matches your saved search.");
-    const firstLink = items[0].link ? (String(items[0].link).startsWith("http") ? items[0].link : `${siteUrl(env)}${items[0].link}`) : siteUrl(env);
+    const included = [...(wantSearch ? searchItems : []), ...(wantFollow ? followItems : [])].slice(0, 10);
+    const heading = included.length === 1
+      ? (included[0].title || "Something new on Lot-ly")
+      : "Today on Lot-ly";
+    const lines = included.map((it) => it.body || it.title || "There's something new on Lot-ly.");
+    const firstLink = included[0].link ? (String(included[0].link).startsWith("http") ? included[0].link : `${siteUrl(env)}${included[0].link}`) : siteUrl(env);
     const { html, text } = renderEmail(env, {
       preheader: heading, heading, lines,
       cta: { label: "View on Lot-ly", url: firstLink },
