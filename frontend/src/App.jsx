@@ -402,9 +402,12 @@ export default function App() {
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Sold</div>
             {orders.map(o => (
-              <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between' }}>
-                <div style={{ fontSize: 14 }}>{o.title}</div>
-                <div style={{ fontSize: 14, fontWeight: 600, color: '#2a7' }}>${(o.current_bid / 100).toFixed(2)}</div>
+              <div key={o.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <div style={{ fontSize: 14 }}>{o.title}</div>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#2a7' }}>${(o.current_bid / 100).toFixed(2)}</div>
+                </div>
+                <div style={{ fontSize: 12, color: '#888' }}>Status: {o.order_status || 'pending'}</div>
               </div>
             ))}
           </div>
