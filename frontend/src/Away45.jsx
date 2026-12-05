@@ -35,6 +35,8 @@ export function ShipFromCard({ sf, onToast }) {
     } catch { setErr({ message: 'Could not save. Try again.', field: '' }) }
     setBusy(false)
   }
+  // Wait for the saved values before showing the form, so a late load can't overwrite what the seller already typed.
+  if (!sf.loaded) return null
   const bad = (k) => err.field === k
   const inp = (k) => ({ ...field, borderColor: bad(k) ? '#A33B24' : '#D7C0A6' })
   const aria = (k) => bad(k) ? { 'aria-invalid': true, 'aria-describedby': 'ship-from-err' } : {}
