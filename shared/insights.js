@@ -100,7 +100,7 @@ export const saleSourceOf = (o) => {
   if (Number(o && o.item_count) > 1) return "bundle";
   const s = String((o && o.source) || "");
   if (s === "auction_bin") return "buy_it_now";
-  if (s === "auction") return "auction";
+  if (s === "auction" || s === "second_chance") return "auction";
   if (s === "offer") return o.auto_offer ? "auto_offer" : "offer";
   if (s === "bundle") return "bundle";
   return "buy_now";

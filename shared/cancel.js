@@ -32,6 +32,7 @@ export const SYSTEM_CANCEL_REASON = "seller_no_ship"
 const LABELS = Object.fromEntries([
   ...SELLER_CANCEL_REASONS, ...BUYER_CANCEL_REASONS,
   { id: SYSTEM_CANCEL_REASON, label: "The seller didn't ship in time" },
+  { id: "nonpayment", label: "Not paid" },
 ].map((r) => [r.id, r.label]))
 
 export const cancelReasonLabel = (id) => LABELS[id] || "Cancelled"
@@ -92,6 +93,9 @@ export const cancelState = (order, role, nowSec, { claimActive = false } = {}) =
 /** Human line for a cancelled order, from the viewer's side. */
 export const cancelledSummary = (order, role) => {
   if (!order || !order.cancelled_at) return null
+  if (order.cancel_reason === "nonpayment") {
+    return role === "seller" ? "Cancelled: the buyer didn't pay. You can relist the item, or offer an auction to another bidder from My listings." : "Cancelled because checkout wasn't completed in time. No payment was taken."
+  }
   const who = order.cancel_by === "system" ? "Lot-ly" : order.cancel_by === "seller" ? (role === "seller" ? "You" : "The seller") : (role === "buyer" ? "You" : "The buyer")
   const verb = order.cancel_by === "system" ? "cancelled this order" : "cancelled this order"
   const reason = order.cancel_reason ? cancelReasonLabel(order.cancel_reason) : ""
