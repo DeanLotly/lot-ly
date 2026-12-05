@@ -70,7 +70,7 @@ export const salesBreakdown = async (env, sellerId, rawDays, now, { bypass = fal
     `SELECT CASE
         WHEN item_count > 1 THEN 'bundle'
         WHEN source = 'auction_bin' THEN 'buy_it_now'
-        WHEN source = 'auction' THEN 'auction'
+        WHEN source IN ('auction', 'second_chance') THEN 'auction'
         WHEN source = 'offer' THEN CASE WHEN EXISTS (
             SELECT 1 FROM offers f WHERE f.lot_id = orders.lot_id AND f.buyer_id = orders.buyer_id AND f.status = 'accepted' AND f.auto_action = 'accepted'
           ) THEN 'auto_offer' ELSE 'offer' END

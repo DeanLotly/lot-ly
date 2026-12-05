@@ -65,6 +65,8 @@ export async function purgeE2eData(env, { run = "", keepUserId = "" } = {}) {
     [`DELETE FROM claim_messages WHERE claim_id IN (${C}) OR user_id IN (${U})`, [...cb, ...ub]],
     [`DELETE FROM returns WHERE buyer_id IN (${U}) OR seller_id IN (${U}) OR order_id IN (${O})`, [...ub, ...ub, ...ob]],
     [`DELETE FROM claims WHERE id IN (${C})`, cb],
+    [`DELETE FROM second_chance_offers WHERE seller_id IN (${U}) OR buyer_id IN (${U}) OR lot_id IN (${L})`, [...ub, ...ub, ...ub]],
+    [`DELETE FROM buyer_strikes WHERE buyer_id IN (${U}) OR seller_id IN (${U}) OR order_id IN (${O}) OR lot_id IN (${L})`, [...ub, ...ub, ...ob, ...ub]],
     [`DELETE FROM shipment_events WHERE order_id IN (${O})`, ob],
     [`DELETE FROM reviews WHERE reviewer_id IN (${U}) OR reviewee_id IN (${U}) OR order_id IN (${O})`, [...ub, ...ub, ...ob]],
     [`DELETE FROM wallet_transactions WHERE user_id IN (${U}) OR order_id IN (${O})`, [...ub, ...ob]],
@@ -157,6 +159,39 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
     }
     const session = await deps.createSession(env, now, id, request);
     return json({ id, email, username, token: session.token }, 201);
+  }
+
+  // Feature 43: production can't wait three days for an unpaid checkout or an auction clock, so the suite ages its own rows.
+  // Only rows that belong to qa-e2e accounts can be touched.
+  if (path === "/api/admin/e2e/age" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const owned = async (...ids) => {
+      for (const id of ids) {
+        const u = id ? await env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(id).first() : null;
+        if (!u || !isE2eEmail(u.email)) return false;
+      }
+      return true;
+    };
+    if (body.lot_id) {
+      const lot = await env.DB.prepare("SELECT id, seller_id, listing_type FROM lots WHERE id = ?").bind(String(body.lot_id)).first();
+      if (!lot || !(await owned(lot.seller_id))) return json({ error: "Not an e2e listing" }, 404);
+      if (lot.listing_type === "fixed") return json({ error: "Only auctions have a clock" }, 400);
+      await env.DB.prepare("UPDATE lots SET ends_at = ?, original_ends_at = ? WHERE id = ? AND status = 'active'").bind(now - 60, now - 60, lot.id).run();
+      await deps.closeAuctions(env, now);
+    }
+    if (body.order_id) {
+      const o = await env.DB.prepare("SELECT id, buyer_id, seller_id, status FROM orders WHERE id = ?").bind(String(body.order_id)).first();
+      if (!o || !(await owned(o.buyer_id, o.seller_id))) return json({ error: "Not an e2e order" }, 404);
+      const shift = Math.max(0, Math.min(30 * DAY, Math.round(Number(body.seconds) || 0)));
+      if (shift) await env.DB.prepare("UPDATE orders SET created_at = created_at - ?, checkout_due_at = CASE WHEN checkout_due_at IS NULL THEN NULL ELSE checkout_due_at - ? END WHERE id = ? AND status = 'awaiting_checkout'").bind(shift, shift, o.id).run();
+    }
+    if (body.offer_id) {
+      const so = await env.DB.prepare("SELECT id, seller_id, buyer_id FROM second_chance_offers WHERE id = ?").bind(String(body.offer_id)).first();
+      if (!so || !(await owned(so.seller_id, so.buyer_id))) return json({ error: "Not an e2e offer" }, 404);
+      await env.DB.prepare("UPDATE second_chance_offers SET expires_at = ? WHERE id = ? AND status = 'pending'").bind(now - 1, so.id).run();
+    }
+    const swept = body.sweep === false ? null : await deps.sweeps(env, now);
+    return json({ ok: true, swept });
   }
 
   if (path === "/api/admin/e2e/cleanup" && request.method === "POST") {

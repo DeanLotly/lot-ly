@@ -76,6 +76,7 @@ export function orderThreadBody(event, order = {}) {
     case "return_refunded":
       return "The return was received and the buyer was refunded.";
     case "cancelled":
+      if (order.cancel_reason === "nonpayment") return "This order was cancelled because it wasn't paid for. No payment was taken."
       return order.cancel_by === "system"
         ? "This order was cancelled because it wasn't shipped in time. The buyer was refunded."
         : order.cancel_by === "seller" ? "The seller cancelled this order. The buyer was refunded." : "The buyer cancelled this order and was refunded.";
