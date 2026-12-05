@@ -258,7 +258,7 @@ export default function AdminOverview({ attention, onGo, extra }) {
           const meta = kpiMeta.find((m) => m.key === h.key)
           const kpi = data && data.kpis && data.kpis[h.key]
           if (!kpi) return <div key={h.key} style={{ background: cream, borderRadius: 14, minHeight: 92, border: `1px solid ${line}` }} aria-hidden="true" />
-          return <KpiCard key={h.key} meta={meta} kpi={kpi} />
+          return <KpiCard key={h.key} meta={{ ...meta, label: h.label }} kpi={kpi} />
         })}
       </div>
       <div style={{ fontSize: 12, color: muted, margin: '0 0 14px' }}>{headDays}, compared with the period before. Demo sellers, seed listings and qa-* accounts are left out.</div>

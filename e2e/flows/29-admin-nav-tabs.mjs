@@ -75,7 +75,8 @@ test('admin: top-nav link, action-first Overview with a Needs attention list, fo
     await page.locator('.admin-attention').waitFor({ timeout: 10000 })
   }
   eq(await page.locator('.admin-headline > *').count(), 4, 'four headline numbers')
-  ok(await page.locator('.admin-headline').getByText(/GMV/).count() > 0, 'GMV headline')
+  await page.locator('.admin-headline').getByText('GMV', { exact: true }).waitFor({ timeout: 25000 })
+  for (const l of ['Orders', 'New members', 'Active listings']) await page.locator('.admin-headline').getByText(l, { exact: true }).waitFor({ timeout: 5000 })
   eq(await page.getByText('Searches with no results').count(), 0, 'charts and tables are collapsed by default')
   eq(await page.getByText('Daily confirmed GMV').count(), 0, 'no charts until asked')
   // Sub-tabs wrap rather than scroll.
