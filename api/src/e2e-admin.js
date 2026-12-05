@@ -111,14 +111,14 @@ export async function purgeE2eData(env, { run = "", keepUserId = "" } = {}) {
 }
 
 /** Counts used to prove a clean run left nothing behind. */
-export async function e2eStatus(env) {
+export async function e2eStatus(env, excludeId = "") {
   const like = e2ePattern("");
-  const q = async (sql, binds = [like]) => ((await env.DB.prepare(sql).bind(...binds).first()) || {}).n || 0;
-  const U = "SELECT id FROM users WHERE email LIKE ? ESCAPE '\\'";
+  const q = async (sql, binds = [like, excludeId]) => ((await env.DB.prepare(sql).bind(...binds).first()) || {}).n || 0;
+  const U = "SELECT id FROM users WHERE email LIKE ? ESCAPE '\\' AND id <> ?";
   return {
-    users: await q("SELECT COUNT(*) AS n FROM users WHERE email LIKE ? ESCAPE '\\'"),
+    users: await q("SELECT COUNT(*) AS n FROM users WHERE email LIKE ? ESCAPE '\\' AND id <> ?"),
     lots: await q(`SELECT COUNT(*) AS n FROM lots WHERE seller_id IN (${U})`),
-    orders: await q(`SELECT COUNT(*) AS n FROM orders WHERE buyer_id IN (${U}) OR seller_id IN (${U})`, [like, like]),
+    orders: await q(`SELECT COUNT(*) AS n FROM orders WHERE buyer_id IN (${U}) OR seller_id IN (${U})`, [like, excludeId, like, excludeId]),
     email_log: await q(`SELECT COUNT(*) AS n FROM email_log WHERE user_id IN (${U})`),
   };
 }
@@ -130,7 +130,7 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
   if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
 
   if (path === "/api/admin/e2e/status" && request.method === "GET") {
-    return json({ status: await e2eStatus(env) });
+    return json({ status: await e2eStatus(env, userId) });
   }
 
   if (path === "/api/admin/e2e/seed-user" && request.method === "POST") {
@@ -161,7 +161,7 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
     const run = body.run ? String(body.run).toLowerCase() : "";
     if (body.run && !RUN_RE.test(run)) return json({ error: "Bad run id" }, 400);
     const result = await purgeE2eData(env, { run, keepUserId: body.include_self ? "" : userId });
-    return json({ ok: true, ...result, status: await e2eStatus(env) });
+    return json({ ok: true, ...result, status: await e2eStatus(env, body.include_self ? "" : userId) });
   }
   return json({ error: "Not found" }, 404);
 }
