@@ -156,9 +156,11 @@ const sitemapXml = async (origin) => {
   let lots = [];
   let sellers = [];
   let categories = CATEGORY_PAGES.map((c) => ({ path: `/c/${c.slug}` }));
+  let fromApi = false;
   try {
     const r = await fetch(`${API}/api/sitemap`, { headers: { "User-Agent": "Lot-ly-Sitemap/1" } });
     if (r.ok) {
+      fromApi = true;
       const data = await r.json();
       lots = data.lots || [];
       sellers = data.shops || data.sellers || [];
@@ -188,7 +190,7 @@ const sitemapXml = async (origin) => {
     const last = iso(u.lastmod);
     return `  <url>\n    <loc>${esc(u.loc)}</loc>${last ? `\n    <lastmod>${last}</lastmod>` : ""}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`;
   }).join("\n");
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
+  return { fromApi, xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n` };
 };
 
 const handle = async (request, env, ctx) => {
@@ -201,8 +203,26 @@ const handle = async (request, env, ctx) => {
     return withSecurity(new Response(robotsTxt(self), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } }));
   }
   if ((path === "/sitemap.xml") && (request.method === "GET" || request.method === "HEAD")) {
-    const xml = await sitemapXml(self);
-    return withSecurity(new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" } }));
+    // Cached for 10 minutes (and kept as the last good copy) so crawlers never turn into database reads.
+    const key = new Request(`${self}/.sitemapcache`, { method: "GET" });
+    const headers = { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" };
+    try {
+      const hit = await caches.default.match(key);
+      if (hit) {
+        const age = Date.now() - Number(hit.headers.get("x-built-at") || 0);
+        if (age < 10 * 60 * 1000) return withSecurity(new Response(await hit.text(), { headers: { ...headers, "X-Lotly-Cache": "sitemap-hit" } }));
+      }
+    } catch { /* cache optional */ }
+    const built = await sitemapXml(self);
+    if (built.fromApi) {
+      try { ctx.waitUntil(caches.default.put(key, new Response(built.xml, { headers: { ...headers, "x-built-at": String(Date.now()), "cache-control": "public, max-age=86400" } }))); } catch { /* ignore */ }
+      return withSecurity(new Response(built.xml, { headers }));
+    }
+    try {
+      const old = await caches.default.match(key);
+      if (old) return withSecurity(new Response(await old.text(), { headers: { ...headers, "X-Lotly-Cache": "sitemap-stale" } }));
+    } catch { /* cache optional */ }
+    return withSecurity(new Response(built.xml, { headers }));
   }
 
   if ((request.method === "GET" || request.method === "HEAD") && !isAsset(path)) {
