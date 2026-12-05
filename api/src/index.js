@@ -1374,6 +1374,7 @@ const handleRequest = async (request, env, ctx) => {
     const publicGet = (ttl, produce, opts = {}) => servePublic({
       env, ctx, url, cors, ttl, produce, anon: !bearerToken(request), // the SPA sends "Bearer " even when signed out
       cacheable: opts.cacheable !== false && url.searchParams.get("following") !== "1",
+      bypass: url.searchParams.has("fresh"),
     });
 
     const now = Math.floor(Date.now() / 1000);
@@ -1861,7 +1862,7 @@ const handleRequest = async (request, env, ctx) => {
       return json(payload, 200, { "Cache-Control": "private, no-store" });
     }
     if (path === "/api/lots" && request.method === "GET") {
-      return publicGet(20, async () => {
+      return publicGet(30, async () => {
       try {
         const hit = await matchPublicCatalog();
         if (hit) return hit;
@@ -1897,7 +1898,7 @@ const handleRequest = async (request, env, ctx) => {
       return json({ id: row.id, version, status: row.status, ends_at: row.ends_at, current_bid: row.current_bid, bid_count: row.bid_count }, 200, { "Cache-Control": "no-store" });
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && request.method === "GET") {
-      return publicGet(8, async () => {
+      return publicGet(15, async () => {
       const lotId = decodeURIComponent(path.split("/")[3] || "");
       const viewer = await userIdFromRequest();
       let lot = await env.DB.prepare(`
@@ -2143,7 +2144,7 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
-      return publicGet(20, async () => {
+      return publicGet(30, async () => {
       const sellerId = decodeURIComponent(path.split("/")[3]);
       let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(sellerId).first();
       if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();

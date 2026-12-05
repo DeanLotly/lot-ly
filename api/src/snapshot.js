@@ -23,7 +23,7 @@ const fnv = (s) => {
 /** Stable key for a public GET: path plus sorted query, with cache-busters dropped. */
 export const snapshotKey = (url) => {
   const u = url instanceof URL ? url : new URL(url);
-  const pairs = [...u.searchParams.entries()].filter(([k]) => k !== "_" && k !== "t" && k !== "cb").sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const pairs = [...u.searchParams.entries()].filter(([k]) => k !== "_" && k !== "t" && k !== "cb" && k !== "fresh").sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const qs = pairs.map(([k, v]) => `${k}=${v}`).join("&");
   const base = u.pathname.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 70) || "root";
   return `${SNAP_PREFIX}${base}-${fnv(u.pathname + "?" + qs)}.json`;
@@ -63,10 +63,11 @@ const markStale = (text, savedAt) => {
  *  ttl:         seconds an anonymous response may be reused from memory.
  *  cacheable:   false for private variants (for example `following=1`).
  *  anon:        true when the request carries no Authorization header.
+ *  bypass:      skip the in-isolate reuse (still refreshes it); used by `?fresh=1` refetches after a live-poll change.
  */
-export const servePublic = async ({ env, ctx, url, cors = {}, ttl, produce, cacheable = true, anon = true, now = Date.now() }) => {
+export const servePublic = async ({ env, ctx, url, cors = {}, ttl, produce, cacheable = true, anon = true, bypass = false, now = Date.now() }) => {
   const key = snapshotKey(url);
-  if (cacheable && anon && ttl > 0) {
+  if (cacheable && anon && ttl > 0 && !bypass) {
     const hit = memGet(key, ttl, now);
     if (hit) return jsonResponse(hit.body, hit.status, { ...cors, "Cache-Control": "public, max-age=15", "X-Lotly-Cache": "mem" });
   }

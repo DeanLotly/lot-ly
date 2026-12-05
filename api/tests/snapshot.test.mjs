@@ -80,3 +80,20 @@ test("authenticated or private requests are never memoised or snapshotted", asyn
   await c.done();
   assert.equal(env.IMAGES.m.size, 0);
 });
+
+test("?fresh bypasses the in-isolate reuse but still refreshes it", async () => {
+  _resetSnapshotMemory();
+  const env = { IMAGES: fakeR2() };
+  let n = 0;
+  const base = new URL("https://x.test/api/lots/abc");
+  const withFresh = new URL("https://x.test/api/lots/abc?fresh=1");
+  assert.equal(snapshotKey(base), snapshotKey(withFresh));
+  const produce = async () => okRes({ n: ++n });
+  await servePublic({ env, ctx: ctx(), url: base, ttl: 20, produce, now: 6_000_000 });
+  const hit = await servePublic({ env, ctx: ctx(), url: base, ttl: 20, produce, now: 6_001_000 });
+  assert.equal((await hit.json()).n, 1);
+  const fresh = await servePublic({ env, ctx: ctx(), url: withFresh, ttl: 20, bypass: true, produce, now: 6_002_000 });
+  assert.equal((await fresh.json()).n, 2);
+  const again = await servePublic({ env, ctx: ctx(), url: base, ttl: 20, produce, now: 6_003_000 });
+  assert.equal((await again.json()).n, 2);
+});
