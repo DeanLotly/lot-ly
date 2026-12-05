@@ -137,8 +137,6 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
   const [photos, setPhotos] = useState(() => lot ? lotImageList(lot.image_keys).map((k, i) => ({ id: 'k' + i + k, key: k, url: lotImageSrc(k) })) : [])
   const [uploading, setUploading] = useState(false)
-  const [offerAmt, setOfferAmt] = useState('')
-  const [offerOpen, setOfferOpen] = useState(false)
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
@@ -989,6 +987,8 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   const [threadOffers, setThreadOffers] = useState([])
   const [menuOpen, setMenuOpen] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [offerAmt, setOfferAmt] = useState('')
+  const [offerOpen, setOfferOpen] = useState(false)
   const endRef = useRef(null)
   const lastCount = useRef(0)
   const fileRef = useRef(null)
