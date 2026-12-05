@@ -141,6 +141,13 @@ export const publicizeLot = (lot, viewerId, nowSecs) => {
     delete out.auto_accept_cents;
     delete out.auto_decline_cents;
   }
+  // Feature 42: "Reserved" when someone holds the item (or every remaining unit). Only the seller sees how many are held.
+  {
+    const held = Number(out.held_units) || 0;
+    const qty = out.quantity == null ? null : Number(out.quantity) || 0;
+    out.reserved = !isSeller && !isAuction && out.status === "active" && held > 0 && (qty == null || (qty > 0 && held >= qty));
+    if (!isSeller) delete out.held_units;
+  }
   const leader = out.leading_bidder_id || null;
   delete out.leading_bidder_id;
   if (isAuction && viewerId && viewerId !== out.seller_id && (out.my_max || out.my_bid || leader === viewerId)) {

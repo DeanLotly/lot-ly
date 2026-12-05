@@ -11,6 +11,7 @@
  * unit can never both get it: the second decrement sees quantity < qty and the rest of its batch inserts nothing.
  * Restock on cancel / refund / expired payment happens in triggers (migration 0039), atomically with that change.
  */
+import { HELD_BY_OTHERS_SQL, heldByOthers } from "./reservations.js";
 import { parseDims, variantLabel, planVariantSync, parseQuantity, parseVariants, parseBuyQty, unitPriceOf } from "../../shared/variants.js";
 
 const VARIANT_COLS = "id, lot_id, opt1, opt2, size, quantity, price_cents, image_key, position";
@@ -64,19 +65,25 @@ export const stockWriteStatements = (env, lotId, stock, existing, now) => {
   return stmts;
 };
 
-/** The guarded decrement (step 1). Also checks the listing is still active (and, optionally, still at the quoted price). */
-export const decrementStatement = (env, { lot, variant, qty, price = null }) => {
+/**
+ * The guarded decrement (step 1). Also checks the listing is still active (and, optionally, still at the quoted price).
+ * Feature 42: units held for another buyer (an active reservation) are not available to this buyer, so the guard is
+ * "stock minus units held by others is at least the quantity", all inside the same statement.
+ */
+export const decrementStatement = (env, { lot, variant, qty, price = null, buyerId = "", now = Math.floor(Date.now() / 1000) }) => {
   const priceSql = price != null ? " AND current_bid = ?" : "";
   if (variant) {
     return env.DB.prepare(
-      `UPDATE lot_variants SET quantity = quantity - ? WHERE id = ? AND lot_id = ? AND quantity >= ?
+      `UPDATE lot_variants SET quantity = quantity - ? WHERE id = ? AND lot_id = ?
+         AND quantity - COALESCE((SELECT SUM(r.quantity) FROM reservations r WHERE r.lot_id = ? AND r.status = 'active' AND r.expires_at > ? AND r.buyer_id != ? AND r.variant_id IS ?), 0) >= ?
          AND EXISTS (SELECT 1 FROM lots WHERE id = ? AND status = 'active' AND listing_type = 'fixed'${priceSql})`
-    ).bind(qty, variant.id, lot.id, qty, lot.id, ...(price != null ? [price] : []));
+    ).bind(qty, variant.id, lot.id, lot.id, now, buyerId || "", variant.id, qty, lot.id, ...(price != null ? [price] : []));
   }
   return env.DB.prepare(
     `UPDATE lots SET quantity = quantity - ? WHERE id = ? AND status = 'active' AND listing_type = 'fixed'
-       AND quantity IS NOT NULL AND variant_dims IS NULL AND quantity >= ?${priceSql}`
-  ).bind(qty, lot.id, qty, ...(price != null ? [price] : []));
+       AND quantity IS NOT NULL AND variant_dims IS NULL
+       AND quantity - ${HELD_BY_OTHERS_SQL} >= ?${priceSql}`
+  ).bind(qty, lot.id, lot.id, now, buyerId || "", qty, ...(price != null ? [price] : []));
 };
 
 /** Order line insert guarded on the previous statement (step 3, or step 2 inside a bundle). */
@@ -107,7 +114,7 @@ export const sellFromStock = async (env, now, { lot, variant = null, qty = 1, un
   const total = amount + order.fee + order.shipping;
   const checked = order.address ? now : null;
   const stmts = [
-    decrementStatement(env, { lot, variant, qty }),
+    decrementStatement(env, { lot, variant, qty, buyerId, now }),
     env.DB.prepare(
       `INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, shipping, shipping_type, total, source, status, created_at, updated_at,
          ship_name, ship_line1, ship_line2, ship_city, ship_state, ship_zip, ship_country, checkout_completed_at, subtotal, discount, discount_percent, item_count, stock_line)
@@ -161,7 +168,7 @@ export const resolveStockInput = (body, { listingType, basePrice, imageKeys }) =
  * What a buyer asked for on a stocked listing: the variant (required when the listing has variations) and a quantity
  * within stock and the per-order cap. Returns { variant, qty, unit, label, stock } or { error, code, status }.
  */
-export const pickStock = async (env, lot, variantId, qtyRaw, { single = false } = {}) => {
+export const pickStock = async (env, lot, variantId, qtyRaw, { single = false, buyerId = "", now = Math.floor(Date.now() / 1000) } = {}) => {
   const dims = parseDims(lot.variant_dims);
   let variant = null;
   let stock = Number(lot.quantity) || 0;
@@ -171,6 +178,10 @@ export const pickStock = async (env, lot, variantId, qtyRaw, { single = false } 
     if (!variant) return { error: "That option isn't available", code: "variant_required", status: 400 };
     stock = Number(variant.quantity) || 0;
   }
+  // Feature 42: units held for another buyer are not on offer to this one.
+  const held = stock > 0 ? await heldByOthers(env, lot.id, { variantId: variant ? variant.id : undefined, exceptBuyer: buyerId, now }) : 0;
+  if (held > 0 && stock - held < 1) return { error: "That is reserved for another buyer right now.", code: "reserved", status: 409, stock: 0, held };
+  stock = Math.max(0, stock - held);
   const q = single ? { value: 1 } : parseBuyQty(qtyRaw, stock);
   if (single && stock < 1) return { error: "Sold out", code: "out_of_stock", status: 409, stock };
   if (q.error) return { error: q.error, code: q.code, status: q.code === "out_of_stock" ? 409 : 400, stock };
