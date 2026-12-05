@@ -31,6 +31,25 @@ const STATIC_META = {
   "/account": { title: "Account — Lot-ly", description: DEFAULT_DESC },
 };
 
+
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lot-ly-api.dean-holdings-fcc.workers.dev https://images.unsplash.com; connect-src 'self' https://lot-ly-api.dean-holdings-fcc.workers.dev; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "Cross-Origin-Opener-Policy": "same-origin",
+};
+
+const withSecurity = (res, extra) => {
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  if (extra) for (const [k, v] of Object.entries(extra)) headers.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+};
+
 const injectMeta = (html, tags) => {
   const title = esc(tags.title);
   html = html.replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`);
@@ -115,12 +134,12 @@ export default {
         `Sitemap: ${self}/sitemap.xml`,
         "",
       ].join("\n");
-      return new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } });
+      return withSecurity(new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } }));
     }
 
     if (path === "/sitemap.xml" && request.method === "GET") {
       const xml = await sitemapXml(self);
-      return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" } });
+      return withSecurity(new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" } }));
     }
 
     if (request.method === "GET" && !isAsset(path)) {
@@ -150,7 +169,7 @@ export default {
         } catch {
           html = injectMeta(html, { title: "Lot-ly", description: DEFAULT_DESC, url: shareUrl, image: DEFAULT_IMAGE });
         }
-        return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+        return withSecurity(new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
       }
       if (seller) {
         let html = await htmlIndex(env, url);
@@ -176,7 +195,7 @@ export default {
         } catch {
           html = injectMeta(html, { title: "Lot-ly", description: DEFAULT_DESC, url: shareUrl, image: DEFAULT_IMAGE });
         }
-        return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+        return withSecurity(new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
       }
       if (path === "/search") {
         let html = await htmlIndex(env, url);
@@ -185,7 +204,7 @@ export default {
         const description = q ? `Search results for “${q}” on Lot-ly, a secondhand marketplace.` : "Search secondhand listings on Lot-ly.";
         const shareUrl = `${self}/search${url.search || ""}`;
         html = injectMeta(html, { title, description, url: shareUrl, image: DEFAULT_IMAGE });
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+        return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
       }
       if (path === "/reset-password" || path === "/verify-email" || path === "/unsubscribe") {
         // Link-with-token pages: never indexed, never cached, never leak the token via Referer.
@@ -193,17 +212,17 @@ export default {
         const titles = { "/reset-password": "Reset password — Lot-ly", "/verify-email": "Verify email — Lot-ly", "/unsubscribe": "Unsubscribe — Lot-ly" };
         html = injectMeta(html, { title: titles[path], description: DEFAULT_DESC, url: self + path, image: DEFAULT_IMAGE });
         html = html.replace("</head>", '<meta name="robots" content="noindex, nofollow" />\n<meta name="referrer" content="no-referrer" />\n</head>');
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+        return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } }));
       }
       const page = STATIC_META[path] || (path.startsWith("/account") ? STATIC_META["/account"] : path === "/" ? STATIC_META["/"] : null);
       if (page) {
         let html = await htmlIndex(env, url);
         const shareUrl = self + (path === "/" ? "/" : path);
         html = injectMeta(html, { title: page.title, description: page.description, url: shareUrl, image: DEFAULT_IMAGE });
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+        return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
       }
     }
 
-    return env.ASSETS.fetch(request);
+    return withSecurity(await env.ASSETS.fetch(request));
   },
 };

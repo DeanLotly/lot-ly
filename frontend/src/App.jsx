@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings } from './AuthPages.jsx'
+import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
 import { HelpPages, SiteFooter, PAGE_META, isInfoRoute } from './HelpPages.jsx'
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
@@ -119,11 +119,11 @@ function AwayNotice({ until, own }) {
 
 const LIMIT = 24
 const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', type: '', sort: 'newest' }
-const ACCOUNT_SECTIONS = ['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', 'email', 'admin']
+const ACCOUNT_SECTIONS = ['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', 'email', 'security', 'admin']
 const ACCOUNT_LABELS = {
   overview: 'Overview', dashboard: 'Dashboard', orders: 'Orders', claims: 'Claims',
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites',
-  addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', admin: 'Admin',
+  addresses: 'Addresses', searches: 'Saved searches', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', admin: 'Admin',
 }
 function useMedia() {
   const read = () => {
@@ -2473,6 +2473,7 @@ export default function App() {
     const body = authMode === 'login' 
       ? { email: authEmail, password: authPassword }
       : { email: authEmail, password: authPassword, name: authName }
+    if (authMode === 'register' && authPassword.length < 8) { setAuthError('Password must be at least 8 characters.'); return }
     const res = await apiFetch(endpoint, { method: 'POST', auth: false, json: true, body: JSON.stringify(body) })
     const data = await res.json()
     if (data.error) { setAuthError(data.error); return }
@@ -2484,6 +2485,8 @@ export default function App() {
   }
 
   const logout = () => {
+    const token = (typeof localStorage !== 'undefined' && localStorage.getItem('lotly-token')) || ''
+    if (token) apiFetch('/api/logout', { method: 'POST' }).catch(() => {})
     clearStoredSession()
     setUser(null)
     setWatch([])
@@ -2697,7 +2700,7 @@ export default function App() {
         {tab === 'account' && user && (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', maxWidth: '100%', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
-              {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', 'email', ...(user.is_admin ? ['admin'] : [])].map(s => (
+              {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'searches', 'settings', 'notifications', 'email', 'security', ...(user.is_admin ? ['admin'] : [])].map(s => (
                 <div key={s} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '10px 14px', minHeight: 40, borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}{s === 'notifications' && unreadNotifs > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadNotifs}</span> : null}</div>
               ))}
             </div>
@@ -2905,6 +2908,7 @@ export default function App() {
           <NotificationsPage items={notifItems} loaded={notifLoaded} hasMore={notifHasMore} loadingMore={notifLoadingMore} onOpen={openNotification} onLoadMore={() => loadNotifs(true)} onMarkAll={markAllNotifs} unread={unreadNotifs} />
         )}
         {tab === 'account' && user && accountSection === 'email' && <EmailSettings user={user} api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
+        {tab === 'account' && user && accountSection === 'security' && <SecuritySettings api={apiFetch} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} onLoggedOut={logout} />}
         {tab === 'account' && !user && (
           <div style={{ textAlign: 'center', padding: 40, color: '#888' }}>
             <div style={{ marginBottom: 12 }}>Sign in to see your account</div>

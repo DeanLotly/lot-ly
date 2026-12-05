@@ -189,3 +189,82 @@ export function EmailSettings({ user, api, onToast }) {
     </div>
   )
 }
+
+
+function ago(ts) {
+  if (!ts) return 'unknown'
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - Number(ts))
+  if (s < 60) return 'just now'
+  if (s < 3600) return Math.floor(s / 60) + ' min ago'
+  if (s < 86400) return Math.floor(s / 3600) + ' hours ago'
+  return Math.floor(s / 86400) + ' days ago'
+}
+
+export function SecuritySettings({ api, onToast, onLoggedOut }) {
+  const [sessions, setSessions] = useState([])
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState('')
+  const [cur, setCur] = useState('')
+  const [next, setNext] = useState('')
+  const [next2, setNext2] = useState('')
+  const load = () => api('/api/sessions').then(r => r.json()).then(d => { if (d.error) setErr(d.error); else setSessions(d.sessions || []) }).catch(() => setErr('Could not load sessions'))
+  useEffect(() => { load() }, [])
+  const changePw = async () => {
+    if (next !== next2) { onToast && onToast('New passwords do not match'); return }
+    setBusy('pw')
+    try {
+      const res = await api('/api/auth/change-password', { method: 'POST', json: true, body: JSON.stringify({ current_password: cur, new_password: next }) })
+      const d = await res.json()
+      if (d.error) onToast && onToast(d.error)
+      else { setCur(''); setNext(''); setNext2(''); onToast && onToast('Password updated. Other devices have been signed out.') }
+    } catch { onToast && onToast('Network error') }
+    setBusy('')
+  }
+  const revoke = async (id, current) => {
+    if (current && !confirm('This will sign you out on this device.')) return
+    setBusy(id)
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(id), { method: 'DELETE' })
+      const d = await res.json()
+      if (d.error) onToast && onToast(d.error)
+      else if (d.current) onLoggedOut && onLoggedOut()
+      else { onToast && onToast('Session revoked'); load() }
+    } catch { onToast && onToast('Network error') }
+    setBusy('')
+  }
+  const logoutAll = async () => {
+    if (!confirm('Sign out on every device, including this one?')) return
+    setBusy('all')
+    try {
+      await api('/api/logout-all', { method: 'POST' })
+      onLoggedOut && onLoggedOut()
+    } catch { onToast && onToast('Network error'); setBusy('') }
+  }
+  if (err) return <div style={{ color: '#c00', padding: 16 }}>{err}</div>
+  return (
+    <div style={{ maxWidth: 560 }}>
+      <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, padding: 16, marginBottom: 14 }}>
+        <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 10 }}>Change password</div>
+        <input type="password" autoComplete="current-password" placeholder="Current password" value={cur} onChange={e => setCur(e.target.value)} style={{ width: '100%', padding: 12, border: '1px solid #e5e5e5', borderRadius: 10, marginBottom: 8, fontSize: 15, boxSizing: 'border-box' }} />
+        <input type="password" autoComplete="new-password" placeholder="New password (8+ characters)" value={next} onChange={e => setNext(e.target.value)} style={{ width: '100%', padding: 12, border: '1px solid #e5e5e5', borderRadius: 10, marginBottom: 8, fontSize: 15, boxSizing: 'border-box' }} />
+        <input type="password" autoComplete="new-password" placeholder="Confirm new password" value={next2} onChange={e => setNext2(e.target.value)} style={{ width: '100%', padding: 12, border: '1px solid #e5e5e5', borderRadius: 10, marginBottom: 12, fontSize: 15, boxSizing: 'border-box' }} />
+        <button disabled={busy === 'pw'} onClick={changePw} style={{ background: '#111', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 40, opacity: busy === 'pw' ? 0.6 : 1 }}>Update password</button>
+      </div>
+      <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, padding: 16 }}>
+        <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Signed-in devices</div>
+        <div style={{ fontSize: 13, color: '#666', marginBottom: 12 }}>Sessions expire after 30 days of inactivity.</div>
+        {sessions.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No active sessions.</div>}
+        {sessions.map(s => (
+          <div key={s.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 0', borderTop: '1px solid #f0f0f0', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>{s.current ? 'This device' : (s.user_agent || 'Unknown device').slice(0, 80)}</div>
+              <div style={{ fontSize: 12, color: '#888' }}>Last active {ago(s.last_seen_at)}{s.ip ? ' · ' + s.ip : ''}</div>
+            </div>
+            <button disabled={!!busy} onClick={() => revoke(s.id, s.current)} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', fontSize: 13, cursor: 'pointer', minHeight: 36 }}>{s.current ? 'Sign out' : 'Revoke'}</button>
+          </div>
+        ))}
+        <button disabled={!!busy} onClick={logoutAll} style={{ marginTop: 14, width: '100%', background: '#fff', color: '#a11', border: '1px solid #f0c0c0', borderRadius: 10, padding: '12px 14px', fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 44 }}>Log out everywhere</button>
+      </div>
+    </div>
+  )
+}
