@@ -12,6 +12,7 @@ import {
   placeProxyBid, publicizeLot, publicizeLots, shapeBidHistory, notifyAuctionBidEffects,
   notifyEndingSoon, leadingBidderForClose, minNextBid, bidIncrement,
 } from "./auction.js";
+import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -19,6 +20,34 @@ const CLOSE_LIMIT = 25;
 const orderFee = (itemPrice) => Math.round(itemPrice * 0.05) + 70;
 const moneyText = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : e));
+
+const allocateUsername = async (env, { name, email, id }) => {
+  const base = suggestUsernameBase(name, email);
+  const taken = async (u) => {
+    if (isReservedUsername(u)) return true;
+    const row = await env.DB.prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)").bind(u).first();
+    return !!(row && row.id !== id);
+  };
+  if (!(await taken(base))) return base;
+  for (let i = 2; i <= 9; i++) {
+    const u = `${base.slice(0, 20)}-${i}`;
+    if (!(await taken(u))) return u;
+  }
+  const suffix = String(id || "").replace(/-/g, "").slice(0, 8) || crypto.randomUUID().slice(0, 8);
+  return `${base.slice(0, 16)}-${suffix}`;
+};
+
+const ensureUsername = async (env, user) => {
+  if (!user) return user;
+  if (user.username) return user;
+  const username = await allocateUsername(env, { name: user.name, email: user.email, id: user.id });
+  try {
+    await env.DB.prepare("UPDATE users SET username = ? WHERE id = ? AND (username IS NULL OR username = '')").bind(username, user.id).run();
+    user.username = username;
+  } catch (_e) { /* unique race: leave unset and fall back to /seller/:id */ }
+  return user;
+};
+
 
 const NOTIFY_TYPES = [
   "offer_received", "offer_accepted", "offer_declined", "offer_countered", "offer_expired",
@@ -1346,7 +1375,7 @@ const handleRequest = async (request, env, ctx) => {
       try {
         const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
         const { results: lots } = await env.DB.prepare(
-          `SELECT l.id, l.seller_id, l.created_at AS updated_at
+          `SELECT l.id, l.title, l.seller_id, l.created_at AS updated_at, u.username AS seller_username, u.name AS seller_name, u.email AS seller_email
            FROM lots l JOIN users u ON u.id = l.seller_id
            WHERE l.status = 'active' ${demoSql} AND NOT (${awaySql("u")})
            ORDER BY l.created_at DESC LIMIT 5000`
@@ -1356,13 +1385,32 @@ const handleRequest = async (request, env, ctx) => {
         for (const l of lots || []) {
           if (seen.has(l.seller_id)) continue;
           seen.add(l.seller_id);
-          sellers.push({ id: l.seller_id, updated_at: l.updated_at });
+          let username = l.seller_username;
+          if (!username) {
+            const filled = await ensureUsername(env, { id: l.seller_id, name: l.seller_name, email: l.seller_email, username: l.seller_username });
+            username = filled.username;
+          }
+          sellers.push({
+            id: l.seller_id,
+            username: username || null,
+            path: shopPath({ id: l.seller_id, username }),
+            updated_at: l.updated_at,
+          });
         }
         return json({
           show_demo: showDemo(env),
           generated_at: now,
-          lots: (lots || []).map((l) => ({ id: l.id, seller_id: l.seller_id, updated_at: l.updated_at })),
+          lots: (lots || []).map((l) => ({
+            id: l.id,
+            title: l.title,
+            slug: itemSlug(l),
+            path: itemPath(l),
+            seller_id: l.seller_id,
+            updated_at: l.updated_at,
+          })),
           sellers,
+          shops: sellers,
+          categories: CATEGORY_PAGES.map((c) => ({ slug: c.slug, label: c.label, path: `/c/${c.slug}` })),
         });
       } catch (e) {
         return json({ error: e.message }, 500);
@@ -1490,7 +1538,8 @@ const handleRequest = async (request, env, ctx) => {
         const pwErr = passwordError(password);
         if (pwErr) return json({ error: pwErr }, 400);
         const id = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)").bind(id, email, await hashPassword(password), name).run();
+        const username = await allocateUsername(env, { name, email, id });
+        await env.DB.prepare("INSERT INTO users (id, email, password_hash, name, username) VALUES (?, ?, ?, ?, ?)").bind(id, email, await hashPassword(password), name, username).run();
         const created = await createSession(env, now, id, request);
         track(sendVerification(env, now, { id, email, name, is_demo: 0 }));
         return json({ token: created.token, user: { id, email, name, email_verified: false } });
@@ -1641,18 +1690,30 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && request.method === "GET") {
-      const lotId = path.split("/")[3];
+      const lotId = decodeURIComponent(path.split("/")[3] || "");
       const viewer = await userIdFromRequest();
       const lot = await env.DB.prepare(`
         SELECT ${LOT_SELECT},
           EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited
         FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-        WHERE l.id = ?
-      `).bind(viewer || "", lotId).first();
+        WHERE l.id = ? OR ? LIKE (l.id || '-%')
+        ORDER BY length(l.id) DESC
+        LIMIT 1
+      `).bind(viewer || "", lotId, lotId).first();
       if (!lot) return json({ error: "Listing not found" }, 404);
       if (!showDemo(env) && lot.seller_is_demo) return json({ error: "Listing not found" }, 404);
       if (viewer && await blockedPair(env, viewer, lot.seller_id)) return json({ error: "Listing not found" }, 404);
-      if ((lot.status === "draft" || lot.status === "deleted" || lot.status === "hidden") && viewer !== lot.seller_id && !(viewer && await isAdmin(viewer))) return json({ error: "Listing not found" }, 404);
+      const isOwnerOrAdmin = viewer === lot.seller_id || !!(viewer && await isAdmin(viewer));
+      if (lot.status === "draft" && !isOwnerOrAdmin) return json({ error: "Listing not found" }, 404);
+      if ((lot.status === "deleted" || lot.status === "hidden") && !isOwnerOrAdmin) {
+        const rel = await relatedLots(env, lot, viewer);
+        return json({
+          lot: publicizeLot(lot, viewer),
+          similar: publicizeLots(rel.similar, viewer),
+          more_from_seller: publicizeLots(rel.more_from_seller, viewer),
+          removed: true,
+        });
+      }
       let similar = [];
       let more_from_seller = [];
       if (lot.status === "active" || lot.status === "sold" || lot.status === "ended") {
@@ -1838,24 +1899,27 @@ const handleRequest = async (request, env, ctx) => {
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       const sellerId = decodeURIComponent(path.split("/")[3]);
-      const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated FROM users WHERE id = ?").bind(sellerId).first();
+      let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated FROM users WHERE id = ?").bind(sellerId).first();
+      if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
+      await ensureUsername(env, seller);
+      const resolvedSellerId = seller.id;
       if (!showDemo(env) && seller.is_demo) return json({ error: "Seller not found" }, 404);
       const viewer = await userIdFromRequest();
       const listUrl = new URL(url);
-      if (!listUrl.searchParams.get("seller_id") && !listUrl.searchParams.get("seller")) listUrl.searchParams.set("seller_id", sellerId);
+      if (!listUrl.searchParams.get("seller_id") && !listUrl.searchParams.get("seller")) listUrl.searchParams.set("seller_id", resolvedSellerId);
       if (!listUrl.searchParams.get("status")) listUrl.searchParams.set("status", "active");
       try {
         const result = await listLots(env, listUrl, viewer);
         const [counts, rating, followRow, followingRow, blockedRow, reviewPage] = await Promise.all([
-          env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(sellerId).first(),
-          ratingSummary(env, sellerId),
-          env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(sellerId).first(),
-          viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, sellerId).first() : null,
-          viewer ? env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer, sellerId).first() : null,
+          env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(resolvedSellerId).first(),
+          ratingSummary(env, resolvedSellerId),
+          env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(resolvedSellerId).first(),
+          viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, resolvedSellerId).first() : null,
+          viewer ? env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer, resolvedSellerId).first() : null,
           env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.is_demo, r.created_at, u.name AS reviewer_name
             FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
-            WHERE r.reviewee_id = ? ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"} ORDER BY r.created_at DESC LIMIT 30`).bind(sellerId).all(),
+            WHERE r.reviewee_id = ? ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"} ORDER BY r.created_at DESC LIMIT 30`).bind(resolvedSellerId).all(),
         ]);
         return json({
           seller: {
