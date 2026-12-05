@@ -49,6 +49,8 @@ const memSet = (key, entry) => {
   mem.set(key, entry);
 };
 export const _resetSnapshotMemory = () => { mem.clear(); lastWrite.clear(); };
+/** Drop the in-isolate public-read cache (called after any successful write so reads on this isolate are current). */
+export const clearPublicMemory = () => { mem.clear(); };
 
 const jsonResponse = (text, status, headers) => new Response(text, { status, headers: { "Content-Type": "application/json", ...headers } });
 

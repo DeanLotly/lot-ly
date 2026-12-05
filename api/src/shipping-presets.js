@@ -146,10 +146,15 @@ export const detachPreset = async (env, lotId, sellerId) => {
  * The contract for the USPS label / rate flow. Read this, not the individual columns.
  * `ready` is true when there is enough to ask USPS for a rate (ship-from ZIP, weight and dimensions).
  */
-export const shippingProfileOf = (lot) => {
+const shipFromFor = (u) => ({ name: u.ship_from_name || "", line1: u.ship_from_line1 || "", line2: u.ship_from_line2 || "", city: u.ship_from_city || "", state: u.ship_from_state || "", zip: u.ship_from_zip });
+
+export const shippingProfileOf = (lot, seller = null) => {
   const l = lot || {};
   const f = (v) => (v == null || v === "" ? null : Number(v));
-  const zip = l.ship_from_zip ? String(l.ship_from_zip) : null;
+  // Feature 45: a listing with no ship-from of its own ships from the seller's profile default (`seller` is their users row).
+  const own = l.ship_from_zip ? String(l.ship_from_zip) : null;
+  const fallback = seller && seller.ship_from_zip ? String(seller.ship_from_zip) : null;
+  const zip = own || fallback;
   const parcel = {
     size_class: l.package_preset || null,
     length_in: f(l.package_length_in), width_in: f(l.package_width_in), height_in: f(l.package_height_in), weight_oz: f(l.package_weight_oz),
@@ -159,6 +164,9 @@ export const shippingProfileOf = (lot) => {
   return {
     preset_id: l.shipping_preset_id || null,
     ship_from_zip: zip,
+    // Where the ZIP came from, and (when the seller saved one) the return address the label will print.
+    ship_from_source: own ? "listing" : (fallback ? "profile" : null),
+    ship_from: seller && fallback && (!own || own === fallback) ? shipFromFor(seller) : null,
     parcel,
     handling_days: l.handling_days == null ? null : Number(l.handling_days),
     // What the buyer was charged: 'free' | 'flat' | 'estimate' (placeholder until real rates) | 'pickup' (no label).

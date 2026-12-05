@@ -186,6 +186,11 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
       const shift = Math.max(0, Math.min(30 * DAY, Math.round(Number(body.seconds) || 0)));
       if (shift) await env.DB.prepare("UPDATE orders SET created_at = created_at - ?, checkout_due_at = CASE WHEN checkout_due_at IS NULL THEN NULL ELSE checkout_due_at - ? END WHERE id = ? AND status = 'awaiting_checkout'").bind(shift, shift, o.id).run();
     }
+    // Feature 45: end a vacation on its return date without waiting for the cron (the sweep below runs the same code).
+    if (body.vacation_user_id) {
+      if (!(await owned(String(body.vacation_user_id)))) return json({ error: "Not an e2e user" }, 404);
+      await env.DB.prepare("UPDATE users SET vacation_until = ? WHERE id = ? AND vacation_mode = 1 AND vacation_until IS NOT NULL").bind(now - 1, String(body.vacation_user_id)).run();
+    }
     if (body.offer_id) {
       const so = await env.DB.prepare("SELECT id, seller_id, buyer_id FROM second_chance_offers WHERE id = ?").bind(String(body.offer_id)).first();
       if (!so || !(await owned(so.seller_id, so.buyer_id))) return json({ error: "Not an e2e offer" }, 404);
