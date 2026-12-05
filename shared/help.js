@@ -103,7 +103,7 @@ export const HELP_ARTICLES = [
     description: "Profile, vacation mode, bundle discounts, and policies.",
     body: [
       p("Your public shop is at /shop/ followed by your username. In Account → Settings you can add a bio, location, and shop policies, plus an avatar. Buyers see your listings, reviews, about, and (if you enable them) bundle discount tiers."),
-      p("In Account → Settings you can also turn on vacation mode, with an optional return date (it turns itself off that day). While you are away, your listings are hidden from browse, search, and the sitemap. People with a direct link will see an “Away until” banner and cannot buy, bid, or offer. Running auctions are not cancelled — they keep counting down — and you’ll be asked to confirm before turning vacation mode on if any are live. You can add an automatic reply to messages."),
+      p("In Account → Settings you can also turn on vacation mode, with an optional return date and a note. While you are away your listings stay visible with an “Away until” banner, but nobody can buy, bid, make an offer, or have an item reserved for them. You can also choose to hide your listings from browse and search while you are away. Running auctions are not cancelled — they keep counting down — and you’ll be asked to confirm before turning vacation mode on if any are live. Messages still arrive and get your automatic note. Vacation mode turns itself off on the return date and the people who follow your shop are told you’re back."),
       p("Followers can get an in-app notice when you list something new."),
     ],
   },
@@ -323,7 +323,18 @@ export const HELP_ARTICLES = [
     body: [
       p("In Settings, open Shipping presets and add one for each kind of parcel you send, like \u201cSmall parcel\u201d or \u201cBooks\u201d. A preset has a size (small, medium or large), the measurements and weight, a handling time, the ZIP you ship from and a price: flat, free, or calculated. Calculated is an estimate for now. USPS rates aren\u2019t live yet, so buyers pay the estimate, and the real rate will be worked out from the size, weight and ZIP when labels turn on."),
       p("When you list or edit an item, pick the preset at the top of the shipping section and the fields fill in. To change many listings, tick them in My listings and choose Shipping preset. Auctions that already have bids, and local pickup listings, are skipped so a bidder never sees the shipping change under them."),
-      p("A listing keeps a copy of the preset\u2019s values. Editing a preset doesn\u2019t change live listings unless you tick \u201cAlso update the listings using this preset\u201d. Your ship-from ZIP is private: buyers never see it."),
+      p("A listing keeps a copy of the preset\u2019s values. Editing a preset doesn\u2019t change live listings unless you tick \u201cAlso update the listings using this preset\u201d. Your ship-from ZIP is private: buyers never see it. Set a default ship-from ZIP (and an optional return address) in Settings under Ship-from, and presets and listings without their own ZIP use it."),
+    ],
+  },
+  {
+    category: "selling",
+    slug: "replying-to-reviews",
+    title: "Replying to reviews",
+    description: "Answer a buyer\u2019s review once, in public. You can edit your reply for 7 days.",
+    body: [
+      p("Open your shop, then Reviews, and use the box under a review to reply. You get one reply per review, and everyone who visits your shop sees it under the review. The buyer is notified when you reply."),
+      p("You can edit a reply for 7 days after posting it; it is marked \u201cedited\u201d. After that it stays as written. Replies are public, so Lot-ly doesn\u2019t allow phone numbers, email addresses, links, or payment and chat apps in them. Keep it about the order: thank the buyer, or explain what happened and how you put it right."),
+      p("If a reply breaks the rules, a moderator can remove it, and a removed reply can\u2019t be replaced."),
     ],
   },
   {

@@ -99,3 +99,9 @@ Goal: outsiders cannot run up the bill, burn the Workers Paid allowances (10M Wo
 **Our own tooling.** `smoke` and `e2e` call `https://lot-ly.com/api` (same as a browser). From one IP they would trip the per-IP limits and Turnstile, so set `LOTLY_QA_KEY` (the value of the `QA_KEY` Worker secret on both Workers; the Worker bypasses only the per-IP limit and Turnstile when the `X-Lotly-QA` header matches). Keep the key in `/workspace/lot-ly-notes/.qa.env`, never in the repo.
 
 **Alerts** (Cloudflare Notifications to the owner's email): usage alerts at 50% and 80% of the included Worker requests, D1 rows read and rows written; budget alerts at $1, $3 and $10; HTTP DDoS attack detected.
+
+## Admin accounts by email (ADMIN_EMAILS)
+
+`ADMIN_EMAILS` (a Worker var in `api/wrangler.toml`, comma-separated, currently `admin@lot-ly.com`) lists addresses that become admins. An account gets `is_admin = 1` **only once its email is verified**, and only at the moments an email becomes verified: following the verification link, following a password-reset link, or logging in with an already-verified account (`api/src/admin-emails.js`). Registering the address without access to its inbox never verifies it, so it never confers admin. The rule only ever sets `is_admin`; removing an address from the list does not demote anyone (use the admin console for that).
+
+The address needs a working inbox: the verification email is sent to it. `lot-ly.com` MX points at Proton Mail, so `admin@lot-ly.com` must exist as an address or alias in the Proton account.

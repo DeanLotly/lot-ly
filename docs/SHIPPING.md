@@ -173,3 +173,19 @@ Buyers keep up to 10 saved addresses (Account → Addresses): add, edit, delete,
 - Other countries keep the loose rules.
 - Saving the same address twice reuses the first one. Deleting the default promotes the newest remaining address.
 - A seller sees an order's ship-to only when the order is paid (`checkout_completed_at` set and status not `awaiting_checkout`, `awaiting_payment` or `refunded`). The buyer always sees their own. Everyone else never does.
+
+## Default ship-from (Feature 45)
+
+Sellers keep one default ship-from on their profile (Account → Settings → Ship-from): a 5-digit ZIP (required), plus an optional name and street address (street, city and state go together). It is **private to the seller**: it is never on a public listing, the shop page or any buyer-facing endpoint (`GET/PUT /api/seller-settings` is the only place it is read or written).
+
+- **Pre-fill:** the preset form starts with the default ZIP, and the listing form shows "Ships from ZIP …".
+- **Fallback:** a preset saved with no ZIP copies the seller's default onto the listing when it is applied (create, edit and bulk). A new listing with no preset is stamped with the default ZIP. Pickup listings get none.
+- **Label flow:** `shippingProfileOf(lot, seller)` now takes the seller's `users` row as an optional second argument. A listing with its own `ship_from_zip` uses it (`ship_from_source: "listing"`); otherwise the seller's default fills in (`"profile"`). `ship_from` carries the return address (name, street, city, state, ZIP) whenever the ZIP in use is the seller's default, and is `null` if the listing ships from a different ZIP or the seller saved only a ZIP. The label screen should ask for a street address when `ship_from` has no `line1`.
+
+## Vacation mode (Feature 45)
+
+`users.vacation_mode`, `vacation_until`, `vacation_message` (Feature 12) plus `vacation_hide` (hide from browse, search, suggestions and the sitemap, default off), `vacation_started_at`, `vacation_back_for` and `vacation_back_cursor`.
+
+- Away listings stay visible with an "Away until …" banner. Buy, offer, bid, checkout and the seller's own reserve are refused with `409 { seller_away: true }`. Running auctions keep their clock; turning it on with live auctions asks for `confirm_live_auctions`.
+- Ending: the cron (every minute) runs `sweepVacations`: one UPDATE ends every due vacation and marks `vacation_back_for`; then followers are told in batches of 150 (3 sellers per run) using `vacation_back_cursor`, with `seller_back:<follower>:<seller>:<stint>` as the notification key so nothing is sent twice. Switching off by hand tells followers only after a break of a day or more.
+- The personalised feed and "similar items" always skip away sellers, because the buyer can't buy from them.
