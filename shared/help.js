@@ -1,0 +1,393 @@
+// Feature 29: Help Center catalog. Articles describe how Lot-ly works today.
+// Do not invent policies here — only document live product behavior.
+
+export const HELP_CATEGORIES = [
+  { slug: "buying", title: "Buying", blurb: "Browse, offer, and check out with your Lot-ly wallet." },
+  { slug: "selling", title: "Selling", blurb: "List an item, get paid after the buyer confirms, and manage your shop." },
+  { slug: "shipping", title: "Shipping", blurb: "Flat-rate shipping, local pickup, handling time, and tracking." },
+  { slug: "payments-wallet", title: "Payments & wallet", blurb: "Wallet balances, checkout, and payouts." },
+  { slug: "buyer-protection-claims", title: "Buyer Protection & claims", blurb: "The Buyer Protection fee, claim windows, and how disputes are decided." },
+  { slug: "returns", title: "Returns", blurb: "Seller return policies and how a return request works." },
+  { slug: "auctions-bidding", title: "Auctions & bidding", blurb: "Proxy bidding, increments, reserves, and anti-snipe extensions." },
+  { slug: "bundles-offers", title: "Bundles & offers", blurb: "Multi-item discounts, bundle checkout, and offers." },
+  { slug: "account-safety", title: "Account & safety", blurb: "Your account, reviews, follows, blocking, and reports." },
+];
+
+const p = (text) => ({ t: "p", text });
+const h2 = (text) => ({ t: "h2", text });
+const ul = (items) => ({ t: "ul", items });
+const note = (text) => ({ t: "note", text });
+
+export const HELP_ARTICLES = [
+  {
+    category: "buying",
+    slug: "how-to-buy",
+    title: "How to buy on Lot-ly",
+    description: "Find an item, check out with your wallet, and confirm you received it.",
+    body: [
+      p("Lot-ly is a marketplace for pre-loved and unique items. You can buy a listing at its listed price, send an offer on many buy-now items, or bid on an auction. Demo listings are samples and are not for sale."),
+      h2("Finding something"),
+      p("Use search, category pages, filters (price, condition, size, brand, color, material, and listing type), or a seller’s shop. You can save a search, follow a shop, and favorite items to watch them."),
+      h2("Checking out"),
+      p("Checkout uses your Lot-ly wallet. Card payments are not available — that is coming soon. You choose shipping or local pickup when the seller offers it, enter an address for shipped orders, and pay the item price, shipping (if any), and the Buyer Protection fee in one charge from your available balance."),
+      h2("After you pay"),
+      p("The seller is asked to ship (or hand off a pickup) within their handling time. When the order is marked delivered or picked up, you have two days to confirm you received it or to open a claim. If you do neither, and there is no open claim or active return, the order is confirmed automatically after those two days. The seller’s payout is released only after confirmation."),
+      p("You can leave a review for 14 days after the order is confirmed."),
+    ],
+  },
+  {
+    category: "buying",
+    slug: "making-an-offer",
+    title: "Making an offer",
+    description: "How offers work on buy-now listings.",
+    body: [
+      p("Many buy-now listings accept offers. Auctions do not. From the item page you can suggest a price; the seller can accept, decline, or counter. You can also counter or decline a seller’s reply."),
+      p("There is a minimum offer the seller can set (or a site default). Offers apply to a single item. For several items from the same seller, you can also request a bundle offer from the bundle tray."),
+      p("If the seller accepts, you still need enough wallet balance to check out. Sold or removed items cannot be offered on."),
+    ],
+  },
+  {
+    category: "buying",
+    slug: "fees-at-checkout",
+    title: "Fees at checkout",
+    description: "What you pay: item price, shipping, and Buyer Protection.",
+    body: [
+      p("At checkout you pay three things when they apply: the item price (or the accepted offer, or a bundle subtotal after any bundle discount), shipping, and a Buyer Protection fee."),
+      p("The Buyer Protection fee is 5% of the item subtotal plus $0.70, rounded to the nearest cent. On a bundle it is charged once on the discounted subtotal, not once per item. Shipping is not included in that subtotal. The seller does not receive this fee."),
+      p("Your wallet available balance must cover the total. There is no card checkout today — card payments are coming soon."),
+    ],
+  },
+  {
+    category: "selling",
+    slug: "how-to-list",
+    title: "How to list an item",
+    description: "Create a buy-now listing or an auction, add photos, and publish.",
+    body: [
+      p("From Sell you can list a buy-now item or start an auction. You add a title, description, category, condition, optional details (size, brand, color, material, measurements), photos (up to 10), a price or starting bid, shipping or pickup, a return policy, and optional handling time (the default is 3 days)."),
+      p("You can save a draft and publish later. After you publish, you can edit many fields while the listing is active. Sold, ended, or reserved items follow the item and order rules on their pages. You can relist a sold or ended item as a new listing."),
+      p("Auctions can include a reserve price. The reserve is not shown as a dollar amount to bidders; the listing only shows whether it has been met."),
+    ],
+  },
+  {
+    category: "selling",
+    slug: "getting-paid",
+    title: "Getting paid",
+    description: "When payouts are held, what you receive, and withdrawals.",
+    body: [
+      p("When a buyer pays, the item price and shipping are held on the platform until the order is confirmed. Confirmation happens when the buyer confirms receipt, or automatically two days after the order is marked delivered or picked up — unless there is an open claim or an active return."),
+      p("You receive the item price (or accepted offer / discounted bundle subtotal) plus shipping. You do not receive the Buyer Protection fee. Pending payouts appear in your wallet separately from your available balance."),
+      note("Withdrawals to a bank account are not available yet. That is coming soon. Your available balance stays in your Lot-ly wallet and can be used to buy on Lot-ly."),
+    ],
+  },
+  {
+    category: "selling",
+    slug: "shop-settings",
+    title: "Your shop and seller settings",
+    description: "Profile, vacation mode, bundle discounts, and policies.",
+    body: [
+      p("Your public shop is at /shop/ followed by your username. In Account → Settings you can add a bio, location, and shop policies, plus an avatar. Buyers see your listings, reviews, about, and (if you enable them) bundle discount tiers."),
+      p("In Account → Settings you can also turn on vacation mode. While you are away, your listings are hidden from browse and search. People with a direct link will see that you are away and cannot buy, bid, or offer. You can add an automatic reply to messages and an optional return date."),
+      p("Followers can get an in-app notice when you list something new."),
+    ],
+  },
+  {
+    category: "shipping",
+    slug: "shipping-and-pickup",
+    title: "Shipping and local pickup",
+    description: "How shipping rates, free shipping, and pickup work.",
+    body: [
+      p("Sellers choose how an item can be delivered: a flat shipping rate, free shipping, local pickup, or a mix of shipping and pickup. Buyers pick one of the options the seller offered at checkout."),
+      p("For shipped orders the buyer enters a shipping address. For pickup, the seller and buyer arrange the handoff; the order is completed when it is marked picked up, then follows the same two-day confirmation window as a delivery."),
+      p("Handling time is the number of days the seller has to ship after payment. If the seller does not set one, the default is 3 days."),
+      p("On a bundle, shipping is charged once: either the seller’s bundle flat rate, or the highest shipping rate among the items, not a sum of every item’s rate."),
+    ],
+  },
+  {
+    category: "shipping",
+    slug: "usps-and-tracking",
+    title: "USPS, carriers, and tracking",
+    description: "What tracking is live today, and what is still coming soon.",
+    body: [
+      p("After an order is paid, the seller can mark it shipped and optionally enter a carrier (including USPS, UPS, FedEx, or DHL) and a tracking number. Lot-ly can link that number to the carrier’s public tracking page so you can open it yourself."),
+      note("Automatic USPS tracking updates and prepaid USPS shipping labels are not live yet. Both are coming soon. Until then, sellers add carrier and tracking details by hand, and there is no in-app label purchase."),
+    ],
+  },
+  {
+    category: "payments-wallet",
+    slug: "how-payments-work",
+    title: "How payments work",
+    description: "Lot-ly checkout is wallet-only today.",
+    body: [
+      p("Lot-ly uses an on-platform wallet ledger. When you check out, the total is taken from your available wallet balance: item subtotal, shipping if any, and the Buyer Protection fee. There is no guest checkout with a debit or credit card."),
+      note("Paying with a card is coming soon. Until then you need enough available balance in your wallet to complete a purchase."),
+      p("Offers and auction wins still check out through the same wallet flow. Funds for the seller stay pending until the order is confirmed."),
+    ],
+  },
+  {
+    category: "payments-wallet",
+    slug: "your-wallet",
+    title: "Your wallet",
+    description: "Available balance, pending payouts, and transfers.",
+    body: [
+      p("Your wallet shows an available balance you can spend on Lot-ly, and pending payouts from sales that are still in the confirmation window or held because of a claim or return."),
+      p("Balances live on your Lot-ly account. There is no cash-out to a bank or card today."),
+      note("Bank withdrawals and payouts to a debit card are coming soon."),
+    ],
+  },
+  {
+    category: "buyer-protection-claims",
+    slug: "how-buyer-protection-works",
+    title: "How Buyer Protection works",
+    description: "What the fee covers and when a seller is paid.",
+    body: [
+      p("Buyer Protection is included on checkout. The fee is 5% of the item subtotal plus $0.70, rounded to the nearest cent. On a bundle it is charged once on the discounted subtotal. The seller does not receive this fee."),
+      p("A seller’s payout is held until you confirm you received the order, or until two days after it is marked delivered or picked up. If a claim or return is open, that automatic confirmation waits."),
+      p("If something is wrong — it never arrived, it is not as described, or it arrived damaged — you can open a claim during the claim window. Lot-ly can refund you, keep the payout held, or ask for a return, depending on how the claim is resolved."),
+    ],
+  },
+  {
+    category: "buyer-protection-claims",
+    slug: "opening-a-claim",
+    title: "Opening a claim",
+    description: "When you can claim, what to include, and how many claims you get.",
+    body: [
+      p("You can open a claim while the order is marked shipped, or within two days after it is marked delivered or picked up. You cannot open a claim on an order that is still waiting to be shipped, already confirmed, already refunded, or after that two-day window."),
+      p("An order can have at most three claims, and only one claim open at a time. You can claim that the item was not received, is not as described, arrived damaged, appears counterfeit, or some other problem. Include a short description; you can attach up to five photos."),
+      p("Opening a claim holds the seller’s payout until it is resolved. The seller can refund you, offer a return, or dispute the claim. You can accept a return or withdraw your claim (which lets confirmation go ahead again). Either of you can escalate to Lot-ly. An admin can refund you or release the payout to the seller."),
+      p("If a claim is resolved in your favor, or the seller refunds the order, you get a full refund of the order total — the item amount (after any bundle discount), the Buyer Protection fee, and shipping — credited to your Lot-ly balance. The seller is not paid for a refunded order and can relist those items."),
+    ],
+  },
+  {
+    category: "returns",
+    slug: "return-policies",
+    title: "Return policies",
+    description: "No returns, 14-day, and 30-day policies set by the seller.",
+    body: [
+      p("Each listing has a return policy chosen by the seller: no returns, 14-day returns, or 30-day returns. The policy is shown on the item page. If the seller chose no returns, you cannot start a return request for that item (you may still be able to open a claim during the claim window if something is wrong)."),
+      p("When returns are allowed, the window is 14 or 30 days from the time the order is marked delivered or picked up. Request the return from the order or Account → Returns after delivery or pickup (you can still request one if the order has already been confirmed, as long as the window is open and no return exists yet). The seller can accept or decline. If they accept, you send the item back and can add return tracking; after they mark it received, a refund can be issued."),
+      p("A return in progress also holds the seller’s payout, similar to an open claim."),
+    ],
+  },
+  {
+    category: "auctions-bidding",
+    slug: "how-bidding-works",
+    title: "How bidding works",
+    description: "Proxy (max) bids, increments, and reserves.",
+    body: [
+      p("Auctions use proxy bidding. You enter the most you are willing to pay (your max). Lot-ly places the public bid at the lowest amount needed to lead, up to your max. Your max is not shown to other bidders or in the public bid history."),
+      p("The first bid can be the starting price. After that, each new bid must meet the current price plus an increment that depends on the current price:"),
+      ul([
+        "Under $1.00: increment $0.05",
+        "Under $5.00: increment $0.25",
+        "Under $25.00: increment $0.50",
+        "Under $100.00: increment $1.00",
+        "Under $250.00: increment $2.50",
+        "Under $500.00: increment $5.00",
+        "Under $1,000.00: increment $10.00",
+        "Under $2,500.00: increment $25.00",
+        "Under $5,000.00: increment $50.00",
+        "$5,000.00 and up: increment $100.00",
+      ]),
+      p("You can use quick bid buttons to raise by one, two, or three increments. If two people set the same max, the earlier max wins the tie."),
+      p("If the seller set a reserve, the listing shows whether the reserve has been met, but not the reserve amount. If the reserve is not met when the auction ends, there is no winner."),
+    ],
+  },
+  {
+    category: "auctions-bidding",
+    slug: "auction-endings",
+    title: "When an auction ends",
+    description: "Anti-snipe extensions, then checkout for the winner.",
+    body: [
+      p("If a bid is placed in the last 2 minutes of an auction, the end time is extended by 2 minutes. Extensions can add up to 30 minutes in total. After that cap, the auction can end even if bids are still coming in near the close."),
+      p("When the auction ends with a reserve met (or no reserve) and a leading bidder, that bidder wins and can check out at the final price through their wallet, plus shipping and the Buyer Protection fee. If you are outbid, you will see it on the item and in your notifications and Account → Bids."),
+      p("Bid history on the item shows public bids with masked bidder names and a feedback count, not anyone’s max bid."),
+    ],
+  },
+  {
+    category: "bundles-offers",
+    slug: "shopping-a-bundle",
+    title: "Shopping a bundle",
+    description: "Add several items from one seller and use bundle discounts.",
+    body: [
+      p("When a seller offers bundle discounts, you can add more than one of their active buy-now items to a bundle (up to 20 items). Auction listings cannot be added. From the shop you can enter bundle mode, or add to a bundle from an item page when the seller allows it."),
+      p("The seller can set discount tiers (for example a percentage off when you add a certain number of items). The discounted subtotal is what you pay for the items."),
+      p("Shipping is a single charge: the seller’s bundle flat rate if they set one, otherwise the highest shipping rate among the items in the bundle. The Buyer Protection fee is charged once on the discounted item subtotal."),
+    ],
+  },
+  {
+    category: "bundles-offers",
+    slug: "bundle-checkout-and-offers",
+    title: "Bundle checkout and bundle offers",
+    description: "One order, one conversation, and what happens if an item sells.",
+    body: [
+      p("A bundle checks out as one order, with one conversation thread and one wallet charge. If any item sells, is removed, or changes price before you confirm checkout, the bundle does not go through."),
+      p("You can also send a bundle offer — a price for the whole group — from the tray. The seller can accept, decline, or counter, the same way as a single-item offer."),
+      p("Buy-now items only. You cannot bundle an auction."),
+    ],
+  },
+  {
+    category: "account-safety",
+    slug: "your-account",
+    title: "Your account",
+    description: "Sign-in, settings, and notification preferences.",
+    body: [
+      p("Create an account with your email and a password, then verify your email when prompted. In Account you can update your profile, addresses, password, and email, and choose which notifications you want (in-app, and email for the types you enable)."),
+      p("Wallet, orders, returns, claims, bids, offers, messages, favorites, shops you follow, recently viewed items, and saved searches all live under Account."),
+      p("If you need help from Lot-ly, use Contact support from the Help Center or Account → Support. You must be signed in. Replies appear under Account → Support and as an in-app notification. Support does not send email copies of those replies."),
+    ],
+  },
+  {
+    category: "account-safety",
+    slug: "reviews-follows-and-safety",
+    title: "Reviews, follows, and safety",
+    description: "Leaving a review, following a shop, blocking, and reporting.",
+    body: [
+      p("After an order is confirmed, the buyer and seller can leave a review for 14 days. Reviews can include a photo. A seller may reply to a review on their shop. Lot-ly can hide a review if it breaks the rules."),
+      p("You can follow a shop to see it under Account → Following and to hear about new listings when those notices are on."),
+      p("You can block a member from their profile or conversation, and you can report a listing, message, or user. Reports go to Lot-ly staff. Blocking stops new contact between you."),
+    ],
+  },
+];
+
+export const helpArticlePath = (article) =>
+  `/help/${article.category}/${article.slug}`;
+
+export const helpCategoryPath = (slug) => `/help/${slug}`;
+
+export const helpCategory = (slug) => HELP_CATEGORIES.find((c) => c.slug === slug) || null;
+
+export const helpArticle = (category, slug) =>
+  HELP_ARTICLES.find((a) => a.category === category && a.slug === slug) || null;
+
+export const helpArticleBySlug = (slug) => HELP_ARTICLES.find((a) => a.slug === slug) || null;
+
+export const articlesInCategory = (slug) => HELP_ARTICLES.filter((a) => a.category === slug);
+
+export const BUYER_PROTECTION_HELP = helpArticlePath(
+  HELP_ARTICLES.find((a) => a.slug === "how-buyer-protection-works")
+);
+
+export const CLAIM_HELP = helpArticlePath(
+  HELP_ARTICLES.find((a) => a.slug === "opening-a-claim")
+);
+
+export const BIDDING_HELP = helpArticlePath(
+  HELP_ARTICLES.find((a) => a.slug === "how-bidding-works")
+);
+
+export const FEE_HELP = helpArticlePath(
+  HELP_ARTICLES.find((a) => a.slug === "fees-at-checkout")
+);
+
+export const parseHelpPath = (path) => {
+  const raw = String(path || "").replace(/\/+$/, "") || "/";
+  if (raw === "/help") return { name: "help", kind: "hub" };
+  if (raw === "/buyer-protection") {
+    const a = HELP_ARTICLES.find((x) => x.slug === "how-buyer-protection-works");
+    return { name: "help", kind: "article", category: a.category, slug: a.slug, alias: "buyer-protection" };
+  }
+  const m = raw.match(/^\/help\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/);
+  if (!m) return null;
+  if (m[2]) {
+    const a = helpArticle(m[1], m[2]);
+    if (!a) return { name: "help", kind: "missing", category: m[1], slug: m[2] };
+    return { name: "help", kind: "article", category: m[1], slug: m[2] };
+  }
+  const c = helpCategory(m[1]);
+  if (!c) return { name: "help", kind: "missing", category: m[1] };
+  return { name: "help", kind: "category", category: m[1] };
+};
+
+const blockText = (b) => {
+  if (!b) return "";
+  if (b.text) return b.text;
+  if (Array.isArray(b.items)) return b.items.join(" ");
+  return "";
+};
+
+export const searchHelp = (query) => {
+  const q = String(query || "").trim().toLowerCase();
+  if (q.length < 2) return [];
+  const words = q.split(/\s+/).filter(Boolean);
+  const score = (article) => {
+    const hay = [
+      article.title,
+      article.description,
+      article.slug,
+      helpCategory(article.category)?.title || "",
+      ...article.body.map(blockText),
+    ].join(" ").toLowerCase();
+    if (!words.every((w) => hay.includes(w))) return 0;
+    let s = 0;
+    const title = article.title.toLowerCase();
+    for (const w of words) {
+      if (title.includes(w)) s += 5;
+      if (article.description.toLowerCase().includes(w)) s += 2;
+      s += 1;
+    }
+    return s;
+  };
+  return HELP_ARTICLES.map((a) => ({ article: a, score: score(a) }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.article.title.localeCompare(b.article.title))
+    .map((x) => x.article);
+};
+
+export const helpStaticMeta = (path) => {
+  const parsed = parseHelpPath(path);
+  if (!parsed) return null;
+  if (parsed.kind === "hub" || parsed.alias === "buyer-protection") {
+    if (parsed.alias === "buyer-protection") {
+      const a = helpArticle(parsed.category, parsed.slug);
+      return {
+        title: `${a.title} — Lot-ly Help`,
+        description: a.description,
+        path: "/buyer-protection",
+      };
+    }
+    return {
+      title: "Lot-ly Help Center",
+      description: "Guides to buying, selling, shipping, payments, Buyer Protection, auctions, and bundles on Lot-ly.",
+      path: "/help",
+    };
+  }
+  if (parsed.kind === "category") {
+    const c = helpCategory(parsed.category);
+    return {
+      title: `${c.title} — Lot-ly Help`,
+      description: c.blurb,
+      path: helpCategoryPath(c.slug),
+    };
+  }
+  if (parsed.kind === "article") {
+    const a = helpArticle(parsed.category, parsed.slug);
+    return {
+      title: `${a.title} — Lot-ly Help`,
+      description: a.description,
+      path: helpArticlePath(a),
+    };
+  }
+  return null;
+};
+
+export const helpSitemapPaths = () => {
+  const paths = ["/help", "/buyer-protection"];
+  for (const c of HELP_CATEGORIES) paths.push(helpCategoryPath(c.slug));
+  for (const a of HELP_ARTICLES) paths.push(helpArticlePath(a));
+  return paths;
+};
+
+export const SUPPORT_TOPICS = [
+  "Buying",
+  "Selling",
+  "Shipping",
+  "Payments & wallet",
+  "Buyer Protection & claims",
+  "Returns",
+  "Auctions & bidding",
+  "Bundles & offers",
+  "Account & safety",
+  "Other",
+];
+
+export const SUPPORT_STATUSES = ["open", "awaiting_user", "awaiting_staff", "resolved"];
