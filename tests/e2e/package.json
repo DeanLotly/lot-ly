@@ -1,0 +1,13 @@
+{
+  "name": "lot-ly-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "seo": "node seo.mjs",
+    "mobile": "node mobile.mjs",
+    "test": "node seo.mjs && node mobile.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}
