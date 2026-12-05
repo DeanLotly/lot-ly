@@ -103,7 +103,11 @@ async function attemptOnce(browser, project, t, attempt = 0) {
   }
   const watch = (page, who) => {
     page.on('pageerror', (e) => errors.push(`[${who}] pageerror: ${e.message}`))
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(`[${who}] console: ${m.text().slice(0, 240)}`) })
+    page.on('console', (m) => {
+      if (m.type() !== 'error') return
+      const loc = m.location() && m.location().url ? ' @' + m.location().url.slice(0, 160) : ''
+      errors.push(`[${who}] console: ${m.text().slice(0, 240)}${loc}`)
+    })
     page.on('requestfailed', (r) => errors.push(`[${who}] requestfailed: ${r.failure() && r.failure().errorText} ${r.url().slice(0, 140)}`))
   }
   const ctx0 = await makeContext()

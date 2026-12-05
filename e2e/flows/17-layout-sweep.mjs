@@ -29,7 +29,7 @@ test('no horizontal overflow at 390/768/1024/1280 and no CLS spikes on public pa
   const seller = await t.user('layoutseller')
   const lotId = await createLot(seller, { title: `E2E Layout lamp ${t.run}`, starting_bid: 5000 })
   const page = await t.page()
-  const bad = await sweep(t, page, ['/', '/search?q=lamp', '/shop/' + seller.username, '/item/' + lotId, '/help', '/help/fees'], 'public')
+  const bad = await sweep(t, page, ['/', '/search?q=lamp', '/shop/' + seller.username, '/item/' + lotId, '/help', '/help/buying/fees-at-checkout'], 'public')
   ok(bad.length === 0, '\n' + bad.join('\n'))
 })
 
