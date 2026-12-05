@@ -63,5 +63,4 @@ if (!me || !me.email_verified_at) return json({ error: "Verify your email before
 Existing accounts are all unverified (the column is new), so send them a one-time "please verify" before turning this on.
 
 ## Known follow-ups
-- Passwords are still `SHA-256(password + static salt)` (pre-existing). Moving to PBKDF2/scrypt with a per-user salt, with transparent rehash on login, is recommended.
-- `POST /api/login` has no rate limit yet (the new `rateAllow()` helper makes this a few lines).
+- Passwords and login rate limits were hardened in Feature 15; see `docs/SECURITY.md`.

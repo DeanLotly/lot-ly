@@ -13,10 +13,10 @@ node scripts/seed-listings.mjs
 The committed seed creates demo sellers with an unusable password hash (`!`), so they cannot be logged into from the repo alone. Messages still land on those accounts. To enable login (for example to reply as a seller), keep a local file — never committed — at `/workspace/lot-ly-notes/demo-sellers.json`:
 
 ```json
-{ "sellers": [{ "id": "demo-mira", "password_hash": "<sha256(password + lotly-salt)>" }] }
+{ "sellers": [{ "id": "demo-mira", "password_hash": "<legacy or v1 hash>" }] }
 ```
 
-Re-run the script to apply hashes. Hash scheme matches the Worker: SHA-256 of `password + "lotly-salt"`.
+Re-run the script to apply hashes. New accounts hash passwords with PBKDF2-SHA256 (see `docs/SECURITY.md`). Existing demo hashes may still be the legacy `SHA-256(password + "lotly-salt")` form; they keep working and are upgraded on the first successful login. A re-seed will not overwrite a `v1$` hash.
 
 To remove the seed later:
 

@@ -8,8 +8,11 @@
  * Demo sellers are inserted with password_hash = '!' (not a valid login).
  * To let a human log in as a demo seller (e.g. to reply to messages), put a
  * local JSON file at DEMO_SELLERS_FILE (default: /workspace/lot-ly-notes/demo-sellers.json)
- * with { "sellers": [{ "id": "demo-mira", "password_hash": "<sha256(password + lotly-salt)>" }] }
- * That file must never be committed. Re-run this script to apply the hashes.
+ * with { "sellers": [{ "id": "demo-mira", "password_hash": "<legacy sha256 or v1$pbkdf2-sha256$...>" }] }
+ * That file must never be committed. Re-run this script to apply hashes for sellers
+ * that still have no usable password ('!'). Already-upgraded v1 hashes are left alone
+ * so a re-seed cannot downgrade an account that already logged in (legacy hashes
+ * are upgraded to PBKDF2 transparently on login).
  *
  * To remove the seed later:
  *   DELETE FROM lots WHERE seller_id IN (SELECT id FROM users WHERE is_demo = 1);
@@ -67,7 +70,11 @@ for (const s of data.sellers) {
        username = excluded.username,
        name = excluded.name,
        is_demo = 1,
-       password_hash = CASE WHEN excluded.password_hash != '!' THEN excluded.password_hash ELSE users.password_hash END`,
+       password_hash = CASE
+         WHEN users.password_hash LIKE 'v1$%' THEN users.password_hash
+         WHEN excluded.password_hash != '!' THEN excluded.password_hash
+         ELSE users.password_hash
+       END`,
     [s.id, s.email, s.username, s.name, hash, now]
   );
 }
