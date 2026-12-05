@@ -1105,7 +1105,7 @@ export default function App() {
         onPick={(c) => applyFilters({ ...DEFAULT_FILTERS, ...(tab === 'home' ? filters : {}), category: c.id === 'All' ? '' : (c.slugs[0] || '') })}
       />
 
-      <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px' }}>
+      <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px', paddingTop: showTiles ? (phone ? 16 : 0) : 56 }}>
         {tab === 'home' && !filtersActive(filters) && (
           <HearthMarketSections lots={browseLots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} />
         )}

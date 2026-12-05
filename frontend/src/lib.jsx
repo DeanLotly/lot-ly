@@ -972,7 +972,20 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
     if (onMessage) onMessage(seller, first)
   }
   if (err) return <div style={{ padding: 24, color: '#888' }}>{err}</div>
-  if (!data || !seller) return <div style={{ padding: 24, color: '#888' }}>Loading shop…</div>
+  if (!data || !seller) return (
+    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px' }} aria-busy="true" aria-label="Loading shop">
+      <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 168 }}>
+        <div style={{ width: 88, height: 88, borderRadius: '50%', background: '#efe6d0', flexShrink: 0 }} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ height: 28, width: '40%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
+          <div style={{ height: 16, width: '24%', background: '#f0ebe6', borderRadius: 8, marginBottom: 10 }} />
+          <div style={{ height: 16, width: '70%', background: '#f0ebe6', borderRadius: 8 }} />
+        </div>
+      </div>
+      <div style={{ height: 44, margin: '16px 0' }} />
+      <div style={{ minHeight: 520 }} aria-hidden="true" />
+    </div>
+  )
   const mine = user && user.id === seller.id
   const name = seller.name || seller.username || 'Seller'
   const initial = String(name).trim().charAt(0).toUpperCase() || 'S'
@@ -1250,13 +1263,14 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
     return (
       <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'center', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }}>
         <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desk ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : undefined, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          <div style={{ display: 'flex', flexDirection: desk ? 'row' : 'column', gap: desk ? 28 : 0, padding: desk ? 24 : 0 }}>
+          <div style={{ display: 'flex', flexDirection: desk ? 'row' : 'column', gap: desk ? 28 : 0, padding: desk ? 24 : 0, minHeight: desk ? 640 : undefined }}>
             <div style={{ flex: desk ? '1 1 48%' : 'none', width: desk ? '48%' : '100%' }}>
               <div style={{ width: '100%', height: desk ? 'min(64vh, 640px)' : (narrow ? 320 : 280), minHeight: desk ? 360 : undefined, background: '#f0ebe6', borderRadius: desk ? 16 : 0 }} />
             </div>
             <div style={{ flex: '1 1 46%', minWidth: 0, padding: desk ? '4px 4px 24px 8px' : '16px' }}>
-              <div style={{ height: 28, width: '80%', background: '#f0ebe6', borderRadius: 8, marginBottom: 12 }} />
-              <div style={{ height: 22, width: 96, background: '#f0ebe6', borderRadius: 8 }} />
+              <div style={{ height: desk ? 26 : 22, width: '80%', background: '#f0ebe6', borderRadius: 8, marginBottom: 12 }} />
+              <div style={{ height: 22, width: 96, background: '#f0ebe6', borderRadius: 8, marginBottom: 16 }} />
+              <div style={{ height: 44, width: '100%', background: '#f0ebe6', borderRadius: 10 }} />
             </div>
           </div>
         </div>
