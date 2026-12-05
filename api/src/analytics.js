@@ -55,7 +55,7 @@ export const parseRange = (params, nowSec) => {
 };
 
 /** Feature 46: searches typed by the QA and e2e robots ("qa-…", "frshxauu46d0", "zqe…") are not demand signals. Anonymous searches carry no
- *  user, so this recognises them by shape: a qa/e2e prefix, a known test prefix + random tail, or one long token that flips between letters
+ *  user, so this recognises them by shape: a qa/e2e prefix, a known test prefix + random tail, or one long token that ends like an e2e attempt tag (d0, m1), or flips between letters
  *  and digits at least three times (real model numbers such as "rtx4090" or "iphone15" flip once). */
 export const isTestQuery = (q) => {
   const s = String(q || "").trim().toLowerCase();
@@ -63,6 +63,8 @@ export const isTestQuery = (q) => {
   if (/^(qa|e2e)([-_ ]|$)/.test(s)) return true;
   if (/^(zq[a-z]|zpr|zaxe|frsh)[a-z0-9]{4,}$/.test(s)) return true;
   if (!/^[a-z0-9]{8,32}$/.test(s) || !/[a-z]/.test(s) || !/[0-9]/.test(s)) return false;
+  // The e2e words end in the project initial and the attempt number ("...ukmd0", "...aid0live").
+  if (s.length >= 10 && /[dm][0-9]([a-z]{0,4})$/.test(s)) return true;
   let flips = 0;
   for (let i = 1; i < s.length; i++) if (/[0-9]/.test(s[i]) !== /[0-9]/.test(s[i - 1])) flips++;
   return flips >= 3;

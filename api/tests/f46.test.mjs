@@ -269,7 +269,7 @@ test("offerTrust: verified buyers are untouched; unverified ones hit the caps an
 // ---------- admin: test searches stay out of "Searches with no results" ----------
 import { isTestQuery } from "../src/analytics.js";
 test("isTestQuery: robot searches are recognised, real searches and model numbers are not", () => {
-  for (const q of ["frshxauu46d0", "FRSHab12cd", "zqe1a2b3c4d", "zpr9x8y7z", "zaxe12ab34", "qa-widget", "e2e search", "qa", "k3j4h5g6f7"]) assert.equal(isTestQuery(q), true, q);
+  for (const q of ["frshxauu46d0", "FRSHab12cd", "zqe1a2b3c4d", "zpr9x8y7z", "zaxe12ab34", "qa-widget", "e2e search", "qa", "k3j4h5g6f7", "schzxauuaid0live", "stkzxattwsd0", "vaczxayukmd0", "stkzxazcsgm0"]) assert.equal(isTestQuery(q), true, q);
   for (const q of ["", "purple widget", "zzzz-nope", "iphone15", "rtx4090", "gt710", "ps5 controller", "vintage lamp", "levis501", "nike air max 90", "abcdefghijkl"]) assert.equal(isTestQuery(q), false, q);
 });
 
