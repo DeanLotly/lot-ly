@@ -1266,7 +1266,7 @@ export default function App() {
 
       <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px', paddingTop: showTiles ? (phone ? 16 : 0) : 56 }}>
         {tab === 'home' && !filtersActive(filters) && (
-          <HearthMarketSections lots={browseLots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} />
+          <HearthMarketSections lots={lots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} />
         )}
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
@@ -1564,7 +1564,7 @@ export default function App() {
             </div>
           </div>
         )}
-        {tab === 'home' && lotsLoading && !lots.length && (
+        {tab === 'home' && (usingForYou ? (feedLoading && !feedLots.length) : (lotsLoading && !lots.length)) && (
           <div aria-busy="true" aria-label="Loading listings">
             {false && !filtersActive(filters) && (
               <div style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', gap: narrow ? 0 : 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, border: '1px solid #eee', maxWidth: '100%' }}>
