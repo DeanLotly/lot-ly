@@ -807,11 +807,14 @@ export default function App() {
       return
     }
     setItemError('')
+    // A slow item response must not reopen the overlay after the shopper already left (Message seller, shop link, back).
+    let stale = false
     const cached = lots.find(l => matchesItemParam(l, route.id)) || myLots.find(l => matchesItemParam(l, route.id)) || watchLots.find(l => matchesItemParam(l, route.id))
     if (cached) setSelected(cached)
     apiFetch('/api/lots/' + encodeURIComponent(route.id), { headers: authHeaders() })
       .then(r => r.json())
       .then(d => {
+        if (stale) return
         if (d.lot) {
           setSelected(d.bid_history ? { ...d.lot, bid_history: d.bid_history } : d.lot)
           setLikerOffer(d.liker_offer || null)
@@ -820,7 +823,8 @@ export default function App() {
           else setTimeout(rails, 800)
         } else { setSelected(null); setSimilarLots([]); setMoreFromSeller([]); setLikerOffer(null); setItemError(d.error || 'Listing not found') }
       })
-      .catch(() => { setItemError('Could not load listing') })
+      .catch(() => { if (!stale) setItemError('Could not load listing') })
+    return () => { stale = true }
   }, [route.name, route.id])
 
   useEffect(() => {
