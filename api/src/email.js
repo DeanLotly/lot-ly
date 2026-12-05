@@ -13,6 +13,15 @@ export const EMAIL_TYPE_LABELS = {
   claim_resolved: "A claim is resolved",
   auction_won: "You win an auction",
   new_message: "You get a new message (max 1 email per conversation per hour)",
+  late_shipment: "A shipment is running late (sellers)",
+  return_requested: "A buyer requests a return",
+  return_accepted: "A return is accepted",
+  return_declined: "A return is declined",
+  return_shipped: "A return is on the way",
+  return_received: "A returned item is received",
+  return_refunded: "A return is refunded",
+  return_escalated: "A return is escalated",
+  order_picked_up: "An order is marked picked up",
 };
 
 export const RESET_TTL = 3600;
@@ -287,9 +296,12 @@ const deliverNotification = async (env, now, rec) => {
 };
 
 // Admin/diagnostic: send a one-off test through the same pipeline (restricted to resend.dev test addresses by the caller).
-export const sendTestEmail = async (env, now, to) => {
-  const { html, text } = renderEmail(env, { heading: "Lot-ly email test", lines: ["This is a delivery test from the Lot-ly API."], cta: { label: "Open Lot-ly", url: siteUrl(env) } });
-  const r = await sendViaResend(env, { to, subject: "Lot-ly email test", html, text, idempotencyKey: `test-${now}-${to}` });
+export const sendTestEmail = async (env, now, to, opts = {}) => {
+  const heading = opts.heading || "Lot-ly email test";
+  const lines = opts.lines && opts.lines.length ? opts.lines : ["This is a delivery test from the Lot-ly API."];
+  const subject = opts.subject || heading;
+  const { html, text } = renderEmail(env, { heading, lines, cta: { label: "Open Lot-ly", url: siteUrl(env) } });
+  const r = await sendViaResend(env, { to, subject, html, text, idempotencyKey: `test-${now}-${to}-${(opts.template || "test").slice(0, 40)}` });
   const id = crypto.randomUUID();
   await logRow(env, now, { id, type: "test", domain: String(to).split("@")[1], status: r.ok ? "sent" : "failed", providerId: r.id, error: r.ok ? null : r.error });
   return r;

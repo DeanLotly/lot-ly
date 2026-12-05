@@ -1,5 +1,6 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail } from "./email.js";
 import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, MIN_PASSWORD } from "./auth.js";
+import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS } from "./shipping.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -11,10 +12,11 @@ const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : 
 const NOTIFY_TYPES = [
   "offer_received", "offer_accepted", "offer_declined", "offer_countered", "offer_expired",
   "saved_search_match", "price_drop",
-  "item_sold", "order_shipped", "order_delivered", "order_confirmed",
+  "item_sold", "order_shipped", "order_delivered", "order_confirmed", "order_picked_up", "late_shipment",
   "auction_won", "auction_outbid", "auction_ended",
   "new_message", "claim_opened", "claim_updated", "claim_resolved",
   "review_received", "new_follower", "checkout_needed",
+  "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
 ];
 
 const notifyEnabled = async (env, userId, type) => {
@@ -73,7 +75,8 @@ const lotShipping = (lot) => {
   const text = String((lot && lot.shipping) || "").trim();
   const lower = text.toLowerCase();
   if (typed === "pickup" || (!typed && /\bpick\s*up\b|\bcollect in person\b/.test(lower))) {
-    return { type: "pickup", cents: 0, label: text || "Local pickup" };
+    const city = String((lot && lot.pickup_city) || "").trim();
+    return { type: "pickup", cents: 0, label: text || (city ? "Local pickup in " + city : "Local pickup"), city };
   }
   if (typed === "free" || (!typed && /\bfree\b|\bincluded\b|\bprepaid\b/.test(lower))) {
     return { type: "free", cents: 0, label: text || "Free shipping" };
@@ -186,7 +189,7 @@ const checkoutQuote = (lot, amount) => {
 
 const releaseToSeller = async (env, now, order, extraSets, extraBinds, guardSql) => {
   const batch = await env.DB.batch([
-    env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
+    env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped', 'picked_up') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
     env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind((order.amount || 0) + (order.shipping || 0), order.seller_id, order.id),
     env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
   ]);
@@ -194,16 +197,29 @@ const releaseToSeller = async (env, now, order, extraSets, extraBinds, guardSql)
 };
 
 const refundBuyer = async (env, now, order) => {
+  const fresh = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(order.id).first();
+  if (!fresh || fresh.status === "refunded" || fresh.payout_status === "refunded") return false;
+  const total = Number(fresh.total != null ? fresh.total : (fresh.amount || 0) + (fresh.fee || 0) + (fresh.shipping || 0));
+  const sellerPayout = (Number(fresh.amount) || 0) + (Number(fresh.shipping) || 0);
+  if (fresh.payout_status === "paid") {
+    const batch = await env.DB.batch([
+      env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_reversing' WHERE id = ? AND payout_status = 'paid' AND status != 'refunded'").bind(now, now, fresh.id),
+      env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_reversing'").bind(sellerPayout, fresh.seller_id, fresh.id),
+      env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_reversing'").bind(total, fresh.buyer_id, fresh.id),
+      env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_reversing'").bind(fresh.id),
+    ]);
+    return batch[0].meta.changes > 0;
+  }
   const batch = await env.DB.batch([
-    env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_due' WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending'").bind(now, now, order.id),
-    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_due'").bind(order.total, order.buyer_id, order.id),
-    env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_due'").bind(order.id),
+    env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_due' WHERE id = ? AND payout_status = 'pending' AND status != 'refunded'").bind(now, now, fresh.id),
+    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_due'").bind(total, fresh.buyer_id, fresh.id),
+    env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_due'").bind(fresh.id),
   ]);
   return batch[0].meta.changes > 0;
 };
 
 const autoConfirmDue = async (env, now) => {
-  const { results } = await env.DB.prepare(`SELECT id, buyer_id, seller_id, lot_id, amount, shipping FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
+  const { results } = await env.DB.prepare(`SELECT id, buyer_id, seller_id, lot_id, amount, shipping FROM orders o WHERE status IN ('delivered', 'picked_up') AND payout_status = 'pending' AND COALESCE(delivered_at, picked_up_at) <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id AND r.status IN ('requested','accepted','shipped','escalated')) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
   for (const o of results) {
     const ok = await releaseToSeller(env, now, o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
     if (ok) {
@@ -297,10 +313,36 @@ const closeExpiredAuctions = async (env, now) => {
   return out;
 };
 
+const remindLateShipments = async (env, now) => {
+  try {
+    const { results } = await env.DB.prepare(`
+      SELECT o.id, o.seller_id, o.buyer_id, o.checkout_completed_at, o.created_at,
+        l.title, l.handling_days
+      FROM orders o JOIN lots l ON l.id = o.lot_id
+      WHERE o.status = 'pending' AND COALESCE(o.shipping_type, '') != 'pickup'
+        AND o.checkout_completed_at IS NOT NULL AND o.late_ship_reminded_at IS NULL
+        AND o.checkout_completed_at <= ? - (COALESCE(l.handling_days, 3) * 86400)
+      LIMIT 25
+    `).bind(now).all();
+    for (const o of results || []) {
+      const r = await env.DB.prepare("UPDATE orders SET late_ship_reminded_at = ? WHERE id = ? AND late_ship_reminded_at IS NULL AND status = 'pending'").bind(now, o.id).run();
+      if (!r.meta.changes) continue;
+      const days = o.handling_days || 3;
+      await notify(env, now, {
+        userId: o.seller_id, actorId: o.buyer_id, type: "late_shipment",
+        title: "A shipment is running late",
+        body: `${o.title || "An order"} was due to ship within ${days} day${days === 1 ? "" : "s"}. Add tracking so the buyer knows it's on the way.`,
+        link: "/account/orders", entityType: "order", entityId: o.id, eventKey: `late_shipment:${o.id}`,
+      });
+    }
+  } catch (_e) { /* returns/handling columns may not exist yet during rollout */ }
+};
+
 const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   await autoConfirmDue(env, now);
   await expireOffers(env, now);
+  await remindLateShipments(env, now);
   await pruneEmailData(env, now).catch(() => {});
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
 };
@@ -974,7 +1016,16 @@ const handleRequest = async (request, env) => {
         su.name AS seller_name, su.username AS seller_username,
         (SELECT c.id FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_id,
         (SELECT c.status FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_status,
-        (SELECT COUNT(*) FROM claims c WHERE c.order_id = o.id) AS claim_count
+        (SELECT COUNT(*) FROM claims c WHERE c.order_id = o.id) AS claim_count,
+        l.handling_days, l.return_policy, l.pickup_city,
+        (SELECT r.id FROM returns r WHERE r.order_id = o.id) AS return_id,
+        (SELECT r.status FROM returns r WHERE r.order_id = o.id) AS return_status,
+        (SELECT r.reason FROM returns r WHERE r.order_id = o.id) AS return_reason,
+        (SELECT r.policy_days FROM returns r WHERE r.order_id = o.id) AS return_policy_days,
+        (SELECT r.carrier FROM returns r WHERE r.order_id = o.id) AS return_carrier,
+        (SELECT r.tracking_number FROM returns r WHERE r.order_id = o.id) AS return_tracking_number,
+        (SELECT r.decline_reason FROM returns r WHERE r.order_id = o.id) AS return_decline_reason,
+        (SELECT r.requested_at FROM returns r WHERE r.order_id = o.id) AS return_requested_at
       FROM orders o
       JOIN lots l ON l.id = o.lot_id
       LEFT JOIN users bu ON bu.id = o.buyer_id
@@ -982,20 +1033,47 @@ const handleRequest = async (request, env) => {
     const CLAIM_REASONS = ["not_received", "not_as_described", "damaged", "counterfeit", "other"];
     const withRole = (o, userId) => {
       const role = o.seller_id === userId ? "seller" : "buyer";
-      const deadline = o.delivered_at ? o.delivered_at + CLAIM_WINDOW : null;
+      const deliveredAt = o.delivered_at || o.picked_up_at;
+      const deadline = deliveredAt ? deliveredAt + CLAIM_WINDOW : null;
       const claimActive = ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(o.claim_status);
-      const windowOpen = o.status === "shipped" || (o.status === "delivered" && now < deadline);
-      return { ...o, role, claim_deadline: o.status === "delivered" ? deadline : null, claim_active: claimActive,
+      const windowOpen = o.status === "shipped" || ((o.status === "delivered" || o.status === "picked_up") && now < deadline);
+      const policy = parseReturnPolicy(o.return_policy);
+      const policyDays = policy === "none" ? 0 : parseInt(policy, 10) || 0;
+      const returnDeadline = deliveredAt && policyDays ? deliveredAt + policyDays * 86400 : null;
+      const retActive = o.return_id && !["refunded", "declined"].includes(o.return_status);
+      const canReturn = role === "buyer" && policy !== "none" && (o.status === "delivered" || o.status === "picked_up" || o.status === "confirmed")
+        && deliveredAt && now <= returnDeadline && !o.return_id && o.status !== "refunded";
+      const handling = o.handling_days ? Number(o.handling_days) : null;
+      const shipBy = o.checkout_completed_at && handling ? o.checkout_completed_at + handling * 86400 : (o.checkout_completed_at ? o.checkout_completed_at + 3 * 86400 : null);
+      return { ...o, role, claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, claim_active: claimActive,
         can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
         needs_checkout: o.status === "awaiting_checkout" && role === "buyer",
-        ship_address: o.ship_line1 ? { name: o.ship_name, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, country: o.ship_country } : null };
+        ship_address: o.ship_line1 ? { name: o.ship_name, line1: o.ship_line1, line2: o.ship_line2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, country: o.ship_country } : null,
+        tracking_url: trackingUrl(o.carrier, o.tracking_number),
+        return_tracking_url: trackingUrl(o.return_carrier, o.return_tracking_number),
+        can_return: canReturn,
+        return_deadline: returnDeadline,
+        return_window_days: policyDays,
+        return_active: !!retActive,
+        ship_by: o.shipping_type === "pickup" ? null : shipBy,
+        handling_days: handling };
     };
     const isAdmin = async (userId) => {
       if ((env.ADMIN_USER_IDS || "").split(",").map((x) => x.trim()).filter(Boolean).includes(userId)) return true;
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications|offers|saved-searches)/.test(path)) await runMaintenance(env, now);
+    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications|offers|saved-searches|returns)/.test(path)) await runMaintenance(env, now);
+    const suspendedMutations = request.method !== "GET" && request.method !== "OPTIONS"
+      && !["/api/login", "/api/register", "/api/logout", "/api/auth/forgot", "/api/auth/reset", "/api/auth/verify", "/api/unsubscribe"].includes(path)
+      && !path.startsWith("/api/auth/reset") && !path.startsWith("/api/auth/verify");
+    if (suspendedMutations) {
+      const uid = await userIdFromRequest();
+      if (uid) {
+        const su = await env.DB.prepare("SELECT suspended_at, suspend_reason FROM users WHERE id = ?").bind(uid).first();
+        if (su && su.suspended_at) return json({ error: su.suspend_reason ? ("This account is suspended: " + su.suspend_reason) : "This account is suspended.", suspended: true }, 403);
+      }
+    }
 
     if (path === "/api/config" && request.method === "GET") {
       return json({ show_demo: showDemo(env) });
@@ -1129,8 +1207,13 @@ const handleRequest = async (request, env) => {
       const to = String(body.to || "").toLowerCase();
       const allowedTest = to === "dean_holdings@pm.me" || /^[a-z0-9._+-]+@resend\.dev$/.test(to);
       if (!allowedTest) return json({ error: "Test emails may only go to an allowlisted test address." }, 400);
-      const r = await sendTestEmail(env, now, to);
-      return json(r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error }, r.ok ? 200 : 502);
+      const templates = {
+        late_shipment: { subject: "A shipment is running late — Lot-ly", heading: "A shipment is running late", lines: ["A buyer is waiting on an order that has passed its handling time. Add a tracking number on the order page so they know it's on the way."] },
+        return_requested: { subject: "A buyer requested a return — Lot-ly", heading: "A buyer requested a return", lines: ["A buyer asked to return an item. Open My orders to accept or decline the request within the return window."] },
+      };
+      const tmpl = templates[body.template] || null;
+      const r = await sendTestEmail(env, now, to, tmpl ? { template: body.template, subject: tmpl.subject, heading: tmpl.heading, lines: tmpl.lines } : {});
+      return json(r.ok ? { ok: true, id: r.id, template: body.template || "test" } : { ok: false, error: r.error }, r.ok ? 200 : 502);
     }
     if (path === "/api/register" && request.method === "POST") {
       try {
@@ -1174,6 +1257,13 @@ const handleRequest = async (request, env) => {
           return genericLogin();
         }
         await rateClear(env, emailKey);
+        if (user.suspended_at) {
+          return json({
+            error: user.suspend_reason ? ("This account is suspended: " + user.suspend_reason) : "This account is suspended.",
+            suspended: true,
+            reason: user.suspend_reason || null,
+          }, 403);
+        }
         if (needsRehash) {
           try { await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), user.id).run(); }
           catch (e) { console.error("rehash failed:", e && e.message ? e.message : "error"); }
@@ -1230,8 +1320,11 @@ const handleRequest = async (request, env) => {
     if (path === "/api/me" && request.method === "GET") {
       const session = await getSession();
       if (!session) return json({ error: requestToken ? "Invalid session" : "No token" }, 401);
-      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin, email_verified_at FROM users WHERE id = ?").bind(session.user_id).first();
-      if (user) { user.email_verified = !!user.email_verified_at; delete user.email_verified_at; }
+      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin, email_verified_at, suspended_at, suspend_reason FROM users WHERE id = ?").bind(session.user_id).first();
+      if (user) {
+        user.email_verified = !!user.email_verified_at; delete user.email_verified_at;
+        user.suspended = !!user.suspended_at;
+      }
       return json({ user });
     }
     if (path === "/api/lots" && request.method === "GET") {
@@ -1255,7 +1348,7 @@ const handleRequest = async (request, env) => {
       if (!lot) return json({ error: "Listing not found" }, 404);
       if (!showDemo(env) && lot.seller_is_demo) return json({ error: "Listing not found" }, 404);
       if (viewer && await blockedPair(env, viewer, lot.seller_id)) return json({ error: "Listing not found" }, 404);
-      if ((lot.status === "draft" || lot.status === "deleted") && viewer !== lot.seller_id) return json({ error: "Listing not found" }, 404);
+      if ((lot.status === "draft" || lot.status === "deleted" || lot.status === "hidden") && viewer !== lot.seller_id && !(viewer && await isAdmin(viewer))) return json({ error: "Listing not found" }, 404);
       let similar = [];
       let more_from_seller = [];
       if (lot.status === "active" || lot.status === "sold" || lot.status === "ended") {
@@ -1315,6 +1408,18 @@ const handleRequest = async (request, env) => {
           sets.push("shipping_cents = ?");
           binds.push(cents);
         }
+
+        if (body.pickup_city != null) { sets.push("pickup_city = ?"); binds.push(String(body.pickup_city).trim().slice(0, 80) || null); }
+        if (Object.prototype.hasOwnProperty.call(body, "handling_days") || Object.prototype.hasOwnProperty.call(body, "handling")) {
+          const raw = body.handling_days != null ? body.handling_days : body.handling;
+          if (raw == null || raw === "") { sets.push("handling_days = ?"); binds.push(null); }
+          else {
+            const h = parseHandlingDays(raw);
+            if (h.error) return json({ error: h.error }, 400);
+            sets.push("handling_days = ?"); binds.push(h.days);
+          }
+        }
+        if (body.return_policy != null) { sets.push("return_policy = ?"); binds.push(parseReturnPolicy(body.return_policy)); }
         if (Object.prototype.hasOwnProperty.call(body, "min_offer") || Object.prototype.hasOwnProperty.call(body, "min_offer_cents")) {
           if (lot.listing_type !== "fixed") return json({ error: "A minimum offer can only be set on buy-now listings" }, 400);
           sets.push("min_offer_cents = ?");
@@ -1436,13 +1541,17 @@ const handleRequest = async (request, env) => {
         let shippingType = String(body.shipping_type || body.shipping_method || "flat").toLowerCase();
         if (!["flat", "free", "pickup"].includes(shippingType)) shippingType = "flat";
         const shippingCents = shippingType === "flat" ? Math.max(0, parseInt(body.shipping_cents, 10) || Math.round((parseFloat(body.shipping_cost) || 0) * 100)) : 0;
+        const pickupCity = shippingType === "pickup" ? String(body.pickup_city || "").trim().slice(0, 80) || null : null;
+        const handling = parseHandlingDays(body.handling_days != null ? body.handling_days : body.handling);
+        if (handling && handling.error) return json({ error: handling.error }, 400);
+        const returnPolicy = parseReturnPolicy(body.return_policy);
         const minOffer = listingType === "fixed" ? parseMinOffer(body) : null;
         const imgs = normalizeImageKeys(body.image_key != null ? body.image_key : body.image_keys);
         if (imgs.error) return json({ error: imgs.error }, 400);
         if (!asDraft && !imgs.count) return json({ error: "A listing needs at least one photo" }, 400);
         const title = String(body.title || "").trim() || (asDraft ? "Untitled draft" : "");
         if (!asDraft && !title) return json({ error: "Title is required" }, 400);
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active").run();
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, imgs.keys || null, minOffer, asDraft ? "draft" : "active", pickupCity, handling && handling.days || null, returnPolicy).run();
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
         if (createdLot && !asDraft) await notifySavedSearchMatches(env, now, createdLot);
         return json({ id, status: asDraft ? "draft" : "created", lot: createdLot });
@@ -1464,9 +1573,9 @@ const handleRequest = async (request, env) => {
           const id = crypto.randomUUID();
           const title = String(lot.title || "Listing").replace(/^\s*Copy of\s+/i, "").slice(0, 100);
           await env.DB.prepare(
-            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')`
-          ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents).run();
+            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents, status, pickup_city, handling_days, return_policy)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`
+          ).bind(id, userId, title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", lot.shipping_type || "flat", lot.shipping_cents || 0, lot.listing_type || "auction", lot.starting_bid || 100, lot.starting_bid || 100, lot.reserve_price, now + 90 * 86400, lot.image_keys || null, lot.min_offer_cents, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none").run();
           const copy = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
           return json({ id, status: "draft", lot: copy });
         }
@@ -2055,14 +2164,15 @@ const handleRequest = async (request, env) => {
             if (order.status === "confirmed") return json({ error: "This order is already confirmed, so a claim can't be opened" }, 409);
             if (order.status === "refunded") return json({ error: "This order was already refunded" }, 409);
             if (order.status === "pending") return json({ error: "The order hasn't shipped yet" }, 409);
-            if (order.status === "delivered" && now >= order.delivered_at + CLAIM_WINDOW) return json({ error: "The 2-day claim window after delivery has closed" }, 409);
+            const deliveredAt = order.delivered_at || order.picked_up_at;
+            if ((order.status === "delivered" || order.status === "picked_up") && deliveredAt && now >= deliveredAt + CLAIM_WINDOW) return json({ error: "The 2-day claim window after delivery has closed" }, 409);
             const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM claims WHERE order_id = ?").bind(order.id).first();
             if (count.n >= 3) return json({ error: "Too many claims were opened on this order" }, 409);
             const id = crypto.randomUUID();
             let ins;
             try {
               ins = await env.DB.prepare(`INSERT INTO claims (id, order_id, lot_id, buyer_id, seller_id, reason, description, photo_urls, status, created_at, updated_at)
-                SELECT ?, o.id, o.lot_id, o.buyer_id, o.seller_id, ?, ?, ?, 'open', ?, ? FROM orders o WHERE o.id = ? AND o.status IN ('shipped', 'delivered') AND o.buyer_id = ?`)
+                SELECT ?, o.id, o.lot_id, o.buyer_id, o.seller_id, ?, ?, ?, 'open', ?, ? FROM orders o WHERE o.id = ? AND o.status IN ('shipped', 'delivered', 'picked_up', 'confirmed') AND o.buyer_id = ?`)
                 .bind(id, reason, description, JSON.stringify(photos), now, now, order.id, userId).run();
             } catch (e) {
               if (String(e.message).includes("UNIQUE")) return json({ error: "A claim is already open on this order" }, 409);
@@ -2196,7 +2306,7 @@ const handleRequest = async (request, env) => {
       return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
-      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm))?$/);
+      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm|pickup))?$/);
       if (m) {
         try {
           const userId = await userIdFromRequest();
@@ -2216,20 +2326,25 @@ const handleRequest = async (request, env) => {
           let result;
           if (action === "ship") {
             if (!isSeller) return json({ error: "Only the seller can mark an order as shipped" }, 403);
+            if (order.shipping_type === "pickup") return json({ error: "This is a local pickup order. Mark it picked up instead." }, 409);
             if (order.status === "awaiting_checkout") return json({ error: "The buyer hasn't completed checkout with a shipping address yet" }, 409);
             if (order.status !== "pending") return json({ error: `Cannot ship an order that is ${order.status}` }, 409);
             if (!order.checkout_completed_at || !order.ship_line1) return json({ error: "The buyer hasn't completed checkout with a shipping address yet" }, 409);
             const body = await request.json().catch(() => ({}));
-            const carrier = typeof body.carrier === "string" ? body.carrier.trim().slice(0, 40) || null : null;
-            const tracking = typeof body.tracking_number === "string" ? body.tracking_number.trim().slice(0, 64) || null : null;
-            result = await env.DB.prepare("UPDATE orders SET status = 'shipped', carrier = ?, tracking_number = ?, shipped_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(carrier, tracking, now, now, order.id).run();
+            const resolved = resolveTracking(body.tracking_number, body.carrier);
+            result = await env.DB.prepare("UPDATE orders SET status = 'shipped', carrier = ?, tracking_number = ?, shipped_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(resolved.carrier, resolved.tracking_number, now, now, order.id).run();
+          } else if (action === "pickup") {
+            if (!isSeller) return json({ error: "Only the seller can mark an order as picked up" }, 403);
+            if (order.shipping_type !== "pickup") return json({ error: "This order is not a local pickup" }, 409);
+            if (order.status !== "pending") return json({ error: `Cannot mark picked up an order that is ${order.status}` }, 409);
+            result = await env.DB.prepare("UPDATE orders SET status = 'picked_up', picked_up_at = ?, delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, now, now, order.id).run();
           } else if (action === "deliver") {
             if (!isSeller && !isBuyer) return json({ error: "Not your order" }, 403);
             if (order.status !== "shipped") return json({ error: `Cannot mark delivered an order that is ${order.status}` }, 409);
             result = await env.DB.prepare("UPDATE orders SET status = 'delivered', delivered_at = ?, updated_at = ? WHERE id = ? AND status = 'shipped'").bind(now, now, order.id).run();
           } else {
             if (!isBuyer) return json({ error: "Only the buyer can confirm receipt" }, 403);
-            if (order.status !== "delivered") return json({ error: `Cannot confirm an order that is ${order.status}` }, 409);
+            if (order.status !== "delivered" && order.status !== "picked_up") return json({ error: `Cannot confirm an order that is ${order.status}` }, 409);
             if (["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(order.claim_status)) return json({ error: "A buyer protection claim is open on this order. Resolve or withdraw it before confirming." }, 409);
             // Release the held funds to the seller exactly once (atomic; blocked by an active claim even if one is opened concurrently).
             const ok = await releaseToSeller(env, now, order, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
@@ -2237,10 +2352,19 @@ const handleRequest = async (request, env) => {
           }
           if (!result.meta.changes) return json({ error: "Order was updated by someone else, refresh and try again" }, 409);
           if (action === "ship") {
+            const updatedShip = await env.DB.prepare("SELECT carrier, tracking_number FROM orders WHERE id = ?").bind(order.id).first();
+            const url = trackingUrl(updatedShip && updatedShip.carrier, updatedShip && updatedShip.tracking_number);
+            const trackBit = updatedShip && updatedShip.tracking_number ? ` Tracking: ${updatedShip.tracking_number}${updatedShip.carrier ? " (" + updatedShip.carrier + ")" : ""}.` : "";
             await notify(env, now, {
               userId: order.buyer_id, actorId: userId, type: "order_shipped",
-              title: "Your order has shipped", body: (order.title ? order.title + " is on its way." : "Your order is on its way.") + (/* tracking filled on updated row */ ""),
+              title: "Your order has shipped", body: (order.title ? order.title + " is on its way." : "Your order is on its way.") + trackBit + (url ? " Track: " + url : ""),
               link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_shipped:${order.id}`,
+            });
+          } else if (action === "pickup") {
+            await notify(env, now, {
+              userId: order.buyer_id, actorId: userId, type: "order_picked_up",
+              title: "Ready to confirm pickup", body: (order.title ? order.title + " was marked picked up. " : "Your order was marked picked up. ") + "Confirm when you've collected it.",
+              link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_picked_up:${order.id}`,
             });
           } else if (action === "deliver") {
             const target = isSeller ? order.buyer_id : order.seller_id;
@@ -2429,21 +2553,37 @@ const handleRequest = async (request, env) => {
       }
     }
     const runCheckout = async (userId, body) => {
-      const loaded = await loadAddress(env, userId, body);
-      if (loaded.error) return json({ error: loaded.error }, 400);
-      const address = loaded.address;
+      let peekType = null;
+      if (body.order_id) {
+        const peek = await env.DB.prepare("SELECT shipping_type FROM orders WHERE id = ?").bind(body.order_id).first();
+        peekType = peek && peek.shipping_type;
+      } else if (body.lot_id) {
+        const peek = await env.DB.prepare("SELECT shipping_type, shipping, shipping_cents, pickup_city FROM lots WHERE id = ?").bind(body.lot_id).first();
+        peekType = peek ? lotShipping(peek).type : null;
+      }
+      const isPickup = peekType === "pickup";
+      let address = null;
+      if (!isPickup) {
+        const loaded = await loadAddress(env, userId, body);
+        if (loaded.error) return json({ error: loaded.error }, 400);
+        address = loaded.address;
+      } else if (body.address_id || body.address || body.line1) {
+        const loaded = await loadAddress(env, userId, body);
+        if (!loaded.error) address = loaded.address;
+      }
       if (body.order_id) {
         const order = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(body.order_id).first();
         if (!order) return json({ error: "Order not found" }, 404);
         if (order.buyer_id !== userId) return json({ error: "Not your order" }, 403);
         if (order.status !== "awaiting_checkout") return json({ error: order.checkout_completed_at ? "Checkout is already complete" : "This order can't be checked out" }, 409);
         if (await blockedPair(env, userId, order.seller_id)) return json({ error: BLOCK_MSG }, 403);
+        const a = address || {};
         const done = await env.DB.prepare(
           `UPDATE orders SET status = 'pending', ship_name = ?, ship_line1 = ?, ship_line2 = ?, ship_city = ?, ship_state = ?, ship_zip = ?, ship_country = ?, checkout_completed_at = ?, updated_at = ?
            WHERE id = ? AND status = 'awaiting_checkout'`
-        ).bind(address.name, address.line1, address.line2 || "", address.city, address.state, address.zip, address.country, now, now, order.id).run();
+        ).bind(a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, now, now, order.id).run();
         if (!done.meta.changes) return json({ error: "Checkout is already complete" }, 409);
-        if (body.save_address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
+        if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(order.lot_id).first();
         const quote = checkoutQuote(lot || { shipping_cents: order.shipping, shipping_type: order.shipping_type, shipping: "" }, order.amount);
         return json({ status: "checked_out", order_id: order.id, ...quote, address });
@@ -2460,7 +2600,7 @@ const handleRequest = async (request, env) => {
       const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
       if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
       const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: "pending", address });
-      if (body.save_address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
+      if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
       await notify(env, now, {
         userId: lot.seller_id, actorId: userId, type: "item_sold",
         title: "Your item sold", body: `${lot.title || "Your listing"} sold for ${moneyText(itemPrice)}.`,
@@ -2475,8 +2615,8 @@ const handleRequest = async (request, env) => {
         const userId = await userIdFromRequest();
         if (!userId) return json({ error: "Sign in to check out" }, 401);
         const body = await request.json();
-        if (path === "/api/purchase" && !body.address_id && !body.address && !body.line1 && !body.order_id) {
-          return json({ error: "Complete checkout with a shipping address" }, 400);
+        if (path === "/api/purchase" && !body.address_id && !body.address && !body.line1 && !body.order_id && !body.pickup) {
+          /* address is required later in runCheckout unless the listing is local pickup */
         }
         return await runCheckout(userId, body);
       } catch (e) {
@@ -2510,7 +2650,7 @@ const handleRequest = async (request, env) => {
       const { results: addresses } = await env.DB.prepare("SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC").bind(userId).all();
       const seller = lot ? await env.DB.prepare("SELECT id, name, is_demo FROM users WHERE id = ?").bind(lot.seller_id).first() : null;
       return json({
-        lot: lot && { id: lot.id, title: lot.title, image_keys: lot.image_keys, brand: lot.brand, condition: lot.condition, seller_id: lot.seller_id, seller_name: seller && seller.name, seller_is_demo: seller && seller.is_demo, shipping: lot.shipping },
+        lot: lot && { id: lot.id, title: lot.title, image_keys: lot.image_keys, brand: lot.brand, condition: lot.condition, seller_id: lot.seller_id, seller_name: seller && seller.name, seller_is_demo: seller && seller.is_demo, shipping: lot.shipping, shipping_type: lot.shipping_type, shipping_cents: lot.shipping_cents, pickup_city: lot.pickup_city, handling_days: lot.handling_days, return_policy: lot.return_policy },
         order_id: order ? order.id : null,
         status: order ? order.status : null,
         needs_checkout: !!(order && order.status === "awaiting_checkout"),
@@ -2815,6 +2955,277 @@ const handleRequest = async (request, env) => {
 
 
 
+
+    // ---- Feature 18: returns ----
+    const returnNotify = async (env, now, rec) => notify(env, now, rec);
+    const loadReturn = async (id) => env.DB.prepare(
+      `SELECT r.*, o.status AS order_status, o.payout_status, o.amount, o.fee, o.shipping, o.total, o.delivered_at, o.picked_up_at, o.confirmed_at,
+              l.title AS title, l.image_keys
+       FROM returns r JOIN orders o ON o.id = r.order_id LEFT JOIN lots l ON l.id = r.lot_id WHERE r.id = ?`
+    ).bind(id).first();
+    const shapeReturn = (r, userId) => {
+      if (!r) return r;
+      const role = r.seller_id === userId ? "seller" : (r.buyer_id === userId ? "buyer" : "admin");
+      return { ...r, role, tracking_url: trackingUrl(r.carrier, r.tracking_number) };
+    };
+
+    if (path === "/api/returns" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const { results } = await env.DB.prepare(
+        `SELECT r.*, o.status AS order_status, o.total, l.title AS title, l.image_keys
+         FROM returns r JOIN orders o ON o.id = r.order_id LEFT JOIN lots l ON l.id = r.lot_id
+         WHERE r.buyer_id = ? OR r.seller_id = ?
+         ORDER BY r.requested_at DESC LIMIT 100`
+      ).bind(userId, userId).all();
+      return json({ returns: (results || []).map((r) => shapeReturn(r, userId)) });
+    }
+    if (path === "/api/returns" && request.method === "POST") {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const body = await request.json().catch(() => ({}));
+        const order = await env.DB.prepare("SELECT o.*, l.return_policy, l.title FROM orders o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?").bind(body.order_id).first();
+        if (!order) return json({ error: "Order not found" }, 404);
+        if (order.buyer_id !== userId) return json({ error: "Only the buyer can request a return" }, 403);
+        if (order.status === "refunded") return json({ error: "This order was already refunded" }, 409);
+        if (!["delivered", "picked_up", "confirmed"].includes(order.status)) return json({ error: "You can request a return after the order is delivered or picked up" }, 409);
+        const policy = parseReturnPolicy(order.return_policy);
+        if (policy === "none") return json({ error: "This listing doesn't accept returns" }, 409);
+        const days = parseInt(policy, 10);
+        const start = order.delivered_at || order.picked_up_at;
+        if (!start || now > start + days * 86400) return json({ error: "The return window has closed" }, 409);
+        const reason = String(body.reason || "");
+        if (!RETURN_REASONS.includes(reason)) return json({ error: "Choose a return reason: " + RETURN_REASONS.join(", ") }, 400);
+        const existing = await env.DB.prepare("SELECT id, status FROM returns WHERE order_id = ?").bind(order.id).first();
+        if (existing) return json({ error: "A return was already requested on this order" }, 409);
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO returns (id, order_id, lot_id, buyer_id, seller_id, status, reason, policy_days, requested_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?)`
+        ).bind(id, order.id, order.lot_id, order.buyer_id, order.seller_id, reason, days, now, now).run();
+        await returnNotify(env, now, {
+          userId: order.seller_id, actorId: userId, type: "return_requested",
+          title: "A buyer requested a return", body: `${order.title || "An item"}: the buyer asked to return it (${reason.replace(/_/g, " ")}).`,
+          link: "/account/returns", entityType: "return", entityId: id, eventKey: `return_requested:${id}`,
+        });
+        return json({ return: shapeReturn(await loadReturn(id), userId) }, 201);
+      } catch (e) {
+        if (isUniqueError(e)) return json({ error: "A return was already requested on this order" }, 409);
+        return json({ error: e.message }, 400);
+      }
+    }
+    {
+      const rm = path.match(/^\/api\/returns\/([^/]+)(?:\/(action))?$/);
+      if (rm) {
+        try {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          const ret = await loadReturn(rm[1]);
+          if (!ret) return json({ error: "Return not found" }, 404);
+          const isBuyer = ret.buyer_id === userId;
+          const isSeller = ret.seller_id === userId;
+          const admin = await isAdmin(userId);
+          if (!isBuyer && !isSeller && !admin) return json({ error: "Not your return" }, 403);
+          if (request.method === "GET" && !rm[2]) return json({ return: shapeReturn(ret, userId) });
+          if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+          const body = await request.json().catch(() => ({}));
+          const action = body.action || rm[2];
+          const bump = async (sets, binds) => {
+            const r = await env.DB.prepare(`UPDATE returns SET ${sets}, updated_at = ? WHERE id = ?`).bind(...binds, now, ret.id).run();
+            return r.meta.changes > 0;
+          };
+          if (action === "accept") {
+            if (!isSeller) return json({ error: "Only the seller can accept a return" }, 403);
+            if (ret.status !== "requested") return json({ error: "Only a requested return can be accepted" }, 409);
+            if (!await bump("status = 'accepted', accepted_at = ?", [now])) return json({ error: "Could not update" }, 409);
+            await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_accepted", title: "Your return was accepted", body: "Ship the item back and add return tracking on the order.", link: "/account/returns", entityType: "return", entityId: ret.id, eventKey: `return_accepted:${ret.id}` });
+          } else if (action === "decline") {
+            if (!isSeller) return json({ error: "Only the seller can decline a return" }, 403);
+            if (ret.status !== "requested") return json({ error: "Only a requested return can be declined" }, 409);
+            const why = typeof body.reason === "string" ? body.reason.trim().slice(0, 2000) : "";
+            if (!await bump("status = 'declined', declined_at = ?, decline_reason = ?", [now, why || null])) return json({ error: "Could not update" }, 409);
+            await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_declined", title: "Your return was declined", body: why ? ("The seller declined: " + why) : "The seller declined this return. You can escalate it to a claim.", link: "/account/returns", entityType: "return", entityId: ret.id, eventKey: `return_declined:${ret.id}` });
+          } else if (action === "ship") {
+            if (!isBuyer) return json({ error: "Only the buyer can add return tracking" }, 403);
+            if (ret.status !== "accepted") return json({ error: "Wait until the seller accepts the return" }, 409);
+            const resolved = resolveTracking(body.tracking_number, body.carrier);
+            if (!resolved.tracking_number) return json({ error: "Enter a return tracking number" }, 400);
+            if (!await bump("status = 'shipped', shipped_at = ?, carrier = ?, tracking_number = ?", [now, resolved.carrier, resolved.tracking_number])) return json({ error: "Could not update" }, 409);
+            const url = resolved.tracking_url ? " Track: " + resolved.tracking_url : "";
+            await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_shipped", title: "The return is on the way", body: `Tracking ${resolved.tracking_number}${resolved.carrier ? " (" + resolved.carrier + ")" : ""}.` + url, link: "/account/returns", entityType: "return", entityId: ret.id, eventKey: `return_shipped:${ret.id}` });
+          } else if (action === "receive") {
+            if (!isSeller) return json({ error: "Only the seller can confirm return receipt" }, 403);
+            if (ret.status !== "shipped" && ret.status !== "accepted") return json({ error: "This return isn't waiting to be received" }, 409);
+            if (!await bump("status = 'received', received_at = ?", [now])) return json({ error: "Could not update" }, 409);
+            const orderRow = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(ret.order_id).first();
+            const refunded = await refundBuyer(env, now, orderRow);
+            if (!refunded) {
+              await env.DB.prepare("UPDATE returns SET status = 'shipped', received_at = NULL, updated_at = ? WHERE id = ?").bind(now, ret.id).run();
+              return json({ error: "The order could not be refunded" }, 409);
+            }
+            await env.DB.prepare("UPDATE returns SET status = 'refunded', refunded_at = ?, updated_at = ? WHERE id = ?").bind(now, now, ret.id).run();
+            await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_refunded", title: "Your return was refunded", body: `A refund of ${moneyText(orderRow.total)} was added to your Lot-ly balance.`, link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_refunded:${ret.id}` });
+            await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_received", title: "Return received and refunded", body: "You confirmed the returned item. The order was refunded to the buyer.", link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_received:${ret.id}` });
+          } else if (action === "escalate") {
+            if (!isBuyer) return json({ error: "Only the buyer can escalate a declined return" }, 403);
+            if (ret.status !== "declined") return json({ error: "You can escalate after the seller declines the return" }, 409);
+            const claimId = crypto.randomUUID();
+            const desc = (ret.decline_reason ? "Seller declined the return: " + ret.decline_reason + ". " : "") + "Buyer requested a return (" + (ret.reason || "other").replace(/_/g, " ") + ").";
+            await env.DB.prepare(
+              `INSERT INTO claims (id, order_id, lot_id, buyer_id, seller_id, reason, description, photo_urls, status, created_at, updated_at, escalated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, '[]', 'escalated', ?, ?, ?)`
+            ).bind(claimId, ret.order_id, ret.lot_id, ret.buyer_id, ret.seller_id, ret.reason === "damaged" || ret.reason === "not_as_described" ? ret.reason : "other", desc.slice(0, 2000), now, now, now).run();
+            await bump("status = 'escalated', escalated_at = ?, claim_id = ?", [now, claimId]);
+            await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_escalated", title: "A return was escalated", body: "The buyer escalated a declined return to a claim for review.", link: "/account/claims", entityType: "claim", entityId: claimId, eventKey: `return_escalated:${ret.id}` });
+            await notify(env, now, { userId: ret.buyer_id, actorId: userId, type: "claim_opened", title: "Your return was escalated to a claim", body: "Lot-ly will review the declined return.", link: "/account/claims", entityType: "claim", entityId: claimId, eventKey: `claim_opened:${claimId}` });
+          } else return json({ error: "Unknown action" }, 400);
+          return json({ return: shapeReturn(await loadReturn(ret.id), userId) });
+        } catch (e) {
+          return json({ error: e.message }, 400);
+        }
+      }
+    }
+
+    // ---- Feature 18: admin console ----
+    if (path === "/api/admin/stats" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const [users, lots, orders, gmv, byStatus, returnsAgg, claimsAgg, reportsAgg] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN suspended_at IS NOT NULL THEN 1 ELSE 0 END) AS suspended, SUM(CASE WHEN is_demo = 1 THEN 1 ELSE 0 END) AS demo FROM users").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS drafts, SUM(CASE WHEN status = 'hidden' THEN 1 ELSE 0 END) AS hidden FROM lots").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM orders").first(),
+        env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS gmv, COALESCE(SUM(CASE WHEN status = 'confirmed' THEN amount END), 0) AS completed, COALESCE(SUM(CASE WHEN status = 'refunded' THEN amount END), 0) AS refunded FROM orders WHERE status NOT IN ('awaiting_checkout')").first(),
+        env.DB.prepare("SELECT status, COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amount FROM orders GROUP BY status").all(),
+        env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated FROM returns").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated, SUM(CASE WHEN status IN ('open','disputed','return_offered','return_accepted') THEN 1 ELSE 0 END) AS open FROM claims").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open FROM reports").first(),
+      ]);
+      const orders_by_status = {};
+      for (const r of byStatus.results || []) orders_by_status[r.status] = { count: r.n, amount: r.amount };
+      return json({
+        users: users.n || 0, users_suspended: users.suspended || 0, users_demo: users.demo || 0,
+        listings: lots.n || 0, listings_active: lots.active || 0, listings_sold: lots.sold || 0, listings_drafts: lots.drafts || 0, listings_hidden: lots.hidden || 0,
+        orders: orders.n || 0, gmv: gmv.gmv || 0, gmv_completed: gmv.completed || 0, gmv_refunded: gmv.refunded || 0,
+        orders_by_status,
+        returns: returnsAgg.n || 0, returns_escalated: returnsAgg.escalated || 0,
+        claims: claimsAgg.n || 0, claims_escalated: claimsAgg.escalated || 0, claims_open: claimsAgg.open || 0,
+        reports_open: reportsAgg.open || 0,
+      });
+    }
+    if (path === "/api/admin/users" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const q = (url.searchParams.get("q") || "").trim().slice(0, 80);
+      if (q.length < 2 && !url.searchParams.get("id")) return json({ users: [] });
+      const id = (url.searchParams.get("id") || "").trim();
+      let rows;
+      if (id) {
+        rows = await env.DB.prepare("SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason FROM users WHERE id = ?").bind(id).all();
+      } else {
+        const like = "%" + escapeLike(q) + "%";
+        rows = await env.DB.prepare(
+          `SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason
+           FROM users WHERE LOWER(email) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(name,'')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(username,'')) LIKE LOWER(?) ESCAPE '\\' OR id = ?
+           ORDER BY created_at DESC LIMIT 50`
+        ).bind(like, like, like, q).all();
+      }
+      return json({ users: rows.results || [] });
+    }
+    if (path === "/api/admin/listings" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const q = (url.searchParams.get("q") || "").trim().slice(0, 80);
+      if (q.length < 2 && !url.searchParams.get("id")) return json({ listings: [] });
+      const id = (url.searchParams.get("id") || "").trim();
+      let rows;
+      if (id) {
+        rows = await env.DB.prepare(`SELECT l.id, l.title, l.status, l.seller_id, l.current_bid, l.brand, l.category, l.created_at, u.name AS seller_name, u.email AS seller_email FROM lots l LEFT JOIN users u ON u.id = l.seller_id WHERE l.id = ?`).bind(id).all();
+      } else {
+        const like = "%" + escapeLike(q) + "%";
+        rows = await env.DB.prepare(
+          `SELECT l.id, l.title, l.status, l.seller_id, l.current_bid, l.brand, l.category, l.created_at, u.name AS seller_name, u.email AS seller_email
+           FROM lots l LEFT JOIN users u ON u.id = l.seller_id
+           WHERE LOWER(l.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(l.brand,'')) LIKE LOWER(?) ESCAPE '\\' OR l.id = ?
+           ORDER BY l.created_at DESC LIMIT 50`
+        ).bind(like, like, q).all();
+      }
+      return json({ listings: rows.results || [] });
+    }
+    if (path === "/api/admin/returns" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const st = (url.searchParams.get("status") || "escalated").toLowerCase();
+      const sqlStatus = st === "all" ? "" : "WHERE r.status = ?";
+      const binds = st === "all" ? [] : [st];
+      const { results } = await env.DB.prepare(
+        `SELECT r.*, o.status AS order_status, o.total, o.amount, l.title AS title, l.image_keys,
+                bu.name AS buyer_name, su.name AS seller_name
+         FROM returns r JOIN orders o ON o.id = r.order_id LEFT JOIN lots l ON l.id = r.lot_id
+         LEFT JOIN users bu ON bu.id = r.buyer_id LEFT JOIN users su ON su.id = r.seller_id
+         ${sqlStatus} ORDER BY COALESCE(r.escalated_at, r.requested_at) ASC LIMIT 100`
+      ).bind(...binds).all();
+      return json({ returns: results || [] });
+    }
+    {
+      const am = path.match(/^\/api\/admin\/(users|listings|returns)\/([^/]+)(?:\/(suspend|unsuspend|hide|refund|dismiss))?$/);
+      if (am && request.method === "POST") {
+        const adminId = await userIdFromRequest();
+        if (!adminId || !(await isAdmin(adminId))) return json({ error: "Admin only" }, 403);
+        const [, kind, id, sub] = am;
+        const body = await request.json().catch(() => ({}));
+        const action = body.action || sub;
+        if (kind === "users") {
+          const target = await env.DB.prepare("SELECT id, email, name, is_admin, suspended_at FROM users WHERE id = ?").bind(id).first();
+          if (!target) return json({ error: "User not found" }, 404);
+          if (target.is_admin) return json({ error: "Admin accounts can't be suspended from the console" }, 403);
+          if (action === "unsuspend") {
+            await env.DB.prepare("UPDATE users SET suspended_at = NULL, suspend_reason = NULL, suspended_by = NULL WHERE id = ?").bind(id).run();
+            const u = await env.DB.prepare("SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason FROM users WHERE id = ?").bind(id).first();
+            return json({ user: u });
+          }
+          const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
+          if (!reason) return json({ error: "A reason is required to suspend an account" }, 400);
+          await env.DB.prepare("UPDATE users SET suspended_at = ?, suspend_reason = ?, suspended_by = ? WHERE id = ?").bind(now, reason, adminId, id).run();
+          try { await revokeAllSessions(env, id); } catch (_e) {}
+          const u = await env.DB.prepare("SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason FROM users WHERE id = ?").bind(id).first();
+          return json({ user: u, suspended: true });
+        }
+        if (kind === "listings") {
+          const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
+          if (!lot) return json({ error: "Listing not found" }, 404);
+          await env.DB.prepare("UPDATE lots SET status = 'hidden' WHERE id = ? AND status != 'deleted'").bind(id).run();
+          const fresh = await env.DB.prepare("SELECT id, title, status, seller_id FROM lots WHERE id = ?").bind(id).first();
+          return json({ listing: fresh, hidden: true });
+        }
+        if (kind === "returns") {
+          const ret = await env.DB.prepare("SELECT * FROM returns WHERE id = ?").bind(id).first();
+          if (!ret) return json({ error: "Return not found" }, 404);
+          if (action === "dismiss") {
+            if (ret.status !== "escalated") return json({ error: "Only an escalated return can be dismissed" }, 409);
+            await env.DB.prepare("UPDATE returns SET status = 'declined', decline_reason = COALESCE(decline_reason, 'Dismissed by review'), updated_at = ? WHERE id = ? AND status = 'escalated'").bind(now, id).run();
+            if (ret.claim_id) {
+              await env.DB.prepare("UPDATE claims SET status = 'resolved_release', resolution = 'release', resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ? AND status = 'escalated'").bind(adminId, now, now, ret.claim_id).run().catch(() => {});
+            }
+            return json({ return: await env.DB.prepare("SELECT * FROM returns WHERE id = ?").bind(id).first(), dismissed: true });
+          }
+          if (action === "refund") {
+            const orderRow = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(ret.order_id).first();
+            const refunded = await refundBuyer(env, now, orderRow);
+            if (!refunded && orderRow && orderRow.status !== "refunded") return json({ error: "The order could not be refunded" }, 409);
+            await env.DB.prepare("UPDATE returns SET status = 'refunded', refunded_at = ?, updated_at = ? WHERE id = ?").bind(now, now, id).run();
+            if (ret.claim_id) {
+              await env.DB.prepare("UPDATE claims SET status = 'resolved_refund', resolution = 'refund', resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ?").bind(adminId, now, now, ret.claim_id).run().catch(() => {});
+            }
+            await notify(env, now, { userId: ret.buyer_id, actorId: adminId, type: "return_refunded", title: "Your return was refunded", body: "A reviewer issued a refund to your Lot-ly balance.", link: "/account/orders", entityType: "return", entityId: id, eventKey: `return_refunded:admin:${id}` });
+            return json({ return: await env.DB.prepare("SELECT * FROM returns WHERE id = ?").bind(id).first(), refunded: true });
+          }
+          return json({ error: "Unknown action" }, 400);
+        }
+        return json({ error: "Not found" }, 404);
+      }
+    }
+
     // ---- Seller settings: bundle discounts + vacation mode ----
     if (path === "/api/seller-settings" && (request.method === "GET" || request.method === "PUT" || request.method === "PATCH")) {
       const userId = await userIdFromRequest();
@@ -2892,11 +3303,20 @@ const handleRequest = async (request, env) => {
           const { results: addresses } = await env.DB.prepare("SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC").bind(userId).all();
           return json({ ...q.quote, seller_id: q.seller.id, seller_name: q.seller.name, addresses, ledger: { method: "ledger", payable: false, note: "No real payment is collected. Stripe can be added at this step later." } });
         }
-        const loaded = await loadAddress(env, userId, body);
-        if (loaded.error) return json({ error: loaded.error }, 400);
-        const made = await createBundleOrder(env, now, { lots: q.lots, seller: q.seller, buyerId: userId, quote: q.quote, address: loaded.address });
+        let address = null;
+        if (q.quote && q.quote.shipping_type === "pickup") {
+          if (body.address_id || body.address || body.line1) {
+            const loaded = await loadAddress(env, userId, body);
+            if (!loaded.error) address = loaded.address;
+          }
+        } else {
+          const loaded = await loadAddress(env, userId, body);
+          if (loaded.error) return json({ error: loaded.error }, 400);
+          address = loaded.address;
+        }
+        const made = await createBundleOrder(env, now, { lots: q.lots, seller: q.seller, buyerId: userId, quote: q.quote, address });
         if (made.conflict) return json({ error: "One or more items just sold or changed price. Review your bundle and try again.", conflict: true }, 409);
-        if (body.save_address) await saveAddressForUser(env, userId, loaded.address, now, !!body.default_address);
+        if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
         const n = q.lots.length;
         await notify(env, now, {
           userId: q.seller.id, actorId: userId, type: "item_sold",
