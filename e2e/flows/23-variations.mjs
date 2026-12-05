@@ -60,7 +60,7 @@ test('variations: edit the grid, pick an option on an accessible radio group, bu
     ] },
   })
   let lot = await fresh('/api/lots/' + id, seller.token).then((d) => d.lot)
-  eq(lot.quantity, 6); eq(lot.variants.length, 4); eq(lot.price_from, null, 'cheapest in stock is the listing price')
+  eq(lot.quantity, 6); eq(lot.variants.length, 4); eq(lot.price_from, 2000, 'from the cheapest option')
   const v = (o1, o2) => lot.variants.find((x) => x.opt1 === o1 && x.opt2 === o2)
 
   // API rules: offers on a variation listing need an option; size search matches variant sizes in stock.
