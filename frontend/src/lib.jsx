@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, usesMaterial, CATALOG_BRANDS, splitFilter, joinFilter, normalizeCondition } from './catalog.js'
 import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unavailableCopy, isUnavailableLot, matchesItemParam } from '../../shared/seo.js'
@@ -58,11 +58,21 @@ export function fetchPublicConfig() {
   }
   return publicConfigPromise
 }
-export function usePublicConfig() {
+let deferredGate = null
+function deferredConfigGate() {
+  if (!deferredGate) deferredGate = new Promise(res => setTimeout(res, 4000))
+  return deferredGate
+}
+export function usePublicConfig(opts) {
+  const defer = !!(opts && opts.defer)
   const [cfg, setCfg] = useState(() => { try { return JSON.parse(sessionStorage.getItem('lotly_cfg') || 'null') } catch { return null } })
   useEffect(() => {
     let on = true
-    fetchPublicConfig().then(c => { if (on) setCfg(prev => (prev && JSON.stringify(prev) === JSON.stringify(c)) ? prev : c) })
+    const run = () => fetchPublicConfig().then(c => { if (on) setCfg(prev => (prev && JSON.stringify(prev) === JSON.stringify(c)) ? prev : c) })
+    // Chrome pieces such as the footer wait until the page has settled so the extra request never competes with
+    // the lot / listing data that paints the page.
+    if (!defer || publicConfigPromise) run()
+    else deferredConfigGate().then(run)
     return () => { on = false }
   }, [])
   return cfg
@@ -194,8 +204,9 @@ export function useMedia() {
   return m
 }
 
+// Layout effect: lock the page scroll before the overlay's first paint so a scrollbar disappearing never nudges the panel.
 export function useLockBody(lock = true) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!lock) return
     const prevBody = document.body.style.overflow
     const prevHtml = document.documentElement.style.overflow

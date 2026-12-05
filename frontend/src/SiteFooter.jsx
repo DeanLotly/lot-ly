@@ -2,7 +2,7 @@ import { usePublicConfig } from './lib.jsx'
 
 export function SiteFooter({ onGo }) {
   const go = (path) => (e) => { e.preventDefault(); onGo(path) }
-  const cfg = usePublicConfig()
+  const cfg = usePublicConfig({ defer: true })
   const cardMode = !!(cfg && cfg.stripe_enabled)
   const link = (href, label) => (
     <a href={href} onClick={go(href)}>{label}</a>
