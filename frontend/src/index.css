@@ -1,6 +1,9 @@
 *, *::before, *::after { box-sizing: border-box; }
+html {
+  -webkit-text-size-adjust: 100%;
+  scrollbar-gutter: stable;
+}
 html, body, #root { max-width: 100%; overflow-x: hidden; }
-html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   background: #fafafa;
@@ -8,3 +11,22 @@ body {
 }
 input, select, textarea { font-size: 16px; }
 button, input, select, textarea { max-width: 100%; }
+
+/* Centered ~1240px shell with CSS gutters so the first paint does not wait on JS. */
+:root { --page-max: 1240px; --page-gutter: 12px; --chrome-top: 212px; }
+@media (min-width: 768px) { :root { --page-gutter: 16px; } }
+@media (min-width: 1024px) {
+  :root { --page-gutter: 24px; --chrome-top: 220px; }
+}
+.page-shell {
+  width: 100%;
+  max-width: var(--page-max);
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: var(--page-gutter);
+  padding-right: var(--page-gutter);
+  box-sizing: border-box;
+  min-width: 0;
+}
+/* Keep the footer below the first viewport until real content is taller than the screen. */
+.page-main { min-height: calc(100vh - var(--chrome-top) + 8px); min-height: calc(100dvh - var(--chrome-top) + 8px); }

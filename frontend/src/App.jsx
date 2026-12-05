@@ -75,7 +75,7 @@ export default function App() {
   const [lotHasMore, setLotHasMore] = useState(false)
   const [lotCursor, setLotCursor] = useState(null)
   const lotCursorRef = useRef(null)
-  const [lotsLoading, setLotsLoading] = useState(false)
+  const [lotsLoading, setLotsLoading] = useState(true)
   const [lotsLoadingMore, setLotsLoadingMore] = useState(false)
   const [itemError, setItemError] = useState('')
   const sentinelRef = useRef(null)
@@ -847,7 +847,7 @@ export default function App() {
   return (
     <div style={{ fontFamily: 'system-ui', background: '#faf9f7', minHeight: '100vh', color: '#1a1a1a', overflowX: 'clip', maxWidth: '100%' }}>
       <header style={{ background: '#0f0f0f', color: '#fff', padding: '16px 0 14px', minHeight: phone ? 148 : 156 }}>
-        <div style={pageShellStyle(gutter)}>
+        <div className="page-shell" style={pageShellStyle(gutter)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
             <div onClick={() => go('/')} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer' }}>Lot-ly</div>
@@ -886,7 +886,7 @@ export default function App() {
       </header>
 
       {tab === 'home' && <div style={{ background: '#0f0f0f' }}>
-        <div style={pageShellStyle(gutter, { display: 'flex', gap: 20, overflowX: 'auto', paddingBottom: 16, WebkitOverflowScrolling: 'touch', minHeight: 48 })}>
+        <div className="page-shell" style={pageShellStyle(gutter, { display: 'flex', gap: 20, overflowX: 'auto', paddingBottom: 16, WebkitOverflowScrolling: 'touch', minHeight: 48 })}>
         {CATS.map(c => (
           <div key={c.id} onClick={() => applyFilters({ ...filters, category: c.id === 'All' ? '' : (c.slugs[0] || '') })} style={{ color: c.id === cat ? '#fff' : '#777', fontSize: 14, fontWeight: c.id === cat ? 600 : 400, whiteSpace: 'nowrap', cursor: 'pointer', paddingBottom: 4, borderBottom: c.id === cat ? '2px solid #fff' : 'none', flexShrink: 0 }}>
             {c.id}
@@ -896,8 +896,9 @@ export default function App() {
       </div>}
 
       <div style={{ background: '#faf9f7', borderRadius: '24px 24px 0 0', marginTop: -4, padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '16px 0 40px' }}>
-        <div style={pageShellStyle(gutter)}>
+        <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
+        <div className="page-main">
         {isInfoRoute(route.name) && <Suspense fallback={<Fallback />}><HelpPages page={route.name} onGo={go} /></Suspense>}
         {user && user.suspended && (
           <div style={{ margin: '0 0 12px', padding: '12px 14px', background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
@@ -1143,7 +1144,7 @@ export default function App() {
           <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} />
         )}
         {(tab === 'home') && (
-          <div style={{ minHeight: 52 }}>
+          <div style={{ minHeight: 88 }}>
           <FilterBar filters={filters} total={lotsLoading && !lots.length ? undefined : lotTotal} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} onSaveSearch={saveSearch} />
           </div>
         )}
@@ -1175,7 +1176,7 @@ export default function App() {
               </div>
             )}
             {/* Reserve grid space so swapping in real masonry cards does not push the hero, filters, or footer in the first viewport. */}
-            <div style={{ minHeight: narrow ? 560 : 640 }} />
+            <div style={{ minHeight: narrow ? 560 : 640 }} aria-hidden="true" />
           </div>
         )}
         {tab === 'following' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#888', padding: 40, fontSize: 14 }}>Loading listings…</div>}
@@ -1211,6 +1212,7 @@ export default function App() {
               )}
         </LotGrid>
         )}
+        </div>
         <SiteFooter onGo={go} />
         {(tab === 'home' || tab === 'following') && lotHasMore && (
           <div ref={sentinelRef} style={{ textAlign: 'center', marginTop: 16 }}>
