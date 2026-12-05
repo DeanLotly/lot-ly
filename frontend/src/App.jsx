@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
 const CATS = ['All', 'Home & Design', 'Watches', 'Art', 'Fashion']
@@ -283,6 +283,149 @@ function OrderCard({ order, onAction, onClaim }) {
   )
 }
 
+function authHeaders(json) {
+  const h = { Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }
+  if (json) h['Content-Type'] = 'application/json'
+  return h
+}
+
+function lotThumb(keys) {
+  const k = (keys || '').split(',').filter(Boolean)[0]
+  return k ? `${API}/api/image/${k}` : PLACEHOLDERS[0]
+}
+
+function timeAgo(ts) {
+  if (!ts) return ''
+  const diff = Math.floor(Date.now() / 1000) - ts
+  if (diff < 60) return 'now'
+  if (diff < 3600) return Math.floor(diff / 60) + 'm'
+  if (diff < 86400) return Math.floor(diff / 3600) + 'h'
+  if (diff < 7 * 86400) return Math.floor(diff / 86400) + 'd'
+  return new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+function ConversationList({ convs, loaded, onOpen }) {
+  if (loaded && convs.length === 0) return <div style={{ color: '#888', fontSize: 14, padding: '8px 2px' }}>No messages yet. Open a listing and tap "Message seller" to start a conversation.</div>
+  return (
+    <div>
+      {convs.map(c => (
+        <div key={c.id} onClick={() => onOpen(c.id)} style={{ display: 'flex', gap: 12, alignItems: 'center', background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
+          <img src={lotThumb(c.lot_image_keys)} alt="" style={{ width: 52, height: 52, borderRadius: 8, objectFit: 'cover', flexShrink: 0, background: '#f0ebe6' }} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: 14, fontWeight: c.unread ? 700 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.other_name}</div>
+              <div style={{ fontSize: 11, color: '#999', flexShrink: 0 }}>{timeAgo(c.last_at)}</div>
+            </div>
+            <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title || 'General'}</div>
+            <div style={{ fontSize: 13, color: c.unread ? '#111' : '#777', fontWeight: c.unread ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_from_me ? 'You: ' : ''}{c.last_body}</div>
+          </div>
+          {c.unread > 0 && <div style={{ background: '#c00', color: '#fff', borderRadius: 10, minWidth: 20, height: 20, padding: '0 6px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>{c.unread}</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function MessageThread({ convId, onBack, onChanged }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const endRef = useRef(null)
+  const lastCount = useRef(0)
+  const base = API + '/api/conversations/' + encodeURIComponent(convId)
+
+  const load = async () => {
+    try {
+      const res = await fetch(base + '/messages', { headers: authHeaders() })
+      const d = await res.json()
+      if (d.error) { setError(d.error); return }
+      setError('')
+      setData(d)
+      if (d.messages.some(m => !m.mine && !m.read_at)) {
+        fetch(base + '/read', { method: 'POST', headers: authHeaders() }).then(() => onChanged && onChanged()).catch(() => {})
+      }
+    } catch { setError('Could not load messages') }
+  }
+
+  useEffect(() => {
+    setData(null)
+    lastCount.current = 0
+    load()
+    const id = setInterval(load, 8000)
+    return () => clearInterval(id)
+  }, [convId])
+
+  useEffect(() => {
+    if (data && data.messages.length !== lastCount.current) {
+      lastCount.current = data.messages.length
+      endRef.current && endRef.current.scrollIntoView({ block: 'end' })
+    }
+  }, [data])
+
+  const send = async () => {
+    const body = text.trim()
+    if (!body || sending) return
+    setSending(true)
+    try {
+      const res = await fetch(base + '/messages', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ body }) })
+      const d = await res.json()
+      if (d.error) setError(d.error)
+      else {
+        setText('')
+        setData(prev => prev ? { ...prev, messages: [...prev.messages, d.message] } : prev)
+        onChanged && onChanged()
+      }
+    } catch { setError('Could not send message') }
+    setSending(false)
+  }
+
+  const conv = data && data.conversation
+  const msgs = data ? data.messages : []
+  const lastMineIdx = msgs.map(m => m.mine).lastIndexOf(true)
+  let lastDay = ''
+  return (
+    <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderBottom: '1px solid #eee' }}>
+        <button onClick={onBack} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', padding: '0 6px' }}>‹</button>
+        {conv && conv.lot && <img src={lotThumb(conv.lot.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover' }} />}
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>{conv ? conv.other_name : 'Loading...'}</div>
+          {conv && conv.lot && <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conv.lot.title} · ${(conv.lot.current_bid / 100).toFixed(2)}</div>}
+        </div>
+      </div>
+      <div style={{ height: 360, overflowY: 'auto', padding: 12, background: '#faf9f7' }}>
+        {data && msgs.length === 0 && <div style={{ textAlign: 'center', color: '#999', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
+        {msgs.map((m, i) => {
+          const day = new Date(m.created_at * 1000).toDateString()
+          const showDay = day !== lastDay
+          lastDay = day
+          return (
+            <div key={m.id}>
+              {showDay && <div style={{ textAlign: 'center', fontSize: 11, color: '#aaa', margin: '8px 0' }}>{new Date(m.created_at * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</div>}
+              <div style={{ display: 'flex', justifyContent: m.mine ? 'flex-end' : 'flex-start', marginBottom: 6 }}>
+                <div style={{ maxWidth: '78%' }}>
+                  <div style={{ background: m.mine ? '#111' : '#fff', color: m.mine ? '#fff' : '#111', border: m.mine ? 'none' : '1px solid #eee', borderRadius: 16, padding: '8px 12px', fontSize: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.body}</div>
+                  <div style={{ fontSize: 10, color: '#aaa', marginTop: 2, textAlign: m.mine ? 'right' : 'left' }}>
+                    {new Date(m.created_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                    {m.mine && i === lastMineIdx && m.read_at ? ' · Seen' : ''}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+        <div ref={endRef} />
+      </div>
+      {error && <div style={{ color: '#c00', fontSize: 12, padding: '6px 12px' }}>{error}</div>}
+      <div style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid #eee' }}>
+        <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={1} maxLength={2000} placeholder="Write a message..." style={{ flex: 1, resize: 'none', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 14, fontFamily: 'inherit' }} />
+        <button onClick={send} disabled={sending || !text.trim()} style={{ padding: '0 18px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', opacity: sending || !text.trim() ? 0.5 : 1 }}>Send</button>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
@@ -290,7 +433,10 @@ export default function App() {
   const [offers, setOffers] = useState([])
   const [orders, setOrders] = useState([])
   const [orderView, setOrderView] = useState('buying')
-  const [messages, setMessages] = useState([])
+  const [convs, setConvs] = useState([])
+  const [convsLoaded, setConvsLoaded] = useState(false)
+  const [unreadTotal, setUnreadTotal] = useState(0)
+  const [openConv, setOpenConv] = useState(null)
   const [stats, setStats] = useState(null)
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
@@ -309,6 +455,19 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('')
   const [authName, setAuthName] = useState('')
   const [authError, setAuthError] = useState('')
+
+  const loadConvs = () => {
+    if (!localStorage.getItem('lotly-token')) return
+    fetch(API + '/api/conversations', { headers: authHeaders() })
+      .then(r => r.json()).then(d => { if (d.conversations) { setConvs(d.conversations); setUnreadTotal(d.unread_total || 0); setConvsLoaded(true) } }).catch(() => {})
+  }
+
+  useEffect(() => {
+    if (!user) return
+    loadConvs()
+    const id = setInterval(loadConvs, 30000)
+    return () => clearInterval(id)
+  }, [user])
 
   const loadOrders = () => {
     const token = localStorage.getItem('lotly-token')
@@ -339,8 +498,7 @@ export default function App() {
       fetch(API + '/api/my-bids', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
       fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
-      fetch(API + '/api/messages', { headers: { Authorization: 'Bearer ' + token } })
-        .then(r => r.json()).then(d => setMessages(d.messages || [])).catch(() => {})
+      loadConvs()
       loadOrders()
       fetch(API + '/api/offers', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setOffers(d.offers || [])).catch(() => {})
@@ -398,14 +556,14 @@ export default function App() {
     if (action === 'accepted') loadOrders()
   }
 
-  const sendMessage = async (lot) => {
+  const sendMessage = (lot) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
-    const body = prompt('Message to seller:')
-    if (!body) return
-    await fetch(API + '/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lot.id, to_user: lot.seller_id, body }) })
-    setToast('Message sent')
-    setTimeout(() => setToast(''), 2000)
+    if (user && lot.seller_id === user.id) { setToast("That's your own listing"); setTimeout(() => setToast(''), 2000); return }
+    setSelected(null)
+    setTab('account')
+    setAccountSection('messages')
+    setOpenConv(lot.id + '.' + lot.seller_id)
   }
 
   const placePurchase = async (lotId) => {
@@ -516,20 +674,16 @@ export default function App() {
             )}
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
               {['overview', 'orders', 'bids', 'offers', 'messages', 'favorites'].map(s => (
-                <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}</div>
+                <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}</div>
               ))}
             </div>
           </div>
         )}
-        {tab === 'account' && user && accountSection === 'messages' && messages.length > 0 && (
+        {tab === 'account' && user && accountSection === 'messages' && (
           <div style={{ marginBottom: 16 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Messages</div>
-            {messages.slice(0, 5).map(m => (
-              <div key={m.id} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
-                <div style={{ fontSize: 12, color: '#888' }}>{m.from_name || 'User'}</div>
-                <div style={{ fontSize: 14 }}>{m.body}</div>
-              </div>
-            ))}
+            {openConv
+              ? <MessageThread convId={openConv} onBack={() => { setOpenConv(null); loadConvs() }} onChanged={loadConvs} />
+              : <ConversationList convs={convs} loaded={convsLoaded} onOpen={setOpenConv} />}
           </div>
         )}
         {tab === 'account' && user && accountSection === 'overview' && orders.length > 0 && (
@@ -649,7 +803,7 @@ export default function App() {
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
         {['Home', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
           <div key={item} onClick={() => i === 1 ? setShowCreate(true) : setTab(item.toLowerCase())} style={{ textAlign: 'center', color: (i !== 1 && tab === item.toLowerCase()) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
-            <div style={{ fontSize: 20, marginBottom: 2 }}>{['🏠', '+', '♡', '👤'][i]}</div>
+            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '+', '♡', '👤'][i]}{item === 'Account' && unreadTotal > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal}</span>}</div>
             {item}
           </div>
         ))}

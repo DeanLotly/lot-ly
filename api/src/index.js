@@ -190,8 +190,11 @@ export default {
         const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
         if (!session) return json({ error: "Invalid session" }, 401);
         const body = await request.json();
+        const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
+        if (!text) return json({ error: "Message can't be empty" }, 400);
+        if (!body.to_user || body.to_user === session.user_id) return json({ error: "Invalid recipient" }, 400);
         const id = crypto.randomUUID();
-        await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body) VALUES (?, ?, ?, ?, ?)").bind(id, body.lot_id || null, session.user_id, body.to_user, body.body).run();
+        await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, body.lot_id || null, session.user_id, body.to_user, text, now).run();
         return json({ status: "sent", id });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -209,6 +212,85 @@ export default {
         ORDER BY m.created_at DESC LIMIT 50
       `).bind(session.user_id, session.user_id).all();
       return json({ messages: results });
+    }
+    {
+      // Conversation = messages between the current user and one other user about one listing (or none).
+      // Conversation id format: "<lot_id|none>.<other_user_id>"
+      const parseConv = (raw) => {
+        const i = raw.indexOf(".");
+        if (i < 1) return null;
+        const lot = raw.slice(0, i);
+        const other = raw.slice(i + 1);
+        return other ? { lotId: lot === "none" ? null : lot, otherId: other } : null;
+      };
+      const cm = path.match(/^\/api\/conversations(?:\/([^/]+)(?:\/(messages|read))?)?$/);
+      if (cm) {
+        try {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          if (!cm[1]) {
+            if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+            const { results } = await env.DB.prepare(`
+              WITH c AS (
+                SELECT m.*,
+                  CASE WHEN m.from_user = ?1 THEN m.to_user ELSE m.from_user END AS other_id,
+                  ROW_NUMBER() OVER (PARTITION BY COALESCE(m.lot_id, ''), CASE WHEN m.from_user = ?1 THEN m.to_user ELSE m.from_user END ORDER BY m.created_at DESC, m.rowid DESC) AS rn,
+                  SUM(CASE WHEN m.to_user = ?1 AND m.read_at IS NULL THEN 1 ELSE 0 END) OVER (PARTITION BY COALESCE(m.lot_id, ''), CASE WHEN m.from_user = ?1 THEN m.to_user ELSE m.from_user END) AS unread
+                FROM messages m WHERE m.from_user = ?1 OR m.to_user = ?1
+              )
+              SELECT c.id AS last_message_id, c.lot_id, c.other_id, c.body AS last_body, c.from_user AS last_from, c.created_at AS last_at, c.unread,
+                l.title AS lot_title, l.image_keys AS lot_image_keys, u.name AS other_name
+              FROM c LEFT JOIN lots l ON l.id = c.lot_id LEFT JOIN users u ON u.id = c.other_id
+              WHERE c.rn = 1 ORDER BY c.created_at DESC LIMIT 100`).bind(userId).all();
+            const conversations = results.map((r) => ({
+              id: `${r.lot_id || "none"}.${r.other_id}`,
+              lot_id: r.lot_id, lot_title: r.lot_title, lot_image_keys: r.lot_image_keys,
+              other_id: r.other_id, other_name: r.other_name || (r.other_id === "demo" ? "Lot-ly seller" : "User"),
+              last_body: r.last_body, last_from_me: r.last_from === userId, last_at: r.last_at, unread: r.unread || 0,
+            }));
+            return json({ conversations, unread_total: conversations.reduce((n, c) => n + c.unread, 0) });
+          }
+          const conv = parseConv(decodeURIComponent(cm[1]));
+          if (!conv || conv.otherId === userId) return json({ error: "Invalid conversation" }, 400);
+          const sub = cm[2];
+          if (!sub || sub === "messages") {
+            if (request.method === "GET") {
+              const { results } = await env.DB.prepare(`
+                SELECT id, lot_id, from_user, to_user, body, created_at, read_at FROM messages
+                WHERE ((from_user = ?1 AND to_user = ?2) OR (from_user = ?2 AND to_user = ?1)) AND COALESCE(lot_id, '') = ?3
+                ORDER BY created_at ASC, rowid ASC LIMIT 500`).bind(userId, conv.otherId, conv.lotId || "").all();
+              const lot = conv.lotId ? await env.DB.prepare("SELECT id, title, image_keys, current_bid, status, seller_id FROM lots WHERE id = ?").bind(conv.lotId).first() : null;
+              if (conv.lotId && !lot && results.length === 0) return json({ error: "Listing not found" }, 404);
+              const other = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(conv.otherId).first();
+              if (!other && results.length === 0 && !(lot && lot.seller_id === conv.otherId)) return json({ error: "User not found" }, 404);
+              return json({
+                conversation: { id: `${conv.lotId || "none"}.${conv.otherId}`, lot, other_id: conv.otherId, other_name: other?.name || (conv.otherId === "demo" ? "Lot-ly seller" : "User") },
+                messages: results.map((m) => ({ ...m, mine: m.from_user === userId })),
+              });
+            }
+            if (request.method === "POST" && sub === "messages") {
+              const body = await request.json();
+              const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
+              if (!text) return json({ error: "Message can't be empty" }, 400);
+              if (conv.lotId) {
+                const lot = await env.DB.prepare("SELECT id, seller_id FROM lots WHERE id = ?").bind(conv.lotId).first();
+                if (!lot) return json({ error: "Listing not found" }, 404);
+              }
+              const id = crypto.randomUUID();
+              await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, conv.lotId, userId, conv.otherId, text, now).run();
+              return json({ message: { id, lot_id: conv.lotId, from_user: userId, to_user: conv.otherId, body: text, created_at: now, read_at: null, mine: true } });
+            }
+            return json({ error: "Method not allowed" }, 405);
+          }
+          if (sub === "read") {
+            if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+            const r = await env.DB.prepare("UPDATE messages SET read_at = ? WHERE to_user = ? AND from_user = ? AND COALESCE(lot_id, '') = ? AND read_at IS NULL").bind(now, userId, conv.otherId, conv.lotId || "").run();
+            return json({ marked: r.meta.changes });
+          }
+        } catch (e) {
+          return json({ error: e.message }, 400);
+        }
+      }
     }
     if (path === "/api/orders" && request.method === "GET") {
       const userId = await userIdFromRequest();
