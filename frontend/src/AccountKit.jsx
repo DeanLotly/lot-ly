@@ -321,11 +321,14 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
   const [listings, setListings] = useState([])
   const [rets, setRets] = useState([])
   const [msg, setMsg] = useState('')
+  const [qReview, setQReview] = useState('')
+  const [reviews, setReviews] = useState([])
   const loadStats = () => apiFetch('/api/admin/stats', { headers: authHeaders() }).then(r => r.json()).then(d => { if (!d.error) setStats(d) })
   const loadReturns = () => apiFetch('/api/admin/returns?status=escalated', { headers: authHeaders() }).then(r => r.json()).then(d => setRets(d.returns || []))
   useEffect(() => { loadStats(); loadReturns() }, [])
   const searchUsers = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/users?q=' + encodeURIComponent(qUser), { headers: authHeaders() })).json(); setUsers(d.users || []) }
   const searchLots = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/listings?q=' + encodeURIComponent(qLot), { headers: authHeaders() })).json(); setListings(d.listings || []) }
+  const searchReviews = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/reviews?all=1&q=' + encodeURIComponent(qReview), { headers: authHeaders() })).json(); setReviews(d.reviews || []) }
   const act = async (path, body) => {
     const d = await (await apiFetch(path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body || {}) })).json()
     if (d.error) { setMsg(d.error); return }
@@ -333,6 +336,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
     loadStats(); loadReturns(); onReloadReports && onReloadReports()
     if (users.length) searchUsers()
     if (listings.length) searchLots()
+    if (reviews.length) searchReviews()
   }
   const tab = (id, label, n) => (
     <div key={id} onClick={() => setView(id)} style={{ padding: '8px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: view === id ? '#111' : '#fff', color: view === id ? '#fff' : '#333', border: '1px solid #eee' }}>{label}{n ? ` (${n})` : ''}</div>
@@ -348,6 +352,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('returns', 'Returns', rets.length)}
         {tab('users', 'Users')}
         {tab('listings', 'Listings')}
+        {tab('reviews', 'Reviews')}
       </div>
       {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginBottom: 8 }}>{msg}</div>}
       {view === 'stats' && stats && (
@@ -425,6 +430,23 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
               <div style={{ fontWeight: 600 }}>{l.title} · {l.status}</div>
               <div style={{ fontSize: 12, color: '#666' }}>{l.brand || '—'} · {l.seller_name || l.seller_email} · {l.id.slice(0, 8)}</div>
               {l.status !== 'hidden' && l.status !== 'deleted' && <button type="button" onClick={() => { if (window.confirm('Hide this listing from the shop?')) act('/api/admin/listings/' + l.id + '/hide', {}) }} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Hide listing</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      {view === 'reviews' && (
+        <div>
+          <form onSubmit={searchReviews} style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <input value={qReview} onChange={e => setQReview(e.target.value)} placeholder="Search review text, names or id (blank shows recent)" style={{ flex: 1, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10 }} />
+            <button type="submit" style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontWeight: 600 }}>Search</button>
+          </form>
+          {reviews.map(r => (
+            <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+              <div style={{ fontWeight: 600 }}>{r.reviewer_name || 'Buyer'} → {r.seller_name || r.seller_username || 'Seller'} · {r.rating}★{r.hidden_at ? ' · hidden' : ''}</div>
+              <div style={{ fontSize: 12, color: '#666', margin: '4px 0' }}>{r.lot_title || 'Item'}{r.body ? ' — ' + r.body : ''}</div>
+              {r.hidden_at
+                ? <button type="button" onClick={() => act('/api/reviews/' + r.id + '/unhide', {})} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Unhide</button>
+                : <button type="button" onClick={() => { if (window.confirm('Hide this review from the public shop?')) act('/api/reviews/' + r.id + '/hide', {}) }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Hide review</button>}
             </div>
           ))}
         </div>
@@ -525,6 +547,8 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
   const [busy, setBusy] = useState(false)
   const [stars, setStars] = useState(0)
   const [reviewText, setReviewText] = useState('')
+  const [reviewPhoto, setReviewPhoto] = useState(null)
+  const [reviewPhotoBusy, setReviewPhotoBusy] = useState(false)
   const [reviewBusy, setReviewBusy] = useState(false)
   const [reviewError, setReviewError] = useState('')
   const [localReview, setLocalReview] = useState(null)
@@ -680,11 +704,30 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
             <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>You have until {fmtDate(order.review_deadline)}. Reviews can't be edited later.</div>
             <StarRating value={stars} onChange={setStars} size={22} />
             <textarea value={reviewText} onChange={e => setReviewText(e.target.value)} maxLength={2000} rows={2} placeholder="How did it go? (optional)" style={{ width: '100%', marginTop: 8, padding: 10, border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', resize: 'vertical' }} />
+            <div style={{ marginTop: 8, fontSize: 12 }}>
+              <label style={{ display: 'inline-block', padding: '6px 10px', border: '1px solid #ddd', borderRadius: 8, cursor: 'pointer', background: '#fff' }}>
+                {reviewPhotoBusy ? 'Uploading…' : reviewPhoto ? 'Change photo' : 'Add a photo (optional)'}
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden disabled={reviewPhotoBusy || reviewBusy} onChange={async (e) => {
+                  const file = e.target.files && e.target.files[0]
+                  e.target.value = ''
+                  if (!file) return
+                  setReviewPhotoBusy(true); setReviewError('')
+                  try {
+                    const form = new FormData(); form.append('file', file)
+                    const up = await (await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })).json()
+                    if (up.error || !up.key) setReviewError(up.error || 'Could not upload that photo')
+                    else setReviewPhoto(up.key)
+                  } catch { setReviewError('Could not upload that photo') }
+                  setReviewPhotoBusy(false)
+                }} />
+              </label>
+              {reviewPhoto ? <span style={{ marginLeft: 8, color: '#1b6b45' }}>Photo attached <button type="button" onClick={() => setReviewPhoto(null)} style={{ background: 'none', border: 'none', color: '#888', cursor: 'pointer' }}>Remove</button></span> : null}
+            </div>
             {reviewError && <div style={{ color: '#c00', fontSize: 12, marginTop: 4 }}>{reviewError}</div>}
-            <button disabled={reviewBusy} onClick={async () => {
+            <button disabled={reviewBusy || reviewPhotoBusy} onClick={async () => {
               if (!stars) { setReviewError('Choose a star rating'); return }
               setReviewBusy(true); setReviewError('')
-              const d = await onReview(order.id, stars, reviewText)
+              const d = await onReview(order.id, stars, reviewText, reviewPhoto)
               setReviewBusy(false)
               if (d && d.error) setReviewError(d.error)
               else if (d && d.review) setLocalReview(d.review)
@@ -1470,6 +1513,13 @@ export function SellerSettings({ onToast }) {
   const [reply, setReply] = useState('')
   const [maxItems, setMaxItems] = useState(20)
   const [busy, setBusy] = useState('')
+  const [avatarKey, setAvatarKey] = useState('')
+  const [city, setCity] = useState('')
+  const [bio, setBio] = useState('')
+  const [policies, setPolicies] = useState('')
+  const [shipping, setShipping] = useState('')
+  const [returnsNote, setReturnsNote] = useState('')
+  const [avatarBusy, setAvatarBusy] = useState(false)
   const apply = (st) => {
     setTiers((st.bundle_tiers || []).map(t => ({ min: String(t.min), pct: String(t.pct) })))
     setCustomShip(st.bundle_shipping_cents != null)
@@ -1478,6 +1528,12 @@ export function SellerSettings({ onToast }) {
     setUntil(st.vacation_until && st.vacation_until * 1000 > Date.now() ? new Date(st.vacation_until * 1000).toLocaleDateString('en-CA') : '')
     setReply(st.vacation_message || '')
     if (st.max_bundle_items) setMaxItems(st.max_bundle_items)
+    setAvatarKey(st.avatar_key || '')
+    setCity(st.shop_city || '')
+    setBio(st.shop_bio || '')
+    setPolicies(st.shop_policies || '')
+    setShipping(st.shop_shipping || '')
+    setReturnsNote(st.shop_returns || '')
   }
   useEffect(() => {
     apiFetch('/api/seller-settings', { headers: authHeaders() }).then(r => r.json()).then(d => {
@@ -1490,7 +1546,7 @@ export function SellerSettings({ onToast }) {
       const res = await apiFetch('/api/seller-settings', { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) })
       const d = await res.json()
       if (d.error) setErr(d.error)
-      else { apply(d.settings); onToast && onToast(which === 'bundles' ? 'Bundle discounts saved' : (d.settings.vacation_mode ? 'Vacation mode is on' : 'Vacation mode is off')) }
+      else { apply(d.settings); onToast && onToast(which === 'bundles' ? 'Bundle discounts saved' : which === 'shop' ? 'Shop profile saved' : (d.settings.vacation_mode ? 'Vacation mode is on' : 'Vacation mode is off')) }
     } catch { setErr('Could not save') }
     setBusy('')
   }
@@ -1514,6 +1570,45 @@ export function SellerSettings({ onToast }) {
   return (
     <div style={{ marginBottom: 16 }}>
       {err && <div style={{ color: '#c00', fontSize: 13, marginBottom: 10 }}>{err}</div>}
+      <div style={card}>
+        <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Shop profile</div>
+        <div style={{ fontSize: 13, color: '#666', marginBottom: 12 }}>This is what buyers see on your shop page. Location is a city name only.</div>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ width: 72, height: 72, borderRadius: '50%', overflow: 'hidden', background: '#efe6d0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#6b4f2a', flexShrink: 0 }}>
+            {avatarKey ? <img src={lotImageSrc(avatarKey, 0, { w: 200 })} alt="" width={72} height={72} style={{ width: 72, height: 72, objectFit: 'cover', display: 'block' }} /> : '🙂'}
+          </div>
+          <div>
+            <label style={{ display: 'inline-block', padding: '8px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+              {avatarBusy ? 'Uploading…' : 'Change photo'}
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden disabled={avatarBusy} onChange={async (e) => {
+                const file = e.target.files && e.target.files[0]
+                e.target.value = ''
+                if (!file) return
+                setAvatarBusy(true); setErr('')
+                try {
+                  const form = new FormData(); form.append('file', file)
+                  const up = await (await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })).json()
+                  if (up.error || !up.key) setErr(up.error || 'Could not upload that photo')
+                  else setAvatarKey(up.key)
+                } catch { setErr('Could not upload that photo') }
+                setAvatarBusy(false)
+              }} />
+            </label>
+            {avatarKey ? <button type="button" onClick={() => setAvatarKey('')} style={{ marginLeft: 8, background: 'none', border: 'none', color: '#888', fontSize: 12, cursor: 'pointer' }}>Remove</button> : null}
+          </div>
+        </div>
+        <div style={{ fontSize: 13, marginBottom: 6 }}>City</div>
+        <input value={city} onChange={e => setCity(e.target.value)} maxLength={80} placeholder="Austin" style={{ ...field, width: '100%', marginBottom: 10 }} />
+        <div style={{ fontSize: 13, marginBottom: 6 }}>Bio</div>
+        <textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={2000} rows={4} placeholder="Tell buyers about your shop" style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 10 }} />
+        <div style={{ fontSize: 13, marginBottom: 6 }}>Shop policies</div>
+        <textarea value={policies} onChange={e => setPolicies(e.target.value)} maxLength={2000} rows={3} placeholder="How you pack, what you accept, anything buyers should know" style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 10 }} />
+        <div style={{ fontSize: 13, marginBottom: 6 }}>Shipping</div>
+        <textarea value={shipping} onChange={e => setShipping(e.target.value)} maxLength={1000} rows={2} placeholder="Ships within 2 business days from Texas" style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 10 }} />
+        <div style={{ fontSize: 13, marginBottom: 6 }}>Returns</div>
+        <textarea value={returnsNote} onChange={e => setReturnsNote(e.target.value)} maxLength={1000} rows={2} placeholder="Returns accepted within 14 days of delivery" style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 12 }} />
+        <button type="button" disabled={busy === 'shop'} onClick={() => save('shop', { avatar_key: avatarKey || null, shop_city: city, shop_bio: bio, shop_policies: policies, shop_shipping: shipping, shop_returns: returnsNote })} style={{ ...small, opacity: busy === 'shop' ? 0.6 : 1 }}>Save shop profile</button>
+      </div>
       <div style={card}>
         <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>🧺 Bundle discounts</div>
         <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>Buyers can pick several of your fixed-price listings and get a discount. They pay one shipping charge and one Buyer Protection fee. Leave empty to turn bundle discounts off (buyers can still bundle at no discount).</div>

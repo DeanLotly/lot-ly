@@ -12,7 +12,7 @@ import {
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
   parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, browsePath,
   itemPath, shopPath, matchesItemParam,
-  FilterBar, SellerPage, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
+  FilterBar, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
   BundleTray,
   groupOfferChains, useLockBody, pageShellStyle, packMasonry, useLayoutMedia,
 } from './lib.jsx'
@@ -636,13 +636,13 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (tab === 'account' || tab === 'watchlist' || tab === 'seller') return
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item') return
     loadLots({ append: false })
   }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.color, filters.material, filters.type, filters.sort, tab])
 
   useEffect(() => {
     if (!user) return
-    if (tab === 'account' || tab === 'watchlist' || tab === 'seller') return
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item') return
     loadLots({ append: false })
   }, [user && user.id])
 
@@ -877,9 +877,9 @@ export default function App() {
     }
   }
 
-  const submitReview = async (orderId, rating, body) => {
+  const submitReview = async (orderId, rating, body, photoKey) => {
     try {
-      const res = await apiFetch('/api/reviews', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: orderId, rating, body }) })
+      const res = await apiFetch('/api/reviews', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: orderId, rating, body, photo_key: photoKey || undefined }) })
       const d = await res.json()
       if (!d.error) loadOrders()
       return d
@@ -1105,7 +1105,7 @@ export default function App() {
         onPick={(c) => applyFilters({ ...DEFAULT_FILTERS, ...(tab === 'home' ? filters : {}), category: c.id === 'All' ? '' : (c.slugs[0] || '') })}
       />
 
-      <div className="bleed bleed-cream" style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px' }}>
+      <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px' }}>
         {tab === 'home' && !filtersActive(filters) && (
           <HearthMarketSections lots={browseLots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} />
         )}
@@ -1262,6 +1262,9 @@ export default function App() {
             ))}
           </div>
         )}
+        {tab === 'account' && user && accountSection === 'following' && (
+          <FollowingShops onOpenShop={(s) => go(s.path || ('/shop/' + encodeURIComponent(s.username || s.id)))} />
+        )}
         {tab === 'account' && user && accountSection === 'favorites' && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Favorites</div>
@@ -1355,7 +1358,7 @@ export default function App() {
           />
         )}
         {tab === 'seller' && route.id && (
-          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} onResolved={(seller) => { const want = shopPath(seller); if (window.location.pathname !== want) go(want, true) }} />
+          <SellerPage sellerId={route.id} shopTab={route.shopTab} onShopTab={(next) => { const path = window.location.pathname; go(path + (next && next !== 'listings' ? '?tab=' + next : ''), true) }} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} onMessage={(seller, lot) => { if (lot && lot.id) sendMessage({ ...lot, seller_id: seller.id }); else { setToast('This shop has no active listings to message about yet.'); setTimeout(() => setToast(''), 2500) } }} onResolved={(seller) => { const want = shopPath(seller); const q = (route.shopTab && route.shopTab !== 'listings') ? '?tab=' + route.shopTab : ''; if (window.location.pathname + window.location.search !== want + q) go(want + q, true) }} />
         )}
         {(tab === 'home') && (
           <div style={{ minHeight: 88 }}>
@@ -1480,7 +1483,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail lot={selected} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
