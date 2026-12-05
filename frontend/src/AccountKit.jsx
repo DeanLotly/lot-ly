@@ -977,8 +977,8 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
     ? [{ key: 'pending', label: 'Order placed', at: 'created_at' }, { key: 'picked_up', label: 'Picked up', at: 'picked_up_at' }, { key: 'confirmed', label: 'Pickup confirmed', at: 'confirmed_at' }]
     : ORDER_STEPS
   const cancelled = refunded && !!order.cancelled_at
-  const current = refunded ? (pickup ? 1 : 2) : baseSteps.findIndex(s => s.key === order.status)
-  const steps = refunded ? [...baseSteps.slice(0, pickup ? 2 : 3), { key: 'refunded', label: cancelled ? 'Cancelled' : 'Refunded', at: 'refunded_at' }] : baseSteps
+  const current = cancelled ? 1 : refunded ? (pickup ? 1 : 2) : baseSteps.findIndex(s => s.key === order.status)
+  const steps = cancelled ? [baseSteps[0], { key: 'refunded', label: 'Cancelled', at: 'refunded_at' }] : refunded ? [...baseSteps.slice(0, pickup ? 2 : 3), { key: 'refunded', label: 'Refunded', at: 'refunded_at' }] : baseSteps
   const guessedCarrier = detectCarrier(tracking) || carrier
   const trackHref = order.tracking_url || trackingUrl(order.carrier, order.tracking_number)
   const other = isSeller ? order.buyer_name || 'Buyer' : order.seller_name || 'Seller'

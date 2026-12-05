@@ -7,7 +7,8 @@ test('cancel: buyer cancels in the grace period, seller cancels with a reason, s
   const seller = await t.user('cxseller'), buyer = await t.user('cxbuyer')
   const mk = (n) => createLot(seller, { title: `E2E Cancel ${n} ${t.run} ${t.project}${t.attempt}` })
   const [lotA, lotB, lotC] = [await mk('A'), await mk('B'), await mk('C')]
-  const [a, b, c] = [await buyNow(buyer, lotA), await buyNow(buyer, lotB), await buyNow(buyer, lotC)]
+  // Only one unshipped order exists at each UI step, so the single 'Cancel order' button is the right one.
+  const [a, c] = [await buyNow(buyer, lotA), await buyNow(buyer, lotC)]
   const before = (await me(buyer)).balance
 
   // The shipped order cannot be cancelled by either side.
@@ -25,6 +26,7 @@ test('cancel: buyer cancels in the grace period, seller cancels with a reason, s
   const bp = await t.page(buyer)
   await goto(bp, t.base, '/account/orders')
   await click(bp, 'Cancel order')
+  await bp.getByRole('combobox', { name: /Reason/ }).last().scrollIntoViewIfNeeded()
   if (process.env.F37_SHOTS) { mkdirSync(process.env.F37_SHOTS, { recursive: true }); await bp.screenshot({ path: process.env.F37_SHOTS + '/buyer-cancel-form.png', fullPage: false }) }
   await bp.getByRole('combobox', { name: /Reason/ }).last().selectOption('changed_mind')
   await click(bp, 'Confirm cancellation')
@@ -35,6 +37,7 @@ test('cancel: buyer cancels in the grace period, seller cancels with a reason, s
   eq((await me(buyer)).balance, before + o.total)
 
   // Seller cancels order B from the sales tab.
+  const b = await buyNow(buyer, lotB)
   const sp = await t.page(seller)
   await goto(sp, t.base, '/account/orders')
   await sp.getByText(/Sales \(\d+\)/).click()
