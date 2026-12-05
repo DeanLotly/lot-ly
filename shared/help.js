@@ -244,6 +244,23 @@ export const HELP_ARTICLES = [
   },
   {
     category: "selling",
+    slug: "quantity-and-variations",
+    title: "Selling more than one: quantity and variations",
+    description: "List several of the same item, or one listing with sizes and colours, each with its own stock and price.",
+    body: [
+      p("Buy-now listings can sell more than one unit. Auctions always sell a single item."),
+      h2("Quantity"),
+      p("Enter how many you have under \u201cQuantity and variations\u201d when you list. Buyers can choose how many to buy (up to 10 per order), and you get one order per checkout with the quantity on it. Shipping is charged once per order. Leave the field blank or at 1 for a single item; nothing changes for those listings."),
+      h2("Variations"),
+      p("Tick \u201cThis item comes in different options\u201d to add up to two option types, such as Size and Colour, with up to 12 values each and 40 combinations. Each combination has its own quantity, an optional price (leave it blank to use the listing price) and an optional photo from the listing\u2019s photos. Buyers pick an option on the item page; options that are sold out are crossed out and can\u2019t be chosen."),
+      h2("Stock and sold out"),
+      p("Stock comes off the moment an order is placed, so two buyers can never get the last one. If an order is cancelled or refunded, or an unpaid card order expires, the stock goes back automatically. A listing shows \u201cSold out\u201d and leaves search only when every option has run out. To restock, open the listing and choose \u201cRestock or edit listing\u201d."),
+      h2("Offers, bundles and search"),
+      p("On a listing with variations, choose an option before making an offer or adding it to a bundle; an accepted offer buys one unit of that option. Favourites and price-drop alerts work for the whole listing. Searching by size finds listings that still have that size in stock."),
+    ],
+  },
+  {
+    category: "selling",
     slug: "seller-insights",
     title: "Seller insights: sold prices, price nudges and sales by source",
     description: "See what similar items sold for, get a heads-up when a listing is priced high, and see how your sales happen.",

@@ -155,6 +155,7 @@ export function isUnavailableLot(lot) {
 
 export function unavailableCopy(lot) {
   const s = lot && lot.status;
+  if (s === "sold" && lot.quantity != null) return "Sold out"; // Feature 41: every unit of a stocked listing sold
   if (s === "sold" || s === "deleted" || s === "hidden" || s === "removed") return "This item has sold";
   if (s === "ended") {
     if (lot.closed_reason === "no_bids") return "This item has ended";
