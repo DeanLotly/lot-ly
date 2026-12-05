@@ -146,14 +146,20 @@ const createOrder = async (env, now, { lot, buyerId, amount, source, id, status,
   const total = amount + fee + ship.cents;
   const a = address || {};
   const checked = address ? now : null;
-  await env.DB.prepare(
-    `INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, shipping, shipping_type, total, source, status, created_at, updated_at,
-      ship_name, ship_line1, ship_line2, ship_city, ship_state, ship_zip, ship_country, checkout_completed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    orderId, lot.id, buyerId, lot.seller_id, amount, fee, ship.cents, ship.type, total, source, st, now, now,
-    a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, checked
-  ).run();
+  // orders + order_items in one atomic batch (UNIQUE(order_items.lot_id) makes a double sale impossible)
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, shipping, shipping_type, total, source, status, created_at, updated_at,
+        ship_name, ship_line1, ship_line2, ship_city, ship_state, ship_zip, ship_country, checkout_completed_at, subtotal, discount, discount_percent, item_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1)`
+    ).bind(
+      orderId, lot.id, buyerId, lot.seller_id, amount, fee, ship.cents, ship.type, total, source, st, now, now,
+      a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, checked, amount
+    ),
+    env.DB.prepare(
+      "INSERT INTO order_items (id, order_id, lot_id, price, position, title, image_keys, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), orderId, lot.id, amount, lot.title || null, lot.image_keys || null, now),
+  ]);
   return { id: orderId, amount, fee, shipping: ship.cents, shipping_type: ship.type, total, status: st, checkout_completed_at: checked };
 };
 
@@ -289,6 +295,7 @@ const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   await autoConfirmDue(env, now);
   await expireOffers(env, now);
+  await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
 };
 
 const OFFER_TTL = 48 * 3600;
@@ -342,6 +349,7 @@ const notifySavedSearchMatches = async (env, now, lot) => {
     if (!lot || !lot.id) return;
     if (lot.status && lot.status !== "active") return;
     if (!showDemo(env) && (await isDemoSeller(env, lot.seller_id))) return;
+    if (await sellerIsAway(env, lot.seller_id, now)) return;
     const { results } = await env.DB.prepare("SELECT id, user_id, name, filters FROM saved_searches LIMIT 500").all();
     for (const s of results || []) {
       if (s.user_id === lot.seller_id) continue;
@@ -444,12 +452,211 @@ const notifyPriceDropFavoriters = async (env, now, lot, oldPrice, newPrice) => {
 };
 
 
+
+// ---- Feature 12: vacation mode, photos, bundles ----
+const MAX_PHOTOS = 10;
+const BUNDLE_MAX_ITEMS = 20;
+
+const isAwayRow = (u, now) => !!(u && Number(u.vacation_mode) === 1 && (!u.vacation_until || Number(u.vacation_until) > now));
+
+const sellerIsAway = async (env, sellerId, now) => {
+  if (!sellerId) return false;
+  const u = await env.DB.prepare("SELECT vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
+  return isAwayRow(u, now);
+};
+
+const fmtAwayDate = (ts) => new Date(Number(ts) * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+const awayBlockMessage = (until) => `This seller is away${until ? " until " + fmtAwayDate(until) : ""}. Purchases, bids, and offers are paused until they're back.`;
+
+/** Returns an error message if the seller is on vacation, otherwise null. */
+const awayError = async (env, sellerId, now) => {
+  if (!sellerId) return null;
+  const u = await env.DB.prepare("SELECT vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
+  return isAwayRow(u, now) ? awayBlockMessage(u.vacation_until) : null;
+};
+
+const maybeAutoReply = async (env, now, { senderId, recipientId, lotId }) => {
+  try {
+    if (!recipientId || recipientId === senderId) return;
+    const u = await env.DB.prepare("SELECT vacation_mode, vacation_until, vacation_message FROM users WHERE id = ?").bind(recipientId).first();
+    if (!isAwayRow(u, now)) return;
+    const recent = await env.DB.prepare(
+      "SELECT 1 AS ok FROM messages WHERE kind = 'auto' AND from_user = ? AND to_user = ? AND COALESCE(lot_id, '') = ? AND created_at > ? LIMIT 1"
+    ).bind(recipientId, senderId, lotId || "", now - 86400).first();
+    if (recent) return;
+    const back = u.vacation_until ? ` I'm back on ${fmtAwayDate(u.vacation_until)}.` : "";
+    const custom = String(u.vacation_message || "").trim();
+    const body = custom
+      ? (custom + back).slice(0, 2000)
+      : `Thanks for your message! I'm away right now and purchases and offers are paused.${back} I'll reply when I'm back.`;
+    await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, 'auto')")
+      .bind(crypto.randomUUID(), lotId || null, recipientId, senderId, body, now).run();
+  } catch (_e) { /* auto-reply is best effort */ }
+};
+
+/** Normalise a comma-separated photo list: trim, drop blanks and duplicates, cap at MAX_PHOTOS. */
+const normalizeImageKeys = (raw) => {
+  const list = [];
+  for (const part of String(raw == null ? "" : raw).split(",")) {
+    const k = part.trim();
+    if (k && !list.includes(k)) list.push(k);
+  }
+  if (list.length > MAX_PHOTOS) return { error: `You can add up to ${MAX_PHOTOS} photos per listing` };
+  const joined = list.join(",");
+  if (joined.length > 4000) return { error: "Photo list is too long" };
+  return { keys: joined, count: list.length };
+};
+
+const parseBundleTiers = (raw) => {
+  let arr = raw;
+  if (typeof raw === "string") { try { arr = JSON.parse(raw); } catch { return { error: "Invalid bundle discounts" }; } }
+  if (arr == null) return { tiers: [] };
+  if (!Array.isArray(arr)) return { error: "Bundle discounts must be a list" };
+  if (arr.length > 6) return { error: "You can set up to 6 bundle discount tiers" };
+  const byMin = new Map();
+  for (const t of arr) {
+    const min = parseInt(t && t.min, 10);
+    const pct = parseInt(t && t.pct, 10);
+    if (!Number.isFinite(min) || min < 2 || min > BUNDLE_MAX_ITEMS) return { error: `Each tier needs an item count from 2 to ${BUNDLE_MAX_ITEMS}` };
+    if (!Number.isFinite(pct) || pct < 1 || pct > 50) return { error: "Each discount must be between 1% and 50%" };
+    byMin.set(min, pct);
+  }
+  const tiers = [...byMin.entries()].map(([min, pct]) => ({ min, pct })).sort((a, b) => a.min - b.min);
+  for (let i = 1; i < tiers.length; i++) {
+    if (tiers[i].pct < tiers[i - 1].pct) return { error: "Bigger bundles should get an equal or larger discount" };
+  }
+  return { tiers };
+};
+
+const bundleTiersOf = (u) => {
+  try {
+    const r = parseBundleTiers(u && u.bundle_tiers);
+    return r.tiers || [];
+  } catch { return []; }
+};
+
+const bundleDiscountPct = (tiers, n) => {
+  let pct = 0;
+  for (const t of tiers) if (n >= t.min) pct = t.pct;
+  return pct;
+};
+
+const bundleShippingFor = (lots, seller) => {
+  const ships = lots.map(lotShipping);
+  if (ships.every((x) => x.type === "pickup")) return { type: "pickup", cents: 0, label: "Local pickup", source: "pickup" };
+  const custom = seller && seller.bundle_shipping_cents != null ? Math.max(0, parseInt(seller.bundle_shipping_cents, 10) || 0) : null;
+  const maxItem = Math.max(0, ...ships.filter((x) => x.type !== "pickup").map((x) => x.cents));
+  const cents = custom != null ? custom : maxItem;
+  return {
+    type: cents > 0 ? "flat" : "free", cents,
+    label: cents > 0 ? `Combined shipping ${moneyText(cents)}` : "Free combined shipping",
+    source: custom != null ? "seller_bundle_rate" : "max_item",
+  };
+};
+
+/** Validate a bundle selection and price it. Returns { error, status } or { quote, lots, seller }. */
+const bundleQuote = async (env, now, buyerId, body) => {
+  const ids = [];
+  for (const x of Array.isArray(body && body.lot_ids) ? body.lot_ids : []) {
+    if (typeof x === "string" && x && !ids.includes(x)) ids.push(x);
+  }
+  if (ids.length < 2) return { error: "Pick at least 2 items for a bundle", status: 400 };
+  if (ids.length > BUNDLE_MAX_ITEMS) return { error: `A bundle can have up to ${BUNDLE_MAX_ITEMS} items`, status: 400 };
+  const ph = ids.map(() => "?").join(",");
+  const { results } = await env.DB.prepare(`SELECT * FROM lots WHERE id IN (${ph})`).bind(...ids).all();
+  const byId = Object.fromEntries((results || []).map((l) => [l.id, l]));
+  const lots = ids.map((id) => byId[id]);
+  if (lots.some((l) => !l)) return { error: "One of those listings no longer exists", status: 404 };
+  const sellerId = lots[0].seller_id;
+  if (lots.some((l) => l.seller_id !== sellerId)) return { error: "A bundle can only include items from one seller", status: 400 };
+  if (body && body.seller_id && body.seller_id !== sellerId) return { error: "A bundle can only include items from one seller", status: 400 };
+  if (sellerId === buyerId) return { error: "You can't buy your own listings", status: 400 };
+  const seller = await env.DB.prepare("SELECT id, name, is_demo, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
+  if (!seller) return { error: "Seller not found", status: 404 };
+  if (seller.is_demo) return { error: DEMO_SALE_MSG, status: 409 };
+  if (await blockedPair(env, buyerId, sellerId)) return { error: BLOCK_MSG, status: 403 };
+  if (isAwayRow(seller, now)) return { error: awayBlockMessage(seller.vacation_until), status: 409 };
+  for (const l of lots) {
+    if (l.listing_type !== "fixed") return { error: `${l.title} is an auction and can't be bundled`, status: 400 };
+    if (l.status !== "active") return { error: `${l.title} is no longer available`, status: 409 };
+  }
+  const tiers = bundleTiersOf(seller);
+  const subtotal = lots.reduce((n, l) => n + (Number(l.current_bid) || 0), 0);
+  const pct = bundleDiscountPct(tiers, lots.length);
+  const discount = Math.round(subtotal * pct / 100);
+  const amount = subtotal - discount;
+  const ship = bundleShippingFor(lots, seller);
+  const fee = orderFee(amount);
+  const quote = {
+    item_count: lots.length, subtotal, discount_percent: pct, discount, item_price: amount,
+    fee, shipping: ship.cents, shipping_type: ship.type, shipping_label: ship.label, shipping_source: ship.source,
+    total: amount + fee + ship.cents,
+    tiers,
+    items: lots.map((l) => ({ id: l.id, title: l.title, image_keys: l.image_keys, price: l.current_bid, brand: l.brand, shipping: lotShipping(l) })),
+  };
+  return { quote, lots, seller };
+};
+
+/** Create one order for all lots atomically. All-or-nothing inside one D1 batch (a transaction). */
+const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, address }) => {
+  const orderId = crypto.randomUUID();
+  const a = address || {};
+  const ids = lots.map((l) => l.id);
+  const ph = ids.map(() => "?").join(",");
+  const stmts = [
+    env.DB.prepare(
+      `INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, shipping, shipping_type, total, source, status, created_at, updated_at,
+        ship_name, ship_line1, ship_line2, ship_city, ship_state, ship_zip, ship_country, checkout_completed_at, subtotal, discount, discount_percent, item_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'bundle', 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      orderId, lots[0].id, buyerId, seller.id, quote.item_price, quote.fee, quote.shipping, quote.shipping_type, quote.total, now, now,
+      a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, now,
+      quote.subtotal, quote.discount, quote.discount_percent, lots.length
+    ),
+  ];
+  lots.forEach((l, i) => {
+    // Only inserts if the lot is STILL active, fixed-price, same seller and at the quoted price.
+    stmts.push(env.DB.prepare(
+      `INSERT INTO order_items (id, order_id, lot_id, price, position, title, image_keys, created_at)
+       SELECT ?, ?, l.id, l.current_bid, ?, l.title, l.image_keys, ? FROM lots l
+       WHERE l.id = ? AND l.status = 'active' AND l.listing_type = 'fixed' AND l.seller_id = ? AND l.current_bid = ?`
+    ).bind(crypto.randomUUID(), orderId, i, now, l.id, seller.id, l.current_bid));
+  });
+  // Guard: if any lot was sold/changed meanwhile, this violates NOT NULL and aborts + rolls back the whole batch.
+  stmts.push(env.DB.prepare(
+    "UPDATE orders SET total = NULL WHERE id = ? AND (SELECT COUNT(*) FROM order_items WHERE order_id = ?) != ?"
+  ).bind(orderId, orderId, lots.length));
+  stmts.push(env.DB.prepare(`UPDATE lots SET status = 'sold' WHERE id IN (${ph}) AND status = 'active'`).bind(...ids));
+  try {
+    await env.DB.batch(stmts);
+  } catch (e) {
+    const msg = String(e && e.message ? e.message : e);
+    if (/NOT NULL|UNIQUE|constraint/i.test(msg)) return { conflict: true };
+    throw e;
+  }
+  return { id: orderId };
+};
+
+const attachOrderItems = async (env, orders) => {
+  if (!orders.length) return orders;
+  const ids = orders.map((o) => o.id);
+  const ph = ids.map(() => "?").join(",");
+  const { results } = await env.DB.prepare(
+    `SELECT oi.order_id, oi.lot_id, oi.price, oi.position, COALESCE(l.title, oi.title) AS title, COALESCE(l.image_keys, oi.image_keys) AS image_keys
+     FROM order_items oi LEFT JOIN lots l ON l.id = oi.lot_id WHERE oi.order_id IN (${ph}) ORDER BY oi.order_id, oi.position`
+  ).bind(...ids).all();
+  const by = {};
+  for (const r of results || []) (by[r.order_id] ||= []).push({ lot_id: r.lot_id, title: r.title, image_keys: r.image_keys, price: r.price });
+  return orders.map((o) => ({ ...o, items: by[o.id] || [], subtotal: o.subtotal != null ? o.subtotal : o.amount, discount: o.discount || 0, discount_percent: o.discount_percent || 0, item_count: o.item_count || 1 }));
+};
+
 const canRelistLot = async (env, lot) => {
   if (!lot) return false;
   if (lot.relisted_to) return false;
   if (lot.status === "ended") return true;
   if (lot.status === "sold") {
-    const order = await env.DB.prepare("SELECT status FROM orders WHERE lot_id = ?").bind(lot.id).first();
+    const order = await env.DB.prepare("SELECT o.status FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = ?").bind(lot.id).first();
     return !!(order && order.status === "refunded");
   }
   return false;
@@ -457,7 +664,12 @@ const canRelistLot = async (env, lot) => {
 
 
 
+const awaySql = (a) => `(${a}.vacation_mode = 1 AND (${a}.vacation_until IS NULL OR ${a}.vacation_until > CAST(strftime('%s','now') AS INTEGER)))`;
+
 const LOT_SELECT = `l.*, u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
+          (CASE WHEN ${awaySql("u")} THEN 1 ELSE 0 END) AS seller_away,
+          (CASE WHEN ${awaySql("u")} THEN u.vacation_until END) AS seller_away_until,
+          u.bundle_tiers AS seller_bundle_tiers,
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = l.seller_id AND r.role = 'buyer') AS seller_rating_avg,
           (SELECT COUNT(*) FROM reviews r WHERE r.reviewee_id = l.seller_id AND r.role = 'buyer') AS seller_rating_count,
@@ -559,6 +771,7 @@ const listLots = async (env, url, userId = null) => {
   if (!showDemo(env)) {
     where.push("COALESCE(u.is_demo, 0) = 0");
   }
+  if (!sellerId) where.push(`NOT ${awaySql("u")}`);
   if (userId) {
     where.push("l.seller_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND l.seller_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)");
     binds.push(userId, userId);
@@ -641,7 +854,7 @@ export default {
       return session ? session.user_id : null;
     };
     const ORDER_SELECT = `
-      SELECT o.*, l.title, l.image_keys, l.brand, l.condition,
+      SELECT o.*, CASE WHEN o.item_count > 1 THEN l.title || ' + ' || (o.item_count - 1) || ' more' ELSE l.title END AS title, l.image_keys, l.brand, l.condition,
         bu.name AS buyer_name, bu.username AS buyer_username,
         su.name AS seller_name, su.username AS seller_username,
         (SELECT c.id FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_id,
@@ -757,8 +970,11 @@ export default {
         str("size", "size", 40);
         str("shipping", "shipping", 200);
         if (body.image_key != null || body.image_keys != null) {
+          const imgs = normalizeImageKeys(body.image_keys != null ? body.image_keys : body.image_key);
+          if (imgs.error) return json({ error: imgs.error }, 400);
+          if (!imgs.count) return json({ error: "A listing needs at least one photo" }, 400);
           sets.push("image_keys = ?");
-          binds.push(String(body.image_keys || body.image_key || "").slice(0, 2000));
+          binds.push(imgs.keys);
         }
         if (body.shipping_type != null || body.shipping_method != null) {
           let shippingType = String(body.shipping_type || body.shipping_method || "flat").toLowerCase();
@@ -828,7 +1044,7 @@ export default {
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       const sellerId = decodeURIComponent(path.split("/")[3]);
-      const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at FROM users WHERE id = ?").bind(sellerId).first();
+      const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
       if (!showDemo(env) && seller.is_demo) return json({ error: "Seller not found" }, 404);
       const viewer = await userIdFromRequest();
@@ -851,6 +1067,8 @@ export default {
           seller: {
             id: seller.id, name: seller.name || seller.username || "Seller", username: seller.username,
             is_demo: seller.is_demo, member_since: seller.created_at,
+            away: isAwayRow(seller, now), away_until: isAwayRow(seller, now) ? seller.vacation_until : null,
+            bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null,
             ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok), blocked: !!(blockedRow && blockedRow.ok),
           },
           reviews: reviewPage.results,
@@ -878,7 +1096,9 @@ export default {
         if (!["flat", "free", "pickup"].includes(shippingType)) shippingType = "flat";
         const shippingCents = shippingType === "flat" ? Math.max(0, parseInt(body.shipping_cents, 10) || Math.round((parseFloat(body.shipping_cost) || 0) * 100)) : 0;
         const minOffer = listingType === "fixed" ? parseMinOffer(body) : null;
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, body.image_key || null, minOffer).run();
+        const imgs = normalizeImageKeys(body.image_key != null ? body.image_key : body.image_keys);
+        if (imgs.error) return json({ error: imgs.error }, 400);
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, shipping_type, shipping_cents, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, min_offer_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", shippingType, shippingCents, listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, imgs.keys || null, minOffer).run();
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
         if (createdLot) await notifySavedSearchMatches(env, now, createdLot);
         return json({ id, status: "created" });
@@ -892,8 +1112,8 @@ export default {
       const { results } = await env.DB.prepare(`
         SELECT l.*,
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) AS bid_count,
-          (SELECT o.status FROM orders o WHERE o.lot_id = l.id) AS order_status,
-          (SELECT o.id FROM orders o WHERE o.lot_id = l.id) AS order_id
+          (SELECT o.status FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = l.id) AS order_status,
+          (SELECT o.id FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = l.id) AS order_id
         FROM lots l WHERE l.seller_id = ?
         ORDER BY l.created_at DESC LIMIT 200
       `).bind(userId).all();
@@ -1007,6 +1227,7 @@ export default {
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
         if (lot.listing_type !== "fixed") return json({ error: "Offers only on fixed price listings" }, 400);
         if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
+        { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
         if (amount >= lot.current_bid) return json({ error: "Offer must be below the price" }, 400);
         const existing = await env.DB.prepare(
           "SELECT * FROM offers WHERE lot_id = ? AND buyer_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1"
@@ -1077,6 +1298,7 @@ export default {
           return json({ error: "Auction has ended" }, 400);
         }
         if (lot.status !== "active") return json({ error: "Auction has ended" }, 400);
+        { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
         if (amount <= lot.current_bid) return json({ error: "Bid must be higher than current bid" }, 400);
         const prev = await highestBid(env, lotId);
         const bidId = crypto.randomUUID();
@@ -1107,6 +1329,7 @@ export default {
         if (await blockedPair(env, session.user_id, body.to_user)) return json({ error: BLOCK_MSG }, 403);
         const id = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, body.lot_id || null, session.user_id, body.to_user, text, now).run();
+        await maybeAutoReply(env, now, { senderId: session.user_id, recipientId: body.to_user, lotId: body.lot_id || null });
         await notify(env, now, {
           userId: body.to_user, actorId: session.user_id, type: "new_message",
           title: "New message", body: text,
@@ -1196,6 +1419,7 @@ export default {
               }
               const id = crypto.randomUUID();
               await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, conv.lotId, userId, conv.otherId, text, now).run();
+              await maybeAutoReply(env, now, { senderId: userId, recipientId: conv.otherId, lotId: conv.lotId });
               await notify(env, now, {
                 userId: conv.otherId, actorId: userId, type: "new_message",
                 title: "New message", body: text,
@@ -1276,7 +1500,7 @@ export default {
             const body = await request.json();
             let order = null;
             if (body.order_id) order = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(body.order_id).first();
-            else if (body.lot_id) order = await env.DB.prepare("SELECT * FROM orders WHERE lot_id = ?").bind(body.lot_id).first();
+            else if (body.lot_id) order = await env.DB.prepare("SELECT o.* FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = ?").bind(body.lot_id).first();
             if (!order) return json({ error: "Order not found" }, 404);
             if (order.buyer_id !== userId) return json({ error: "Only the buyer can open a claim" }, 403);
             const reason = body.reason;
@@ -1425,7 +1649,7 @@ export default {
       const where = role === "buyer" ? "o.buyer_id = ?" : role === "seller" ? "o.seller_id = ?" : "(o.buyer_id = ? OR o.seller_id = ?)";
       const binds = role === "buyer" || role === "seller" ? [userId] : [userId, userId];
       const { results } = await env.DB.prepare(`${ORDER_SELECT} WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`).bind(...binds).all();
-      const withRev = await attachReviews(env, now, results, userId);
+      const withRev = await attachOrderItems(env, await attachReviews(env, now, results, userId));
       return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
@@ -1442,7 +1666,7 @@ export default {
           const action = m[2];
           if (!action) {
             if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-            const [one] = await attachReviews(env, now, [order], userId);
+            const [one] = await attachOrderItems(env, await attachReviews(env, now, [order], userId));
             return json({ order: withRole(one, userId) });
           }
           if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -1490,7 +1714,7 @@ export default {
             });
           }
           const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
-          const [one] = await attachReviews(env, now, [updated], userId);
+          const [one] = await attachOrderItems(env, await attachReviews(env, now, [updated], userId));
           return json({ order: withRole(one, userId) });
         } catch (e) {
           return json({ error: e.message }, 400);
@@ -1508,6 +1732,9 @@ export default {
             COALESCE(SUM(CASE WHEN status = 'confirmed' THEN amount END), 0) AS payout_completed,
             COALESCE(SUM(CASE WHEN status IN ('pending', 'shipped', 'delivered') THEN amount END), 0) AS payout_pending,
             COALESCE(SUM(CASE WHEN status != 'refunded' THEN fee END), 0) AS buyer_fees,
+            COALESCE(SUM(CASE WHEN status != 'refunded' THEN item_count END), 0) AS items_sold,
+            COALESCE(SUM(CASE WHEN status != 'refunded' THEN discount END), 0) AS bundle_discounts,
+            SUM(CASE WHEN status != 'refunded' AND item_count > 1 THEN 1 ELSE 0 END) AS bundle_orders,
             SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) AS refunded,
             SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS to_ship,
             SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) AS in_transit,
@@ -1525,7 +1752,7 @@ export default {
         env.DB.prepare(`SELECT l.id, l.title, l.image_keys, l.status, l.current_bid AS price, l.views,
             (SELECT COUNT(*) FROM bids b WHERE b.lot_id = l.id) AS bids,
             (SELECT COUNT(*) FROM offers o WHERE o.lot_id = l.id) AS offers,
-            (SELECT amount FROM orders o WHERE o.lot_id = l.id AND o.status != 'refunded') AS sold_amount
+            (SELECT oi.price FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.lot_id = l.id AND o.status != 'refunded') AS sold_amount
           FROM lots l WHERE l.seller_id = ?
           ORDER BY (l.views + 5 * (SELECT COUNT(*) FROM offers o WHERE o.lot_id = l.id) + 5 * (SELECT COUNT(*) FROM bids b WHERE b.lot_id = l.id) + CASE WHEN l.status = 'sold' THEN 100 ELSE 0 END) DESC, l.created_at DESC
           LIMIT 5`).bind(userId).all(),
@@ -1541,6 +1768,7 @@ export default {
       }
       return json({
         sales: ord.sales || 0, revenue: ord.revenue, refunded: ord.refunded || 0,
+        items_sold: ord.items_sold || 0, bundle_orders: ord.bundle_orders || 0, bundle_discounts: ord.bundle_discounts || 0,
         claims_to_respond: claimAgg.to_respond || 0, claims_active: claimAgg.active || 0,
         payout_completed: ord.payout_completed, payout_pending: ord.payout_pending, buyer_fees: ord.buyer_fees,
         balance: user?.balance || 0,
@@ -1579,6 +1807,7 @@ export default {
           const amount = Math.round(parseFloat(body.amount) * 100);
           if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter a valid counter-offer amount" }, 400);
           if (offer.lot_status !== "active") return json({ error: "Lot is no longer available" }, 409);
+          if (role === "buyer") { const away = await awayError(env, offer.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
           if (amount >= (offer.list_price || 0)) return json({ error: "Counter-offer must be below the listing price" }, 400);
           if (amount === offer.amount) return json({ error: "Counter-offer must be a different amount" }, 400);
           const round = Number(offer.round) || 1;
@@ -1682,6 +1911,7 @@ export default {
       if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
       if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
       if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
+      { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
       const itemPrice = lot.current_bid;
       const quote = checkoutQuote(lot, itemPrice);
       const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
@@ -1729,6 +1959,7 @@ export default {
         if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
         if (await blockedPair(env, userId, lot.seller_id)) return json({ error: BLOCK_MSG }, 403);
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
+        { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
         amount = lot.current_bid;
       } else {
         return json({ error: "lot_id or order_id is required" }, 400);
@@ -2038,6 +2269,102 @@ export default {
     }
 
 
+
+
+    // ---- Seller settings: bundle discounts + vacation mode ----
+    if (path === "/api/seller-settings" && (request.method === "GET" || request.method === "PUT" || request.method === "PATCH")) {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const shape = (u) => ({
+        bundle_tiers: bundleTiersOf(u),
+        bundle_shipping_cents: u.bundle_shipping_cents != null ? u.bundle_shipping_cents : null,
+        vacation_mode: Number(u.vacation_mode) === 1,
+        vacation_active: isAwayRow(u, now),
+        vacation_until: u.vacation_until || null,
+        vacation_message: u.vacation_message || "",
+        max_bundle_items: BUNDLE_MAX_ITEMS,
+      });
+      if (request.method === "GET") {
+        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message FROM users WHERE id = ?").bind(userId).first();
+        if (!u) return json({ error: "User not found" }, 404);
+        return json({ settings: shape(u) });
+      }
+      try {
+        const body = await request.json().catch(() => ({}));
+        const sets = [];
+        const binds = [];
+        if (Object.prototype.hasOwnProperty.call(body, "bundle_tiers")) {
+          const r = parseBundleTiers(body.bundle_tiers);
+          if (r.error) return json({ error: r.error }, 400);
+          sets.push("bundle_tiers = ?"); binds.push(r.tiers.length ? JSON.stringify(r.tiers) : null);
+        }
+        if (Object.prototype.hasOwnProperty.call(body, "bundle_shipping_cents") || Object.prototype.hasOwnProperty.call(body, "bundle_shipping")) {
+          const raw = Object.prototype.hasOwnProperty.call(body, "bundle_shipping_cents") ? body.bundle_shipping_cents : (body.bundle_shipping === "" || body.bundle_shipping == null ? null : Math.round(parseFloat(body.bundle_shipping) * 100));
+          if (raw == null || raw === "") { sets.push("bundle_shipping_cents = ?"); binds.push(null); }
+          else {
+            const n = parseInt(raw, 10);
+            if (!Number.isFinite(n) || n < 0 || n > 100000) return json({ error: "Enter a valid bundle shipping amount" }, 400);
+            sets.push("bundle_shipping_cents = ?"); binds.push(n);
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(body, "vacation_mode")) {
+          sets.push("vacation_mode = ?"); binds.push(body.vacation_mode ? 1 : 0);
+          if (!Object.prototype.hasOwnProperty.call(body, "vacation_until")) {
+            // turning off clears the return date; turning on drops a stale (past) one
+            if (!body.vacation_mode) { sets.push("vacation_until = ?"); binds.push(null); }
+            else { sets.push("vacation_until = CASE WHEN vacation_until > ? THEN vacation_until ELSE NULL END"); binds.push(now); }
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(body, "vacation_until")) {
+          if (body.vacation_until == null || body.vacation_until === "") { sets.push("vacation_until = ?"); binds.push(null); }
+          else {
+            const n = parseInt(body.vacation_until, 10);
+            if (!Number.isFinite(n) || n <= now) return json({ error: "The return date must be in the future" }, 400);
+            if (n > now + 366 * 86400) return json({ error: "The return date can be at most a year away" }, 400);
+            sets.push("vacation_until = ?"); binds.push(n);
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(body, "vacation_message")) {
+          sets.push("vacation_message = ?"); binds.push(String(body.vacation_message || "").trim().slice(0, 500) || null);
+        }
+        if (!sets.length) return json({ error: "No changes" }, 400);
+        await env.DB.prepare("UPDATE users SET " + sets.join(", ") + " WHERE id = ?").bind(...binds, userId).run();
+        const u = await env.DB.prepare("SELECT bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, vacation_message FROM users WHERE id = ?").bind(userId).first();
+        return json({ settings: shape(u) });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
+
+    // ---- Bundles ----
+    if ((path === "/api/bundles/quote" || path === "/api/bundles/checkout") && request.method === "POST") {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to shop a bundle" }, 401);
+        const body = await request.json().catch(() => ({}));
+        const q = await bundleQuote(env, now, userId, body);
+        if (q.error) return json({ error: q.error }, q.status || 400);
+        if (path === "/api/bundles/quote") {
+          const { results: addresses } = await env.DB.prepare("SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC").bind(userId).all();
+          return json({ ...q.quote, seller_id: q.seller.id, seller_name: q.seller.name, addresses, ledger: { method: "ledger", payable: false, note: "No real payment is collected. Stripe can be added at this step later." } });
+        }
+        const loaded = await loadAddress(env, userId, body);
+        if (loaded.error) return json({ error: loaded.error }, 400);
+        const made = await createBundleOrder(env, now, { lots: q.lots, seller: q.seller, buyerId: userId, quote: q.quote, address: loaded.address });
+        if (made.conflict) return json({ error: "One or more items just sold or changed price. Review your bundle and try again.", conflict: true }, 409);
+        if (body.save_address) await saveAddressForUser(env, userId, loaded.address, now, !!body.default_address);
+        const n = q.lots.length;
+        await notify(env, now, {
+          userId: q.seller.id, actorId: userId, type: "item_sold",
+          title: "Your bundle sold", body: `${n} items sold as a bundle for ${moneyText(q.quote.item_price)}${q.quote.discount ? ` (after a ${q.quote.discount_percent}% bundle discount)` : ""}. Ship them together.`,
+          link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `item_sold:${made.id}`,
+        });
+        for (const l of q.lots) await declineOtherPendingOffers(env, now, l.id, null, l.title);
+        return json({ status: "purchased", order_id: made.id, ...q.quote, address: loaded.address });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
 
     // ---- Notifications ----
     {

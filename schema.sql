@@ -46,3 +46,5 @@ CREATE INDEX idx_bids_lot ON bids(lot_id, created_at DESC);
 -- SHOW_DEMO Worker var hides demo sellers/listings/reviews site-wide when false
 -- Demo catalog: scripts/seed-listings.mjs (idempotent; no passwords in the repo)
 -- Browse: GET /api/lots filters + pagination; public GET /api/lots/:id and /api/sellers/:id; SPA routes + OG rewrite on the site Worker
+
+-- Feature 12 (bundles, order_items, vacation mode, multi-photo): see api/migrations/0013_bundles_gallery_vacation.sql and docs/BUNDLES.md
