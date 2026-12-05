@@ -68,8 +68,34 @@ Every HTML, asset, robots.txt and sitemap response includes:
 - 2FA / passkeys.
 - Moving session tokens from `localStorage` into `HttpOnly; Secure; SameSite` cookies (today an XSS can steal the bearer token; this needs CSRF protection and credentialed CORS).
 - Rate-limiting `POST /api/login` with a CAPTCHA after repeated failures.
-- Serving the API from `api.lot-ly.com` instead of `*.workers.dev`.
 - Requiring a verified email to create listings (documented as an option in `docs/EMAIL.md`).
 - A first-class change-email flow.
 - CSP `report-uri` / reporting.
 - Per-session "new login" emails.
+
+## Abuse and cost protection (LLB-2)
+Goal: outsiders cannot run up the bill, burn the Workers Paid allowances (10M Worker requests and 25B D1 rows read per month), or flood the site with spam.
+
+**One front door.** The API is served from `https://lot-ly.com/api/*`. The site Worker (`src/guard.js`) checks every API request and forwards it to the API Worker over a service binding (not billed as an extra request on Workers Paid). The zone's WAF and rate limits therefore see all traffic. The public `*.workers.dev` address of the API only serves image URLs, one-click unsubscribe links and the Stripe webhook that were already out in the world; everything else there returns 403.
+
+| Layer | What it does | Where |
+|---|---|---|
+| Probe 404 | `/.env`, `/wp-login.php`, `*.php`, `/.git/…` get a tiny 404 (no assets, no API, no D1) | `src/guard.js` |
+| Request shape | Allowed methods only; URL ≤ 4000 chars; empty or scanner user agents (sqlmap, nikto, …) get 403; JSON bodies ≤ 128 KB, uploads ≤ 9 MB, webhooks ≤ 512 KB (413, also enforced in the API; a body with no Content-Length is read through a bounded buffer) | `src/guard.js`, `api/src/abuse.js` |
+| Per-IP rate limits | Workers Rate Limiting binding (no database): reads 300/min, search 45/min, images 900/min, signup 4/min, login/reset/verify/unsubscribe 10/min, uploads 30/min, every other write (listings, messages, offers, bids, reports, support, claims) 45/min. 429 with `Retry-After`. Numbers live in `wrangler.toml`; counted per Cloudflare location; fails open if a binding is missing | `src/guard.js`, `wrangler.toml` |
+| Per-user limits | The D1 `rate_limits` table (table above) still limits each account, since a binding's limit is fixed per binding | `api/src/email.js` |
+| Turnstile | Free bot check on signup and forgot-password, checked before any password hashing. Active when both `TURNSTILE_SITE_KEY` (var) and `TURNSTILE_SECRET_KEY` (secret) are set; `/api/config` advertises the site key and the SPA renders the (usually invisible) widget. If Cloudflare's verify endpoint is down it fails open | `api/src/abuse.js`, `frontend/src/Turnstile.jsx` |
+| New-account caps | Under 7 days old or no completed sale: 10 active listings, 8 new chats/day, 10 offers/day (existing). New: **60 messages/day** and **15 new listings/day** for accounts under 7 days old. Content rules (payment apps, phone/email, links, prohibited items) are in `trust.js` | `api/src/trust.js` |
+| Cheap rejection | Junk bearer tokens never reach D1; image keys are shape-checked before R2; `q` ≤ 80 chars, `page` ≤ 200, `limit` ≤ 60 | `api/src/auth.js`, `api/src/index.js` |
+| No Worker for static files | `run_worker_first` skips `/assets/*`, icons, `sw.js` and `manifest.json` (static asset requests are free and unlimited); headers come from `frontend/public/_headers` | `wrangler.toml` |
+| Photos off the Worker | Uploaded photos are served from `https://img.lot-ly.com` (R2 custom domain, edge cached, no Worker). `/api/image/*` remains for old links. No on-the-fly resizing (it re-fetched the URL and Cloudflare Images bills unique transformations) | R2 domain, `frontend/src/lib.jsx` |
+| Slower polling | Signed-in background refresh is one request every 2 min (was 3 per minute); auction poll 20 s, 10 s in the last 5 min, 5 s in the last minute; chat 15 s; all pause while the tab is hidden | SPA |
+| Last-resort fallbacks | Stale snapshots (private R2 bucket `lot-ly-snapshots`) keep listings readable if D1 errors | `api/src/snapshot.js` |
+
+**What a Worker cannot do:** a request that the guard rejects is still a Worker invocation and counts toward the 10M. Only the zone (WAF custom rules, the one free rate-limiting rule, Bot Fight Mode, Cloudflare's own DDoS mitigation, which is not billed) stops traffic before it reaches a Worker. Those need dashboard settings: see `docs/EDGE-SETUP.md`.
+
+**Budget math** (10M requests/month is about 333k/day): a page view is 1 Worker request for the HTML plus about 4 for `/api/config` and the lot lists; static files and uploaded photos are free of Workers. 3,000 page views a day is roughly 0.5M requests a month. Each visible signed-in tab adds about 30 requests an hour; a tab open on an auction adds 180 an hour (20 s poll). D1 reads are about 1M a day at that traffic, versus 25B a month included.
+
+**Our own tooling.** `smoke` and `e2e` call `https://lot-ly.com/api` (same as a browser). From one IP they would trip the per-IP limits and Turnstile, so set `LOTLY_QA_KEY` (the value of the `QA_KEY` Worker secret on both Workers; the Worker bypasses only the per-IP limit and Turnstile when the `X-Lotly-QA` header matches). Keep the key in `/workspace/lot-ly-notes/.qa.env`, never in the repo.
+
+**Alerts** (Cloudflare Notifications to the owner's email): usage alerts at 50% and 80% of the included Worker requests, D1 rows read and rows written; budget alerts at $1, $3 and $10; HTTP DDoS attack detected.

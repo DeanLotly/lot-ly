@@ -16,7 +16,7 @@ You need Google Chrome or Chromium installed. Override the binary with `CHROME_P
 | Variable | Default | Purpose |
 |---|---|---|
 | `LOTLY_BASE` | `https://lot-ly.com` | Site origin (no trailing slash) |
-| `LOTLY_API` | `https://lot-ly-api.dean-holdings-fcc.workers.dev` | API origin |
+| `LOTLY_API` | `https://lot-ly.com` | API origin (same origin as the site; set `LOTLY_QA_KEY` to skip the per-IP limits) |
 | `CHROME_PATH` | `/usr/bin/google-chrome` | Chrome or Chromium executable |
 | `SHOT_DIR` | `./shots` | Where `npm run mobile` writes PNG screenshots and `audit.json` |
 | `LOTLY_TOKEN` | _(unset)_ | Optional session token so account, messages, sell, bundle and checkout screens are included |
