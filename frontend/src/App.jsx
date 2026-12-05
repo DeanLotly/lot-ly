@@ -6,6 +6,48 @@ function authHeaders(json) {
   if (json) h['Content-Type'] = 'application/json'
   return h
 }
+
+const sessionListeners = new Set()
+function getToken() {
+  return localStorage.getItem('lotly-token') || ''
+}
+function clearStoredSession() {
+  const had = !!localStorage.getItem('lotly-token')
+  localStorage.removeItem('lotly-token')
+  if (had) sessionListeners.forEach((fn) => { try { fn() } catch {} })
+  return had
+}
+async function apiFetch(path, opts = {}) {
+  const { json: asJson, auth = true, ...rest } = opts
+  const headers = { ...(rest.headers || {}) }
+  const token = auth ? getToken() : ''
+  if (auth) {
+    if (!headers.Authorization) headers.Authorization = 'Bearer ' + token
+    if (asJson && !headers['Content-Type']) headers['Content-Type'] = 'application/json'
+  } else if (asJson && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json'
+  }
+  const url = /^https?:\/\//i.test(path) ? path : API + path
+  const res = await fetch(url, { ...rest, headers })
+  if (res.status === 401 && token) {
+    let err = ''
+    try { const d = await res.clone().json(); err = d.error || d.message || '' } catch {}
+    const pathOnly = (url.startsWith(API) ? url.slice(API.length) : path).split('?')[0]
+    if (pathOnly === '/api/me' || /invalid session/i.test(String(err))) clearStoredSession()
+  }
+  return res
+}
+async function apiJson(path, opts) {
+  const res = await apiFetch(path, opts)
+  try { return await res.json() } catch { return { error: 'Bad response' } }
+}
+function navItemActive(item, routeName) {
+  if (item === 'Home') return routeName === 'home' || routeName === 'search'
+  if (item === 'Following') return routeName === 'following'
+  if (item === 'Watchlist') return routeName === 'watchlist'
+  if (item === 'Account') return routeName === 'account'
+  return false
+}
 function StarRating({ value, onChange, size = 18 }) {
   const current = Number(value) || 0
   return (
@@ -51,11 +93,11 @@ function lotImageList(keys) {
 
 const LIMIT = 24
 const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', type: '', sort: 'newest' }
-const ACCOUNT_SECTIONS = ['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'admin']
+const ACCOUNT_SECTIONS = ['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'notifications', 'admin']
 const ACCOUNT_LABELS = {
   overview: 'Overview', dashboard: 'Dashboard', orders: 'Orders', claims: 'Claims',
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites',
-  addresses: 'Addresses', admin: 'Admin',
+  addresses: 'Addresses', notifications: 'Notifications', admin: 'Admin',
 }
 function useLockBody(lock = true) {
   useEffect(() => {
@@ -268,7 +310,7 @@ function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRel
     const qs = new URLSearchParams({ limit: String(LIMIT) })
     if (append && cursor) qs.set('cursor', cursor)
     try {
-      const r = await fetch(API + '/api/sellers/' + encodeURIComponent(sellerId) + '?' + qs.toString(), { headers: authHeaders() })
+      const r = await apiFetch('/api/sellers/' + encodeURIComponent(sellerId) + '?' + qs.toString(), { headers: authHeaders() })
       const d = await r.json()
       if (d.error) { setError(d.error); setLoading(false); return }
       setSeller(d.seller)
@@ -288,8 +330,8 @@ function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRel
     setFollowBusy(true)
     try {
       const res = seller.following
-        ? await fetch(API + '/api/follows/' + encodeURIComponent(sellerId), { method: 'DELETE', headers: authHeaders() })
-        : await fetch(API + '/api/follows', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ seller_id: sellerId }) })
+        ? await apiFetch('/api/follows/' + encodeURIComponent(sellerId), { method: 'DELETE', headers: authHeaders() })
+        : await apiFetch('/api/follows', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ seller_id: sellerId }) })
       const d = await res.json()
       if (!d.error) setSeller(prev => prev ? { ...prev, following: !!d.following, follower_count: d.follower_count } : prev)
     } finally { setFollowBusy(false) }
@@ -763,7 +805,7 @@ function CheckoutModal({ lotId, orderId, onClose, onDone }) {
   const [saveAddress, setSaveAddress] = useState(true)
   const load = async () => {
     const qs = orderId ? ('order_id=' + encodeURIComponent(orderId)) : ('lot_id=' + encodeURIComponent(lotId))
-    const res = await fetch(API + '/api/checkout?' + qs, { headers: authHeaders() })
+    const res = await apiFetch('/api/checkout?' + qs, { headers: authHeaders() })
     const d = await res.json()
     if (d.error) { setError(d.error); return }
     setQuote(d)
@@ -781,7 +823,7 @@ function CheckoutModal({ lotId, orderId, onClose, onDone }) {
     else body.lot_id = lotId
     if (addressId) body.address_id = addressId
     else body.address = addr
-    const res = await fetch(API + '/api/checkout', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
+    const res = await apiFetch('/api/checkout', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
     const d = await res.json()
     setBusy(false)
     if (d.error) { setError(d.error); return }
@@ -844,7 +886,7 @@ function ReportModal({ target, onClose, onDone }) {
     const body = { reason, note, subject_type: target.type }
     if (target.type === 'listing') body.lot_id = target.lot.id
     else body.user_id = (target.user && target.user.id) || target.user_id
-    const res = await fetch(API + '/api/reports', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
+    const res = await apiFetch('/api/reports', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
     const d = await res.json()
     setBusy(false)
     if (d.error) { setError(d.error); return }
@@ -874,17 +916,17 @@ function AddressBook() {
   const [addresses, setAddresses] = useState([])
   const [form, setForm] = useState(emptyAddr())
   const [error, setError] = useState('')
-  const load = () => fetch(API + '/api/addresses', { headers: authHeaders() }).then(r => r.json()).then(d => setAddresses(d.addresses || [])).catch(() => {})
+  const load = () => apiFetch('/api/addresses', { headers: authHeaders() }).then(r => r.json()).then(d => setAddresses(d.addresses || [])).catch(() => {})
   useEffect(() => { load() }, [])
   const save = async () => {
     setError('')
-    const res = await fetch(API + '/api/addresses', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ ...form, is_default: addresses.length === 0 }) })
+    const res = await apiFetch('/api/addresses', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ ...form, is_default: addresses.length === 0 }) })
     const d = await res.json()
     if (d.error) { setError(d.error); return }
     setForm(emptyAddr()); load()
   }
-  const remove = async (id) => { await fetch(API + '/api/addresses/' + id, { method: 'DELETE', headers: authHeaders() }); load() }
-  const makeDefault = async (id) => { await fetch(API + '/api/addresses/' + id + '/default', { method: 'POST', headers: authHeaders(true), body: '{}' }); load() }
+  const remove = async (id) => { await apiFetch('/api/addresses/' + id, { method: 'DELETE', headers: authHeaders() }); load() }
+  const makeDefault = async (id) => { await apiFetch('/api/addresses/' + id + '/default', { method: 'POST', headers: authHeaders(true), body: '{}' }); load() }
   return (
     <div style={{ marginBottom: 16 }}>
       <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Saved addresses</div>
@@ -924,6 +966,111 @@ function timeAgo(ts) {
   return new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+const NOTIF_PREF_LABELS = {
+  offer_received: 'New offers',
+  offer_accepted: 'Offers accepted',
+  offer_declined: 'Offers declined',
+  offer_countered: 'Offers countered',
+  item_sold: 'Item sold',
+  order_shipped: 'Order shipped',
+  order_delivered: 'Order delivered',
+  order_confirmed: 'Order confirmed',
+  auction_won: 'Auction won',
+  auction_outbid: 'Outbid',
+  auction_ended: 'Auction ended',
+  new_message: 'New messages',
+  claim_opened: 'Claims opened',
+  claim_updated: 'Claim updates',
+  claim_resolved: 'Claims resolved',
+  review_received: 'Reviews received',
+  new_follower: 'New followers',
+  checkout_needed: 'Checkout needed',
+}
+
+function NotificationList({ items, loaded, onOpen, empty = 'No notifications yet' }) {
+  if (loaded && (!items || items.length === 0)) return <div style={{ color: '#888', fontSize: 14, padding: '8px 2px' }}>{empty}</div>
+  return (
+    <div>
+      {(items || []).map(n => (
+        <div key={n.id} onClick={() => onOpen && onOpen(n)} style={{ background: n.read_at ? '#fff' : '#f6f3ee', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontSize: 14, fontWeight: n.read_at ? 500 : 700 }}>{n.title}</div>
+            <div style={{ fontSize: 11, color: '#999', flexShrink: 0 }}>{timeAgo(n.created_at)}</div>
+          </div>
+          {n.body ? <div style={{ fontSize: 13, color: '#555', marginTop: 4, lineHeight: 1.4 }}>{n.body}</div> : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function NotificationBell({ unread, items, loaded, onToggle, open, onOpen, onSeeAll, onMarkAll }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) onToggle(false) }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [open, onToggle])
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button type="button" aria-label="Notifications" onClick={() => onToggle(!open)} style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: 20, cursor: 'pointer', padding: '4px 6px', position: 'relative', lineHeight: 1 }}>
+        🔔
+        {unread > 0 && <span style={{ position: 'absolute', top: -4, right: -4, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700, minWidth: 16, textAlign: 'center' }}>{unread > 99 ? '99+' : unread}</span>}
+      </button>
+      {open && (
+        <div style={{ position: 'absolute', right: 0, top: '100%', marginTop: 8, width: 340, maxWidth: 'calc(100vw - 24px)', background: '#fff', color: '#111', borderRadius: 14, border: '1px solid #e5e5e5', boxShadow: '0 12px 40px rgba(0,0,0,0.25)', zIndex: 80, overflow: 'hidden' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid #eee' }}>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Notifications</div>
+            {unread > 0 && <button type="button" onClick={onMarkAll} style={{ background: 'none', border: 'none', color: '#555', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>Mark all read</button>}
+          </div>
+          <div style={{ maxHeight: 360, overflowY: 'auto', padding: 10 }}>
+            <NotificationList items={items} loaded={loaded} onOpen={onOpen} empty="You're all caught up." />
+          </div>
+          <div onClick={onSeeAll} style={{ padding: '10px 14px', borderTop: '1px solid #eee', fontSize: 13, fontWeight: 600, textAlign: 'center', cursor: 'pointer' }}>See all</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function NotificationsPage({ items, loaded, hasMore, loadingMore, onOpen, onLoadMore, onMarkAll, unread }) {
+  const [prefs, setPrefs] = useState(null)
+  const [prefSaved, setPrefSaved] = useState('')
+  useEffect(() => {
+    if (!getToken()) return
+    apiJson('/api/notifications/prefs').then(d => { if (d.prefs) setPrefs(d.prefs) }).catch(() => {})
+  }, [])
+  const togglePref = async (type, on) => {
+    const next = { ...(prefs || {}), [type]: on }
+    setPrefs(next)
+    const d = await apiJson('/api/notifications/prefs', { method: 'PUT', json: true, body: JSON.stringify({ prefs: next }) })
+    if (d.prefs) setPrefs(d.prefs)
+    setPrefSaved('Saved')
+    setTimeout(() => setPrefSaved(''), 1200)
+  }
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>Notifications</div>
+        {unread > 0 && <button type="button" onClick={onMarkAll} style={{ background: '#fff', border: '1px solid #ddd', borderRadius: 10, padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Mark all read</button>}
+      </div>
+      <NotificationList items={items} loaded={loaded} onOpen={onOpen} />
+      {hasMore && <button type="button" onClick={onLoadMore} disabled={loadingMore} style={{ display: 'block', margin: '8px auto 16px', padding: '10px 18px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{loadingMore ? 'Loading…' : 'Load more'}</button>}
+      <div style={{ marginTop: 20, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 14 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>Notification types {prefSaved ? <span style={{ color: '#1b6b45', fontWeight: 500, fontSize: 12 }}>{prefSaved}</span> : null}</div>
+        <div style={{ fontSize: 12, color: '#888', marginBottom: 10 }}>Turn off types you don't want in the bell. On by default.</div>
+        {prefs && Object.keys(NOTIF_PREF_LABELS).map(t => (
+          <label key={t} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f2f2f2', fontSize: 13, cursor: 'pointer' }}>
+            <span>{NOTIF_PREF_LABELS[t]}</span>
+            <input type="checkbox" checked={prefs[t] !== false} onChange={e => togglePref(t, e.target.checked)} />
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function ConversationList({ convs, loaded, onOpen }) {
   if (loaded && convs.length === 0) return <div style={{ color: '#888', fontSize: 14, padding: '8px 2px' }}>No messages yet. Open a listing and tap "Message seller" to start a conversation.</div>
   return (
@@ -953,17 +1100,17 @@ function MessageThread({ convId, onBack, onChanged }) {
   const [sending, setSending] = useState(false)
   const endRef = useRef(null)
   const lastCount = useRef(0)
-  const base = API + '/api/conversations/' + encodeURIComponent(convId)
+  const base = '/api/conversations/' + encodeURIComponent(convId)
 
   const load = async () => {
     try {
-      const res = await fetch(base + '/messages', { headers: authHeaders() })
+      const res = await apiFetch(base + '/messages', { headers: authHeaders() })
       const d = await res.json()
       if (d.error) { setError(d.error); return }
       setError('')
       setData(d)
       if (d.messages.some(m => !m.mine && !m.read_at)) {
-        fetch(base + '/read', { method: 'POST', headers: authHeaders() }).then(() => onChanged && onChanged()).catch(() => {})
+        apiFetch(base + '/read', { method: 'POST', headers: authHeaders() }).then(() => onChanged && onChanged()).catch(() => {})
       }
     } catch { setError('Could not load messages') }
   }
@@ -988,7 +1135,7 @@ function MessageThread({ convId, onBack, onChanged }) {
     if (!body || sending) return
     setSending(true)
     try {
-      const res = await fetch(base + '/messages', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ body }) })
+      const res = await apiFetch(base + '/messages', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ body }) })
       const d = await res.json()
       if (d.error) setError(d.error)
       else {
@@ -1194,10 +1341,10 @@ function ClaimModal({ order, onClose, onDone }) {
       for (const file of files.slice(0, 5)) {
         const form = new FormData()
         form.append('file', file)
-        const up = await (await fetch(API + '/api/upload', { method: 'POST', headers: authHeaders(), body: form })).json()
+        const up = await (await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })).json()
         if (up.key) urls.push(`${API}/api/image/${up.key}`)
       }
-      const res = await fetch(API + '/api/claims', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: order.id, reason, description, photo_urls: urls }) })
+      const res = await apiFetch('/api/claims', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: order.id, reason, description, photo_urls: urls }) })
       const d = await res.json()
       if (d.error) setError(d.error)
       else onDone(d.claim)
@@ -1260,10 +1407,10 @@ function ClaimDetail({ claimId, onBack, onChanged, admin }) {
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
-  const base = API + '/api/claims/' + claimId
+  const base = '/api/claims/' + claimId
   const load = async () => {
     try {
-      const d = await (await fetch(base, { headers: authHeaders() })).json()
+      const d = await (await apiFetch(base, { headers: authHeaders() })).json()
       if (d.error) setError(d.error); else { setError(''); setData(d) }
     } catch { setError('Could not load claim') }
   }
@@ -1271,7 +1418,7 @@ function ClaimDetail({ claimId, onBack, onChanged, admin }) {
   const post = async (path, body) => {
     setBusy(true); setError('')
     try {
-      const d = await (await fetch(base + path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })).json()
+      const d = await (await apiFetch(base + path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })).json()
       if (d.error) setError(d.error)
     } catch { setError('Request failed') }
     setBusy(false)
@@ -1384,13 +1531,40 @@ export default function App() {
   const sentinelRef = useRef(null)
   const lotSeq = useRef(0)
   const route = parsePath(loc.split('?')[0] || '/', loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
-  const tab = route.name === 'watchlist' ? 'watchlist' : route.name === 'account' ? 'account' : route.name === 'seller' ? 'seller' : route.name === 'following' ? 'following' : 'home'
+  const tab = route.name === 'search' ? 'home' : route.name
   const accountSection = route.name === 'account' ? route.section : 'overview'
   const cat = (CATS.find(c => (c.slugs || [])[0] === filters.category) || {}).id || (filters.category ? filters.category : 'All')
   const [showCreate, setShowCreate] = useState(false)
   const [user, setUser] = useState(null)
   const [showAuth, setShowAuth] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [notifItems, setNotifItems] = useState([])
+  const [notifLoaded, setNotifLoaded] = useState(false)
+  const [notifHasMore, setNotifHasMore] = useState(false)
+  const [notifPage, setNotifPage] = useState(1)
+  const [notifLoadingMore, setNotifLoadingMore] = useState(false)
+  const [unreadNotifs, setUnreadNotifs] = useState(0)
   useLockBody(!!showAuth)
+  useEffect(() => {
+    const onClear = () => {
+      setUser(null)
+      setWatch([])
+      setWatchLots([])
+      setOrders([])
+      setOffers([])
+      setMyLots([])
+      setMyBids([])
+      setConvs([])
+      setStats(null)
+      setClaims([])
+      setUnreadTotal(0)
+      setUnreadNotifs(0)
+      setNotifItems([])
+      setNotifOpen(false)
+    }
+    sessionListeners.add(onClear)
+    return () => sessionListeners.delete(onClear)
+  }, [])
   const [authMode, setAuthMode] = useState('login')
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
@@ -1429,7 +1603,7 @@ export default function App() {
   }, [loc, route.name])
 
   useEffect(() => {
-    if (route.name === 'account' && !localStorage.getItem('lotly-token')) setShowAuth(true)
+    if (route.name === 'account' && !getToken()) setShowAuth(true)
   }, [route.name])
 
   useEffect(() => {
@@ -1470,7 +1644,7 @@ export default function App() {
     try { seen = JSON.parse(sessionStorage.getItem('lotly-viewed') || '[]') } catch {}
     if (seen.includes(selected.id)) return
     sessionStorage.setItem('lotly-viewed', JSON.stringify([...seen, selected.id]))
-    fetch(API + '/api/lots/' + selected.id + '/view', { method: 'POST', headers: authHeaders() }).catch(() => {})
+    apiFetch('/api/lots/' + selected.id + '/view', { method: 'POST', headers: authHeaders() }).catch(() => {})
   }, [selected && selected.id])
 
   useEffect(() => {
@@ -1478,24 +1652,57 @@ export default function App() {
   }, [accountSection, user && user.id])
 
   const loadConvs = () => {
-    if (!localStorage.getItem('lotly-token')) return
-    fetch(API + '/api/conversations', { headers: authHeaders() })
+    if (!getToken()) return
+    apiFetch('/api/conversations')
       .then(r => r.json()).then(d => { if (d.conversations) { setConvs(d.conversations); setUnreadTotal(d.unread_total || 0); setConvsLoaded(true) } }).catch(() => {})
+  }
+
+  const loadNotifs = (append = false) => {
+    if (!getToken()) return
+    const page = append ? notifPage + 1 : 1
+    if (append) setNotifLoadingMore(true)
+    apiJson('/api/notifications?limit=20&page=' + page).then(d => {
+      if (!d.notifications) return
+      setUnreadNotifs(d.unread_count || 0)
+      setNotifItems(prev => append ? [...prev, ...d.notifications] : d.notifications)
+      setNotifPage(page)
+      setNotifHasMore(!!d.has_more)
+      setNotifLoaded(true)
+    }).catch(() => {}).finally(() => setNotifLoadingMore(false))
+  }
+
+  const openNotification = async (n) => {
+    if (n && n.id && !n.read_at && getToken()) {
+      await apiFetch('/api/notifications/' + encodeURIComponent(n.id) + '/read', { method: 'POST', json: true, body: '{}' })
+      setNotifItems(prev => prev.map(x => x.id === n.id ? { ...x, read_at: x.read_at || Math.floor(Date.now() / 1000) } : x))
+      setUnreadNotifs(c => Math.max(0, c - 1))
+    }
+    setNotifOpen(false)
+    if (n && n.link) go(n.link)
+    else go('/account/notifications')
+  }
+
+  const markAllNotifs = async () => {
+    if (!getToken()) return
+    await apiFetch('/api/notifications/read-all', { method: 'POST', json: true, body: '{}' })
+    setNotifItems(prev => prev.map(x => ({ ...x, read_at: x.read_at || Math.floor(Date.now() / 1000) })))
+    setUnreadNotifs(0)
   }
 
   useEffect(() => {
     if (!user) return
     loadConvs()
     loadClaims()
+    loadNotifs()
     if (user.is_admin) loadAdminClaims()
-    const id = setInterval(() => { loadConvs(); loadClaims() }, 30000)
+    const id = setInterval(() => { loadConvs(); loadClaims(); loadNotifs() }, 30000)
     return () => clearInterval(id)
   }, [user && user.id])
 
   const loadOrders = () => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
-    fetch(API + '/api/orders', { headers: { Authorization: 'Bearer ' + token } })
+    apiFetch('/api/orders', { headers: { Authorization: 'Bearer ' + token } })
       .then(r => r.json()).then(d => setOrders(d.orders || [])).catch(() => {})
     loadStats()
   }
@@ -1503,16 +1710,16 @@ export default function App() {
   const loadStats = () => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
-    fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
+    apiFetch('/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
     // balance changes when a buyer confirms receipt, so refresh the user too
-    fetch(API + '/api/me', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
+    apiFetch('/api/me', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
     loadMyLots()
   }
 
   const loadMyLots = () => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
-    fetch(API + '/api/my-lots', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setMyLots(d.lots || [])).catch(() => {})
+    apiFetch('/api/my-lots', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setMyLots(d.lots || [])).catch(() => {})
   }
 
   const loadLots = async ({ append } = {}) => {
@@ -1540,7 +1747,7 @@ export default function App() {
     else if (append) qs.set('page', String(Math.floor(lots.length / LIMIT) + 1 || 2))
     else qs.set('page', '1')
     try {
-      const r = await fetch(API + '/api/lots?' + qs.toString(), { headers: authHeaders() })
+      const r = await apiFetch('/api/lots?' + qs.toString(), { headers: authHeaders() })
       const d = await r.json()
       if (seq !== lotSeq.current) return
       const next = d.lots || []
@@ -1563,7 +1770,7 @@ export default function App() {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
     try {
-      const res = await fetch(API + '/api/lots/' + lot.id + '/relist', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({}) })
+      const res = await apiFetch('/api/lots/' + lot.id + '/relist', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({}) })
       const data = await res.json()
       if (data.error) { setToast(data.error); setTimeout(() => setToast(''), 2500); return }
       setToast('Relisted')
@@ -1582,7 +1789,7 @@ export default function App() {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
     try {
-      const res = await fetch(API + '/api/orders/' + orderId + '/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body || {}) })
+      const res = await apiFetch('/api/orders/' + orderId + '/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body || {}) })
       const data = await res.json()
       setToast(data.error || ({ ship: 'Marked as shipped', deliver: 'Marked as delivered', confirm: 'Receipt confirmed' })[action])
     } catch {
@@ -1593,22 +1800,23 @@ export default function App() {
   }
 
   useEffect(() => {
-    const token = localStorage.getItem('lotly-token')
-    if (token) {
-      fetch(API + '/api/my-bids', { headers: { Authorization: 'Bearer ' + token } })
-        .then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
-      fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
-      loadMyLots()
+    let cancelled = false
+    const boot = async () => {
+      if (!getToken()) return
+      const res = await apiFetch('/api/me')
+      const d = await res.json().catch(() => ({}))
+      if (cancelled) return
+      if (!res.ok || !d.user) return
+      setUser(d.user)
+      migrateAndLoadFavorites()
       loadConvs()
       loadOrders()
-      fetch(API + '/api/offers', { headers: { Authorization: 'Bearer ' + token } })
-        .then(r => r.json()).then(d => setOffers(d.offers || [])).catch(() => {})
+      loadNotifs()
+      apiJson('/api/my-bids').then(b => { if (b.lots) setMyBids(b.lots) }).catch(() => {})
+      apiJson('/api/offers').then(o => { if (o.offers) setOffers(o.offers) }).catch(() => {})
     }
-    if (token) {
-      fetch(API + '/api/me', { headers: { Authorization: 'Bearer ' + token } })
-        .then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
-      migrateAndLoadFavorites(token)
-    }
+    boot()
+    return () => { cancelled = true }
   }, [])
 
   useEffect(() => {
@@ -1631,7 +1839,7 @@ export default function App() {
     setItemError('')
     const cached = lots.find(l => l.id === route.id) || myLots.find(l => l.id === route.id) || watchLots.find(l => l.id === route.id)
     if (cached) setSelected(cached)
-    fetch(API + '/api/lots/' + encodeURIComponent(route.id), { headers: authHeaders() })
+    apiFetch('/api/lots/' + encodeURIComponent(route.id), { headers: authHeaders() })
       .then(r => r.json())
       .then(d => {
         if (d.lot) setSelected(d.lot)
@@ -1652,8 +1860,8 @@ export default function App() {
 
   useEffect(() => {
     if (route.name !== 'watchlist' && route.name !== 'account') return
-    if (!localStorage.getItem('lotly-token')) { if (route.name === 'watchlist') setWatchLots([]); return }
-    fetch(API + '/api/favorites', { headers: authHeaders() }).then(r => r.json()).then(d => {
+    if (!getToken()) { if (route.name === 'watchlist') setWatchLots([]); return }
+    apiFetch('/api/favorites', { headers: authHeaders() }).then(r => r.json()).then(d => {
       const rows = d.lots || []
       setWatchLots(rows)
       setWatch(rows.map(l => l.id))
@@ -1675,7 +1883,7 @@ export default function App() {
     const body = authMode === 'login' 
       ? { email: authEmail, password: authPassword }
       : { email: authEmail, password: authPassword, name: authName }
-    const res = await fetch(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const res = await apiFetch(endpoint, { method: 'POST', auth: false, json: true, body: JSON.stringify(body) })
     const data = await res.json()
     if (data.error) { setAuthError(data.error); return }
     localStorage.setItem('lotly-token', data.token)
@@ -1686,10 +1894,13 @@ export default function App() {
   }
 
   const logout = () => {
-    localStorage.removeItem('lotly-token')
+    clearStoredSession()
     setUser(null)
     setWatch([])
     setWatchLots([])
+    setNotifOpen(false)
+    setUnreadNotifs(0)
+    setNotifItems([])
   }
 
   const migrateAndLoadFavorites = async (token) => {
@@ -1699,14 +1910,14 @@ export default function App() {
     try { local = JSON.parse(localStorage.getItem('lotly-watch') || '[]') } catch { local = [] }
     try {
       if (local.length) {
-        const d = await (await fetch(API + '/api/favorites/migrate', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ lot_ids: local }) })).json()
+        const d = await (await apiFetch('/api/favorites/migrate', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ lot_ids: local }) })).json()
         const rows = d.lots || []
         setWatchLots(rows)
         setWatch(rows.map(l => l.id))
         localStorage.removeItem('lotly-watch')
         return
       }
-      const d = await (await fetch(API + '/api/favorites', { headers: { Authorization: 'Bearer ' + t } })).json()
+      const d = await (await apiFetch('/api/favorites', { headers: { Authorization: 'Bearer ' + t } })).json()
       const rows = d.lots || []
       setWatchLots(rows)
       setWatch(rows.map(l => l.id))
@@ -1720,8 +1931,8 @@ export default function App() {
     setWatch(w => on ? w.filter(x => x !== id) : [...w, id])
     try {
       const res = on
-        ? await fetch(API + '/api/favorites/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() })
-        : await fetch(API + '/api/favorites', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: id }) })
+        ? await apiFetch('/api/favorites/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() })
+        : await apiFetch('/api/favorites', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: id }) })
       const d = await res.json()
       if (d.error) {
         setWatch(w => on ? [...w, id] : w.filter(x => x !== id))
@@ -1739,7 +1950,7 @@ export default function App() {
 
   const submitReview = async (orderId, rating, body) => {
     try {
-      const res = await fetch(API + '/api/reviews', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: orderId, rating, body }) })
+      const res = await apiFetch('/api/reviews', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: orderId, rating, body }) })
       const d = await res.json()
       if (!d.error) loadOrders()
       return d
@@ -1749,18 +1960,18 @@ export default function App() {
   }
 
   const openClaim = (order) => {
-    if (!localStorage.getItem('lotly-token')) { setShowAuth(true); return }
+    if (!getToken()) { setShowAuth(true); return }
     setClaimOrder(order)
   }
 
   const loadClaims = () => {
-    if (!localStorage.getItem('lotly-token')) return
-    fetch(API + '/api/claims', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.claims) { setClaims(d.claims); setClaimsLoaded(true) } }).catch(() => {})
+    if (!getToken()) return
+    apiFetch('/api/claims', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.claims) { setClaims(d.claims); setClaimsLoaded(true) } }).catch(() => {})
   }
 
   const loadAdminClaims = () => {
-    fetch(API + '/api/admin/claims', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.claims) setAdminClaims(d.claims) }).catch(() => {})
-    fetch(API + '/api/admin/reports?status=open', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.reports) setAdminReports(d.reports) }).catch(() => {})
+    apiFetch('/api/admin/claims', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.claims) setAdminClaims(d.claims) }).catch(() => {})
+    apiFetch('/api/admin/reports?status=open', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.reports) setAdminReports(d.reports) }).catch(() => {})
   }
 
   const claimsChanged = () => { loadClaims(); loadOrders(); if (user && user.is_admin) loadAdminClaims() }
@@ -1768,7 +1979,7 @@ export default function App() {
   const respondOffer = async (offerId, action) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
-    await fetch(API + '/api/offers/respond', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ offer_id: offerId, action }) })
+    await apiFetch('/api/offers/respond', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ offer_id: offerId, action }) })
     setToast(action === 'accepted' ? 'Offer accepted' : 'Offer declined')
     setTimeout(() => setToast(''), 2000)
     if (action === 'accepted') loadOrders()
@@ -1806,10 +2017,10 @@ export default function App() {
     if (!token) { setShowAuth(true); return }
     const id = seller.id || seller
     if (seller.blocked) {
-      await fetch(API + '/api/blocks/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() })
+      await apiFetch('/api/blocks/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() })
       setToast('Unblocked')
     } else {
-      const d = await (await fetch(API + '/api/blocks', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ user_id: id }) })).json()
+      const d = await (await apiFetch('/api/blocks', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ user_id: id }) })).json()
       setToast(d.error || 'Blocked. You won\u2019t see their listings, and you can\u2019t message, offer, or buy from each other.')
     }
     setTimeout(() => setToast(''), 2500)
@@ -1820,7 +2031,7 @@ export default function App() {
     if (!amount) return
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
-    const res = await fetch(API + '/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, amount }) })
+    const res = await apiFetch('/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, amount }) })
     const data = await res.json()
     setToast(data.error || 'Offer sent')
     setTimeout(() => setToast(''), 2000)
@@ -1831,12 +2042,12 @@ export default function App() {
     if (!amount) return
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
-    const res = await fetch(API + '/api/bids', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: lotId, amount }) })
+    const res = await apiFetch('/api/bids', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: lotId, amount }) })
     const data = await res.json()
     setToast(data.error || 'Bid placed')
     setTimeout(() => setToast(''), 2000)
     if (!data.error) {
-      fetch(API + '/api/lots/' + encodeURIComponent(lotId), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.lot) setSelected(d.lot) }).catch(() => {})
+      apiFetch('/api/lots/' + encodeURIComponent(lotId), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.lot) setSelected(d.lot) }).catch(() => {})
       loadLots({ append: false })
     }
   }
@@ -1857,6 +2068,7 @@ export default function App() {
           <div>
             {user ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <NotificationBell unread={unreadNotifs} items={notifItems} loaded={notifLoaded} open={notifOpen} onToggle={setNotifOpen} onOpen={openNotification} onSeeAll={() => { setNotifOpen(false); go('/account/notifications') }} onMarkAll={markAllNotifs} />
                 <span style={{ fontSize: 14, color: '#ccc' }}>{user.name || user.email}</span>
                 <button onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '6px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>Log out</button>
               </div>
@@ -1883,8 +2095,8 @@ export default function App() {
         {tab === 'account' && user && (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
-              {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', ...(user.is_admin ? ['admin'] : [])].map(s => (
-                <div key={s} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}</div>
+              {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', 'addresses', 'notifications', ...(user.is_admin ? ['admin'] : [])].map(s => (
+                <div key={s} onClick={() => go(s === 'messages' ? '/account/messages' : '/account/' + s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', whiteSpace: 'nowrap' }}>{ACCOUNT_LABELS[s] || s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && (adminClaims.length + adminReports.length) > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length + adminReports.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}{s === 'notifications' && unreadNotifs > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadNotifs}</span> : null}</div>
               ))}
             </div>
           </div>
@@ -2002,8 +2214,8 @@ export default function App() {
                     <div style={{ fontSize: 13, fontWeight: 600, textTransform: 'capitalize' }}>{r.subject_type}: {r.subject_label || r.subject_id}</div>
                     <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{r.reason} · reported by {r.reporter_name || 'a user'}{r.note ? ' — ' + r.note : ''}</div>
                     <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                      <button type="button" onClick={async () => { await fetch(API + '/api/admin/reports/' + r.id, { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ status: 'reviewed' }) }); loadAdminClaims() }} style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: '#111', color: '#fff', fontSize: 12 }}>Mark reviewed</button>
-                      <button type="button" onClick={async () => { await fetch(API + '/api/admin/reports/' + r.id, { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ status: 'dismissed' }) }); loadAdminClaims() }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Dismiss</button>
+                      <button type="button" onClick={async () => { await apiFetch('/api/admin/reports/' + r.id, { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ status: 'reviewed' }) }); loadAdminClaims() }} style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: '#111', color: '#fff', fontSize: 12 }}>Mark reviewed</button>
+                      <button type="button" onClick={async () => { await apiFetch('/api/admin/reports/' + r.id, { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ status: 'dismissed' }) }); loadAdminClaims() }} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Dismiss</button>
                     </div>
                   </div>
                 ))}
@@ -2084,6 +2296,9 @@ export default function App() {
             })()}
           </div>
         )}
+        {tab === 'account' && user && accountSection === 'notifications' && (
+          <NotificationsPage items={notifItems} loaded={notifLoaded} hasMore={notifHasMore} loadingMore={notifLoadingMore} onOpen={openNotification} onLoadMore={() => loadNotifs(true)} onMarkAll={markAllNotifs} unread={unreadNotifs} />
+        )}
         {tab === 'account' && !user && (
           <div style={{ textAlign: 'center', padding: 40, color: '#888' }}>
             <div style={{ marginBottom: 12 }}>Sign in to see your account</div>
@@ -2157,9 +2372,9 @@ export default function App() {
 
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
         {['Home', 'Following', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: (item !== 'Sell' && ((item === 'Home' && (route.name === 'home' || route.name === 'search')) || (item === 'Following' && tab === 'following') || (item === 'Watchlist' && tab === 'watchlist') || (item === 'Account' && tab === 'account'))) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
-            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && unreadTotal > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal}</span>}</div>
-            {item}
+          <div key={item} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: navItemActive(item, route.name) ? '#111' : '#aaa', fontWeight: navItemActive(item, route.name) ? 700 : 500, fontSize: 11, cursor: 'pointer' }} aria-current={navItemActive(item, route.name) ? 'page' : undefined}>
+            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && (unreadTotal + unreadNotifs) > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal + unreadNotifs}</span>}</div>
+            <span style={{ color: navItemActive(item, route.name) ? '#111' : '#aaa' }}>{item}</span>
           </div>
         ))}
       </div>
@@ -2203,14 +2418,14 @@ export default function App() {
         for (const file of images) {
           const form = new FormData()
           form.append('file', file)
-          const up = await fetch(API + '/api/upload', { method: 'POST', headers: authHeaders(), body: form })
+          const up = await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })
           const upData = await up.json()
           if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return }
           if (upData.key) keys.push(upData.key)
         }
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
         const shippingCents = shippingType === 'flat' && shippingCost ? Math.round(parseFloat(shippingCost) * 100) : 0
-        const created = await fetch(API + '/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ title, brand, description, category, condition, size, shipping, shipping_type: shippingType, shipping_cents: shippingCents, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents }) }).then(r => r.json())
+        const created = await apiFetch('/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ title, brand, description, category, condition, size, shipping, shipping_type: shippingType, shipping_cents: shippingCents, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents }) }).then(r => r.json())
         setShowCreate(false)
         setToast(created.error || 'Lot listed')
         setTimeout(() => setToast(''), 2000)
