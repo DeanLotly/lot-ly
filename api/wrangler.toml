@@ -15,3 +15,7 @@ bucket_name = "lot-ly-images"
 # Close expired auctions and auto-confirm delivered orders while the site is idle.
 [triggers]
 crons = ["*/10 * * * *"]
+
+# Set to false to hide all demo sellers, listings, and sample reviews site-wide.
+[vars]
+SHOW_DEMO = "true"
