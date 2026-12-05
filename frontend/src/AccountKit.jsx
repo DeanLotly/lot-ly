@@ -1,0 +1,1541 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  API, authHeaders, getToken, apiFetch, apiJson,
+  StarRating, RatingLabel, CATS, PLACEHOLDERS, lotImageSrc, lotImageList,
+  MAX_PHOTOS, parseTiers, tierPct, tierText, fmtAway, AwayNotice,
+  LIMIT, useMedia, useLockBody, LotGrid, LotCard,
+  DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr,
+  Countdown, PriceView, money, timeAgo, lotThumb, StatTile,
+  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS
+} from './lib.jsx'
+
+export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onCreate }) {
+  const [tab, setTab] = useState('active')
+  const groups = {
+    active: (lots || []).filter(l => l.status === 'active'),
+    drafts: (lots || []).filter(l => l.status === 'draft'),
+    sold: (lots || []).filter(l => l.status === 'sold'),
+    ended: (lots || []).filter(l => l.status === 'ended'),
+  }
+  const tabs = [
+    ['active', 'Active', groups.active.length],
+    ['drafts', 'Drafts', groups.drafts.length],
+    ['sold', 'Sold', groups.sold.length],
+    ['ended', 'Ended', groups.ended.length],
+  ]
+  const list = groups[tab] || []
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10 }}>
+        <div style={{ fontSize: 18, fontWeight: 700 }}>My listings</div>
+        {onCreate && <button type="button" onClick={onCreate} style={{ padding: '8px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>List an item</button>}
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 14, overflowX: 'auto' }}>
+        {tabs.map(([id, label, n]) => (
+          <button key={id} type="button" onClick={() => setTab(id)} style={{ padding: '8px 12px', borderRadius: 16, border: '1px solid #eee', background: tab === id ? '#111' : '#fff', color: tab === id ? '#fff' : '#333', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{label} {n}</button>
+        ))}
+      </div>
+      {!list.length && <div style={{ padding: 28, textAlign: 'center', color: '#888', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>}
+      {list.map(lot => (
+        <div key={lot.id} style={{ display: 'flex', gap: 12, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, border: '1px solid #eee', minWidth: 0 }}>
+          <img src={lotThumb(lot.image_keys)} alt="" onClick={() => onOpen(lot)} style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 8, background: '#f0ebe6', cursor: 'pointer', flexShrink: 0 }} loading="lazy" decoding="async" />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div onClick={() => onOpen(lot)} style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
+            <div style={{ fontSize: 13, color: '#555', margin: '2px 0 6px' }}>{money(lot.current_bid)} · {lot.listing_type === 'fixed' ? 'Fixed' : 'Auction'}{lot.closed_reason === 'sold_elsewhere' ? ' · sold elsewhere' : ''}</div>
+            <div style={{ fontSize: 12, color: '#888' }}>{lot.views || 0} views · {lot.favorite_count || 0} watching{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {lot.can_edit && onEdit && <button type="button" onClick={() => onEdit(lot)} style={miniBtn}>Edit</button>}
+              {lot.can_publish && onPublish && <button type="button" onClick={() => onPublish(lot)} style={miniBtnDark}>Publish</button>}
+              {onDuplicate && <button type="button" onClick={() => onDuplicate(lot)} style={miniBtn}>Sell similar</button>}
+              {lot.can_sold_elsewhere && onSoldElsewhere && <button type="button" onClick={() => onSoldElsewhere(lot)} style={miniBtn}>Sold elsewhere</button>}
+              {lot.can_delete && onDelete && <button type="button" onClick={() => onDelete(lot)} style={{ ...miniBtn, color: '#a11' }}>Delete</button>}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function PhotoManager({ photos, setPhotos }) {
+  const [msg, setMsg] = useState('')
+  const add = (e) => {
+    const files = [...e.target.files]
+    e.target.value = ''
+    const room = MAX_PHOTOS - photos.length
+    if (files.length > room) setMsg(`Up to ${MAX_PHOTOS} photos. ${room > 0 ? `Added the first ${room}.` : 'Remove one to add another.'}`)
+    else setMsg('')
+    const add = files.slice(0, Math.max(room, 0)).map(f => ({ id: 'n' + Math.random().toString(36).slice(2), file: f, url: URL.createObjectURL(f) }))
+    if (add.length) setPhotos([...photos, ...add])
+  }
+  const move = (i, d) => {
+    const j = i + d
+    if (j < 0 || j >= photos.length) return
+    const a = [...photos]
+    ;[a[i], a[j]] = [a[j], a[i]]
+    setPhotos(a)
+  }
+  const cover = (i) => { if (i === 0) return; const a = [...photos]; const [x] = a.splice(i, 1); a.unshift(x); setPhotos(a) }
+  const remove = (i) => setPhotos(photos.filter((_, k) => k !== i))
+  const mini = { flex: 1, border: '1px solid #ddd', background: '#fff', borderRadius: 6, fontSize: 12, padding: '3px 0', cursor: 'pointer' }
+  return (
+    <div>
+      <label style={{ display: 'block', padding: '14px 16px', border: '1px dashed #ccc', borderRadius: 12, textAlign: 'center', cursor: photos.length >= MAX_PHOTOS ? 'default' : 'pointer', fontSize: 14, color: '#666', opacity: photos.length >= MAX_PHOTOS ? 0.5 : 1 }}>
+        {photos.length ? `${photos.length}/${MAX_PHOTOS} photos · add more` : `Add photos (up to ${MAX_PHOTOS})`}
+        <input type="file" accept="image/*" multiple disabled={photos.length >= MAX_PHOTOS} onChange={add} style={{ display: 'none' }} />
+      </label>
+      {msg && <div style={{ fontSize: 12, color: '#c00', marginTop: 6 }}>{msg}</div>}
+      {photos.length > 0 && (
+        <>
+          <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>First photo is the cover. Use the arrows to reorder.</div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, overflowX: 'auto', paddingBottom: 4 }}>
+            {photos.map((p, i) => (
+              <div key={p.id} style={{ width: 76, flexShrink: 0 }}>
+                <div style={{ position: 'relative' }}>
+                  <img src={p.url} alt={`Photo ${i + 1}`} style={{ width: 76, height: 76, objectFit: 'cover', borderRadius: 8, border: i === 0 ? '2px solid #111' : '2px solid transparent', boxSizing: 'border-box' }} />
+                  {i === 0 && <div style={{ position: 'absolute', left: 4, bottom: 4, background: '#111', color: '#fff', fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 8 }}>Cover</div>}
+                  <button type="button" onClick={() => remove(i)} aria-label="Remove photo" style={{ position: 'absolute', top: 3, right: 3, width: 20, height: 20, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: 1, cursor: 'pointer' }}>×</button>
+                </div>
+                <div style={{ display: 'flex', gap: 3, marginTop: 4 }}>
+                  <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move left" style={{ ...mini, opacity: i === 0 ? 0.35 : 1 }}>‹</button>
+                  <button type="button" disabled={i === 0} onClick={() => cover(i)} aria-label="Set as cover" style={{ ...mini, opacity: i === 0 ? 0.35 : 1 }}>★</button>
+                  <button type="button" disabled={i === photos.length - 1} onClick={() => move(i, 1)} aria-label="Move right" style={{ ...mini, opacity: i === photos.length - 1 ? 0.35 : 1 }}>›</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+export function CreateModal({ onClose, onCreate, lot }) {
+  useLockBody()
+  const editing = !!lot
+  const [title, setTitle] = useState(lot ? (lot.title || '') : '')
+  const [brand, setBrand] = useState(lot ? (lot.brand || '') : '')
+  const [bid, setBid] = useState(lot ? String(((lot.current_bid || 0) / 100)) : '10')
+  const [hours, setHours] = useState('24')
+  const [listingType, setListingType] = useState(lot ? (lot.listing_type || 'auction') : 'auction')
+  const [reserve, setReserve] = useState('')
+  const [description, setDescription] = useState(lot ? (lot.description || '') : '')
+  const [category, setCategory] = useState(lot ? (lot.category || 'home') : 'home')
+  const [condition, setCondition] = useState(lot ? (lot.condition || 'good') : 'good')
+  const [size, setSize] = useState(lot ? (lot.size || '') : '')
+  const [shipping, setShipping] = useState(lot ? (lot.shipping || '') : '')
+  const [shippingType, setShippingType] = useState(lot ? (lot.shipping_type || 'free') : 'free')
+  const [shippingCost, setShippingCost] = useState(lot && lot.shipping_cents ? String(lot.shipping_cents / 100) : '')
+  const [pickupCity, setPickupCity] = useState(lot ? (lot.pickup_city || '') : '')
+  const [handlingDays, setHandlingDays] = useState(lot && lot.handling_days ? String(lot.handling_days) : '')
+  const [returnPolicy, setReturnPolicy] = useState(lot ? (lot.return_policy || 'none') : 'none')
+  const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
+  const [photos, setPhotos] = useState(() => lot ? lotImageList(lot.image_keys).map((k, i) => ({ id: 'k' + i + k, key: k, url: lotImageSrc(k) })) : [])
+  const [uploading, setUploading] = useState(false)
+  const submit = async (e, opts = {}) => {
+    if (e && e.preventDefault) e.preventDefault()
+    setUploading(true)
+    await onCreate({ title, brand, bid, hours, photos, listingType, description, category, condition, size, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    setUploading(false)
+  }
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
+      <form onSubmit={submit} onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'auto', padding: '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+          <div style={{ fontSize: 20, fontWeight: 700 }}>{editing ? (lot.status === 'draft' ? 'Edit draft' : 'Edit listing') : 'List a lot'}</div>
+          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
+        </div>
+        <div style={{ display: 'grid', gap: 12 }}>
+          <input placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <textarea placeholder="Description (measurements, flaws, what's included)" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
+          <input placeholder="Size / measurements (optional)" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <div style={{ display: 'flex', gap: 10 }}>
+            <select value={shippingType} onChange={e => setShippingType(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="free">Free shipping</option>
+              <option value="flat">Flat-rate shipping</option>
+              <option value="pickup">Local pickup</option>
+            </select>
+            {shippingType === 'flat' && <input placeholder="Shipping $" value={shippingCost} onChange={e => setShippingCost(e.target.value)} type="number" step="0.01" min="0" style={{ width: 120, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />}
+            {shippingType === 'pickup' && <input placeholder="Pickup city" value={pickupCity} onChange={e => setPickupCity(e.target.value)} required style={{ width: 160, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />}
+          </div>
+          <input placeholder="Shipping notes (optional)" value={shipping} onChange={e => setShipping(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          {shippingType !== 'pickup' && (
+            <select value={handlingDays} onChange={e => setHandlingDays(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="">Handling time (optional)</option>
+              <option value="1">Ships in 1 business day</option>
+              <option value="2">Ships in 2 business days</option>
+              <option value="3">Ships in 3 business days</option>
+              <option value="4">Ships in 4 business days</option>
+              <option value="5">Ships in 5 business days</option>
+            </select>
+          )}
+          <select value={returnPolicy} onChange={e => setReturnPolicy(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+            <option value="none">No returns</option>
+            <option value="14">14-day returns</option>
+            <option value="30">30-day returns</option>
+          </select>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <select value={category} onChange={e => setCategory(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+            <select value={condition} onChange={e => setCondition(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="new">New</option>
+              <option value="like-new">Like new</option>
+              <option value="good">Good</option>
+              <option value="fair">Fair</option>
+            </select>
+          </div>
+          <PhotoManager photos={photos} setPhotos={setPhotos} />
+          {(!editing || (lot && lot.status === 'draft')) && (
+          <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
+            <button type="button" onClick={() => setListingType('auction')} style={{ flex: 1, padding: '12px', border: listingType === 'auction' ? '2px solid #111' : '1px solid #e5e5e5', borderRadius: 10, background: listingType === 'auction' ? '#111' : '#fff', color: listingType === 'auction' ? '#fff' : '#111', fontSize: 13, fontWeight: 600 }}>Auction</button>
+            <button type="button" onClick={() => setListingType('fixed')} style={{ flex: 1, padding: '12px', border: listingType === 'fixed' ? '2px solid #111' : '1px solid #e5e5e5', borderRadius: 10, background: listingType === 'fixed' ? '#111' : '#fff', color: listingType === 'fixed' ? '#fff' : '#111', fontSize: 13, fontWeight: 600 }}>Fixed price</button>
+          </div>
+          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <input type="number" step="0.01" placeholder={listingType === 'fixed' ? 'Price' : 'Starting bid'} value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+            {listingType === 'auction' && (
+              <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+                <option value="1">1h</option>
+                <option value="24">24h</option>
+                <option value="72">3d</option>
+                <option value="168">7d</option>
+              </select>
+            )}
+          </div>
+          {listingType === 'auction' && !editing && (
+            <input type="number" step="0.01" placeholder="Reserve (optional)" value={reserve} onChange={e => setReserve(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          )}
+          {listingType === 'fixed' && (
+            <input type="number" step="0.01" min="0" placeholder="Minimum offer (optional)" value={minOffer} onChange={e => setMinOffer(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          )}
+          {(!editing || (lot && lot.status === 'draft')) && (
+            <button type="button" disabled={uploading} onClick={() => submit(null, { draft: true })} style={{ padding: '16px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
+              {uploading ? 'Saving...' : 'Save draft'}
+            </button>
+          )}
+          <button type="submit" disabled={uploading} style={{ padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
+            {uploading ? 'Uploading...' : (editing ? ((lot && lot.status === 'draft') ? 'Publish' : 'Save changes') : 'List lot')}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+export const ORDER_STEPS = [
+  { key: 'pending', label: 'Order placed', at: 'created_at' },
+  { key: 'shipped', label: 'Shipped', at: 'shipped_at' },
+  { key: 'delivered', label: 'Delivered', at: 'delivered_at' },
+  { key: 'confirmed', label: 'Receipt confirmed', at: 'confirmed_at' },
+]
+
+export function fmtDate(ts) {
+  if (!ts) return ''
+  return new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+
+export function ReturnsPage() {
+  const [items, setItems] = useState(null)
+  const [err, setErr] = useState('')
+  const load = () => apiFetch('/api/returns', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.error) setErr(d.error); else setItems(d.returns || []) }).catch(() => setErr('Could not load returns'))
+  useEffect(() => { load() }, [])
+  if (err) return <div style={{ color: '#c00', fontSize: 14 }}>{err}</div>
+  if (!items) return <div style={{ color: '#888', fontSize: 14 }}>Loading returns…</div>
+  if (!items.length) return <div style={{ color: '#888', fontSize: 14 }}>No return requests yet.</div>
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Returns</div>
+      {items.map(r => (
+        <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>{r.title || 'Item'}</div>
+            <div style={{ fontSize: 12, color: '#666' }}>{r.role} · {r.status}</div>
+          </div>
+          <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{r.reason ? r.reason.replace(/_/g, ' ') : ''}{r.tracking_number ? ' · tracking ' + r.tracking_number : ''}</div>
+          {r.tracking_url ? <div style={{ marginTop: 4 }}><a href={r.tracking_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: '#1557c0' }}>Track return</a></div> : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) {
+  const [view, setView] = useState('stats')
+  const [stats, setStats] = useState(null)
+  const [qUser, setQUser] = useState('')
+  const [qLot, setQLot] = useState('')
+  const [users, setUsers] = useState([])
+  const [listings, setListings] = useState([])
+  const [rets, setRets] = useState([])
+  const [msg, setMsg] = useState('')
+  const loadStats = () => apiFetch('/api/admin/stats', { headers: authHeaders() }).then(r => r.json()).then(d => { if (!d.error) setStats(d) })
+  const loadReturns = () => apiFetch('/api/admin/returns?status=escalated', { headers: authHeaders() }).then(r => r.json()).then(d => setRets(d.returns || []))
+  useEffect(() => { loadStats(); loadReturns() }, [])
+  const searchUsers = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/users?q=' + encodeURIComponent(qUser), { headers: authHeaders() })).json(); setUsers(d.users || []) }
+  const searchLots = async (e) => { e && e.preventDefault(); const d = await (await apiFetch('/api/admin/listings?q=' + encodeURIComponent(qLot), { headers: authHeaders() })).json(); setListings(d.listings || []) }
+  const act = async (path, body) => {
+    const d = await (await apiFetch(path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body || {}) })).json()
+    if (d.error) { setMsg(d.error); return }
+    setMsg('Saved')
+    loadStats(); loadReturns(); onReloadReports && onReloadReports()
+    if (users.length) searchUsers()
+    if (listings.length) searchLots()
+  }
+  const tab = (id, label, n) => (
+    <div key={id} onClick={() => setView(id)} style={{ padding: '8px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: view === id ? '#111' : '#fff', color: view === id ? '#fff' : '#333', border: '1px solid #eee' }}>{label}{n ? ` (${n})` : ''}</div>
+  )
+  const moneyish = (c) => '$' + ((c || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Admin</div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        {tab('stats', 'Stats')}
+        {tab('claims', 'Claims', claims && claims.length)}
+        {tab('reports', 'Reports', reports && reports.length)}
+        {tab('returns', 'Returns', rets.length)}
+        {tab('users', 'Users')}
+        {tab('listings', 'Listings')}
+      </div>
+      {msg && <div style={{ fontSize: 13, color: '#1b6b45', marginBottom: 8 }}>{msg}</div>}
+      {view === 'stats' && stats && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
+          {[['Users', stats.users], ['Suspended', stats.users_suspended], ['Active listings', stats.listings_active], ['Orders', stats.orders], ['GMV', moneyish(stats.gmv)], ['Completed GMV', moneyish(stats.gmv_completed)], ['Open claims', stats.claims_open], ['Escalated claims', stats.claims_escalated], ['Escalated returns', stats.returns_escalated], ['Open reports', stats.reports_open]].map(([k, v]) => (
+            <div key={k} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
+              <div style={{ fontSize: 11, color: '#888' }}>{k}</div>
+              <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>{v}</div>
+            </div>
+          ))}
+          <div style={{ gridColumn: '1 / -1', background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Orders by status</div>
+            {Object.entries(stats.orders_by_status || {}).map(([st, row]) => (
+              <div key={st} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}><span>{st}</span><span>{row.count} · {moneyish(row.amount)}</span></div>
+            ))}
+          </div>
+        </div>
+      )}
+      {view === 'claims' && (claims && claims.length ? <ClaimList claims={claims} loaded onOpen={onOpenClaim} /> : <div style={{ color: '#888', fontSize: 14 }}>No escalated claims</div>)}
+      {view === 'reports' && (
+        <div>
+          {(!reports || !reports.length) && <div style={{ color: '#888', fontSize: 14 }}>No open reports</div>}
+          {(reports || []).map(r => (
+            <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>{r.subject_label || r.subject_type} · {r.reason || r.status}</div>
+              <div style={{ fontSize: 12, color: '#666', margin: '4px 0 8px' }}>{r.details || r.body || ''}{r.reporter_name ? ' — ' + r.reporter_name : ''}</div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" onClick={() => act('/api/admin/reports/' + r.id, { status: 'reviewed' })} style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: '#111', color: '#fff', fontSize: 12 }}>Mark reviewed</button>
+                <button type="button" onClick={() => act('/api/admin/reports/' + r.id, { status: 'dismissed' })} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Dismiss</button>
+                {r.subject_type === 'listing' && r.subject_id ? <button type="button" onClick={() => act('/api/admin/listings/' + r.subject_id + '/hide', {})} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Hide listing</button> : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {view === 'returns' && (
+        <div>
+          {!rets.length && <div style={{ color: '#888', fontSize: 14 }}>No escalated returns</div>}
+          {rets.map(r => (
+            <div key={r.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{r.title || 'Return'} · {r.status}</div>
+              <div style={{ fontSize: 12, color: '#666', margin: '4px 0 8px' }}>{r.buyer_name} → {r.seller_name} · {r.reason && r.reason.replace(/_/g, ' ')}{r.decline_reason ? ' · declined: ' + r.decline_reason : ''}</div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" onClick={() => { if (window.confirm('Refund this order to the buyer?')) act('/api/admin/returns/' + r.id + '/refund', { action: 'refund' }) }} style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: '#111', color: '#fff', fontSize: 12 }}>Resolve: refund</button>
+                <button type="button" onClick={() => act('/api/admin/returns/' + r.id + '/dismiss', { action: 'dismiss' })} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Dismiss</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {view === 'users' && (
+        <div>
+          <form onSubmit={searchUsers} style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <input value={qUser} onChange={e => setQUser(e.target.value)} placeholder="Search name, email or username" style={{ flex: 1, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10 }} />
+            <button type="submit" style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontWeight: 600 }}>Search</button>
+          </form>
+          {users.map(u => (
+            <div key={u.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+              <div style={{ fontWeight: 600 }}>{u.name || u.username || u.email} {u.is_demo ? '· demo' : ''}{u.is_admin ? ' · admin' : ''}</div>
+              <div style={{ fontSize: 12, color: '#666' }}>{u.email} · id {u.id.slice(0, 8)}{u.suspended_at ? ' · SUSPENDED: ' + (u.suspend_reason || '') : ''}</div>
+              {!u.is_admin && !u.suspended_at && <button type="button" onClick={() => { const reason = window.prompt('Reason for suspension?'); if (!reason) return; act('/api/admin/users/' + u.id + '/suspend', { reason }) }} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Suspend</button>}
+              {u.suspended_at && !u.is_admin && <button type="button" onClick={() => act('/api/admin/users/' + u.id + '/unsuspend', { action: 'unsuspend' })} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Unsuspend</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      {view === 'listings' && (
+        <div>
+          <form onSubmit={searchLots} style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <input value={qLot} onChange={e => setQLot(e.target.value)} placeholder="Search title, brand or id" style={{ flex: 1, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10 }} />
+            <button type="submit" style={{ padding: '10px 14px', borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontWeight: 600 }}>Search</button>
+          </form>
+          {listings.map(l => (
+            <div key={l.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+              <div style={{ fontWeight: 600 }}>{l.title} · {l.status}</div>
+              <div style={{ fontSize: 12, color: '#666' }}>{l.brand || '—'} · {l.seller_name || l.seller_email} · {l.id.slice(0, 8)}</div>
+              {l.status !== 'hidden' && l.status !== 'deleted' && <button type="button" onClick={() => { if (window.confirm('Hide this listing from the shop?')) act('/api/admin/listings/' + l.id + '/hide', {}) }} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Hide listing</button>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export const RETURN_REASON_OPTS = [
+  ['changed_mind', 'Changed my mind'],
+  ['doesnt_fit', "Doesn't fit"],
+  ['not_as_described', 'Not as described'],
+  ['damaged', 'Damaged'],
+  ['other', 'Other'],
+]
+
+export function ReturnPanel({ order, isSeller, onReload }) {
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('changed_mind')
+  const [note, setNote] = useState('')
+  const [tracking, setTracking] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  if (!order) return null
+  const retId = order.return_id
+  const st = order.return_status
+  const call = async (path, body) => {
+    setBusy(true); setMsg('')
+    const res = await apiFetch(path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body || {}) })
+    const d = await res.json()
+    setBusy(false)
+    if (d.error) { setMsg(d.error); return }
+    setOpen(false)
+    onReload && onReload()
+  }
+  const box = { marginTop: 10, padding: 10, background: '#f7f5f1', borderRadius: 10, fontSize: 12, color: '#333' }
+  const btn = { padding: '8px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }
+  if (!retId && !order.can_return) {
+    if (!isSeller && order.return_policy && order.return_policy !== 'none' && (order.status === 'delivered' || order.status === 'picked_up' || order.status === 'confirmed') && order.return_deadline && order.return_deadline < Date.now()/1000)
+      return <div style={{ ...box, color: '#888' }}>The {order.return_window_days}-day return window has closed.</div>
+    return null
+  }
+  if (!retId && order.can_return && !isSeller) {
+    return (
+      <div style={box}>
+        {!open ? <button type="button" onClick={() => setOpen(true)} style={btn}>Request a return</button> : (
+          <div>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>Request a return ({returnPolicyLabel(order.return_policy)})</div>
+            <select value={reason} onChange={e => setReason(e.target.value)} style={{ width: '100%', padding: 8, borderRadius: 8, border: '1px solid #ddd', marginBottom: 6 }}>
+              {RETURN_REASON_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            {msg && <div style={{ color: '#c00', marginBottom: 6 }}>{msg}</div>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" disabled={busy} onClick={() => call('/api/returns', { order_id: order.id, reason })} style={{ ...btn, background: '#111', color: '#fff', borderColor: '#111' }}>{busy ? 'Sending…' : 'Submit request'}</button>
+              <button type="button" onClick={() => setOpen(false)} style={btn}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+  if (!retId) return null
+  const label = { requested: 'Return requested', accepted: 'Return accepted — ship it back', declined: 'Return declined', shipped: 'Return in transit', received: 'Return received', refunded: 'Refunded', escalated: 'Escalated to a claim' }[st] || st
+  return (
+    <div style={box}>
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>{label}</div>
+      {order.return_reason ? <div style={{ color: '#666', marginBottom: 6 }}>Reason: {(RETURN_REASON_OPTS.find(x => x[0] === order.return_reason) || [0, order.return_reason])[1]}</div> : null}
+      {order.return_decline_reason ? <div style={{ color: '#666', marginBottom: 6 }}>Seller: {order.return_decline_reason}</div> : null}
+      {order.return_tracking_number ? <div style={{ marginBottom: 6 }}>Return tracking: {order.return_carrier || ''} {order.return_tracking_number}{order.return_tracking_url ? <> · <a href={order.return_tracking_url} target="_blank" rel="noopener noreferrer" style={{ color: '#1557c0' }}>Track</a></> : null}</div> : null}
+      {msg && <div style={{ color: '#c00', marginBottom: 6 }}>{msg}</div>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {isSeller && st === 'requested' && (
+          <>
+            <button type="button" disabled={busy} onClick={() => call('/api/returns/' + order.return_id + '/action', { action: 'accept' })} style={{ ...btn, background: '#111', color: '#fff', borderColor: '#111' }}>Accept return</button>
+            <button type="button" disabled={busy} onClick={() => { const why = window.prompt('Optional note for the buyer:'); if (why === null) return; call('/api/returns/' + order.return_id + '/action', { action: 'decline', reason: why }) }} style={btn}>Decline</button>
+          </>
+        )}
+        {!isSeller && st === 'accepted' && (
+          <>
+            <input placeholder="Return tracking number" value={tracking} onChange={e => setTracking(e.target.value)} style={{ flex: 1, minWidth: 140, padding: 8, borderRadius: 8, border: '1px solid #ddd' }} />
+            <button type="button" disabled={busy} onClick={() => call('/api/returns/' + order.return_id + '/action', { action: 'ship', tracking_number: tracking, carrier: detectCarrier(tracking) })} style={{ ...btn, background: '#111', color: '#fff', borderColor: '#111' }}>Add tracking</button>
+          </>
+        )}
+        {isSeller && (st === 'shipped' || st === 'accepted') && (
+          <button type="button" disabled={busy} onClick={() => { if (!window.confirm('Confirm you received the returned item? This refunds the buyer.')) return; call('/api/returns/' + order.return_id + '/action', { action: 'receive' }) }} style={{ ...btn, background: '#111', color: '#fff', borderColor: '#111' }}>Confirm return received</button>
+        )}
+        {!isSeller && st === 'declined' && (
+          <button type="button" disabled={busy} onClick={() => call('/api/returns/' + order.return_id + '/action', { action: 'escalate' })} style={btn}>Escalate to a claim</button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onCheckout, onReload }) {
+  const [carrier, setCarrier] = useState('')
+  const [tracking, setTracking] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [stars, setStars] = useState(0)
+  const [reviewText, setReviewText] = useState('')
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const [localReview, setLocalReview] = useState(null)
+  const isSeller = order.role === 'seller'
+  const refunded = order.status === 'refunded'
+  const pickup = order.shipping_type === 'pickup'
+  const baseSteps = pickup
+    ? [{ key: 'pending', label: 'Order placed', at: 'created_at' }, { key: 'picked_up', label: 'Picked up', at: 'picked_up_at' }, { key: 'confirmed', label: 'Pickup confirmed', at: 'confirmed_at' }]
+    : ORDER_STEPS
+  const current = refunded ? (pickup ? 1 : 2) : baseSteps.findIndex(s => s.key === order.status)
+  const steps = refunded ? [...baseSteps.slice(0, pickup ? 2 : 3), { key: 'refunded', label: 'Refunded', at: 'refunded_at' }] : baseSteps
+  const guessedCarrier = detectCarrier(tracking) || carrier
+  const trackHref = order.tracking_url || trackingUrl(order.carrier, order.tracking_number)
+  const other = isSeller ? order.buyer_name || 'Buyer' : order.seller_name || 'Seller'
+  const act = async (action, body) => {
+    setBusy(true)
+    await onAction(order.id, action, body)
+    setBusy(false)
+  }
+  const btn = { padding: '10px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+  const input = { flex: 1, minWidth: 0, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 13 }
+  return (
+    <div style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 10, border: '1px solid #eee' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>{order.title}</div>
+        <div style={{ fontSize: 14, fontWeight: 600, color: isSeller ? '#2a7' : '#111' }}>${((isSeller ? order.amount : order.total) / 100).toFixed(2)}</div>
+      </div>
+      <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>
+        {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : order.source === 'auction' ? ' · auction won' : (order.item_count > 1 ? ` · bundle of ${order.item_count}` : '')}
+      </div>
+      {(order.items || []).length > 1 && (
+        <div style={{ marginBottom: 12, padding: '8px 10px', background: '#f8f8f8', borderRadius: 8, fontSize: 12, color: '#333' }}>
+          {order.items.map(it => (
+            <div key={it.lot_id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0' }}>
+              <img src={lotThumb(it.image_keys)} alt="" style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</span>
+              <span>{money(it.price)}</span>
+            </div>
+          ))}
+          {order.discount > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#1b6b45', borderTop: '1px solid #eee', marginTop: 4, paddingTop: 4 }}><span>Bundle discount ({order.discount_percent}%)</span><span>−{money(order.discount)}</span></div>
+          )}
+          {!isSeller && (
+            <div style={{ borderTop: '1px solid #eee', marginTop: 4, paddingTop: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Items after discount</span><span>{money(order.amount)}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee</span><span>{money(order.fee)}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Combined shipping</span><span>{order.shipping ? money(order.shipping) : 'Free'}</span></div>
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ marginBottom: 12 }}>
+        {steps.map((step, i) => {
+          const done = i <= current || (refunded && i === 3) || (step.key === 'delivered' && !!order.delivered_at)
+          return (
+            <div key={step.key} style={{ display: 'flex', gap: 10, alignItems: 'stretch' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 16 }}>
+                <div style={{ width: 12, height: 12, borderRadius: '50%', marginTop: 3, background: done ? '#2a7' : '#fff', border: '2px solid ' + (done ? '#2a7' : '#ccc'), boxSizing: 'border-box' }} />
+                {i < steps.length - 1 && <div style={{ flex: 1, width: 2, background: i < current ? '#2a7' : '#e5e5e5', minHeight: 14 }} />}
+              </div>
+              <div style={{ paddingBottom: 8, fontSize: 13, color: done ? '#111' : '#aaa', fontWeight: i === current || (refunded && i === 3) ? 600 : 400 }}>
+                {step.label}
+                {done && order[step.at] ? <span style={{ color: '#888', fontWeight: 400 }}> · {fmtDate(order[step.at])}</span> : null}
+                {step.key === 'shipped' && done && (order.carrier || order.tracking_number) && (
+                  <div style={{ fontSize: 12, color: '#666', fontWeight: 400 }}>
+                    {[order.carrier, order.tracking_number && ('Tracking ' + order.tracking_number)].filter(Boolean).join(' · ')}
+                    {trackHref && order.tracking_number ? <div><a href={trackHref} target="_blank" rel="noopener noreferrer" style={{ color: '#1557c0' }}>Track package</a></div> : null}
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {order.status === 'awaiting_checkout' && !isSeller && (
+        <div style={{ marginBottom: 10, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Complete checkout</div>
+          <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Add a shipping address so the seller can ship. You'll see the item, Buyer Protection fee, and shipping total first.</div>
+          <button type="button" onClick={() => onCheckout && onCheckout({ orderId: order.id })} style={btn}>Check out</button>
+        </div>
+      )}
+      {order.status === 'awaiting_checkout' && isSeller && (
+        <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>Waiting for the buyer to complete checkout and add a shipping address.</div>
+      )}
+      {isSeller && order.ship_line1 && (
+        <div style={{ marginBottom: 10, padding: 10, background: '#f8f8f8', borderRadius: 8, fontSize: 12, color: '#333', whiteSpace: 'pre-line' }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>Ship to</div>
+          {formatShipAddr(order)}
+        </div>
+      )}
+      {isSeller && order.status === 'pending' && !pickup && (
+        <div>
+          {order.ship_by ? <div style={{ fontSize: 12, color: (order.ship_by < Date.now()/1000 && !order.shipped_at) ? '#a11' : '#666', marginBottom: 6 }}>Ship by {fmtDate(order.ship_by)}{order.handling_days ? ` · ${order.handling_days}-day handling` : ''}</div> : null}
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+            <input placeholder="Carrier (auto-detected)" value={carrier} onChange={e => setCarrier(e.target.value)} style={input} />
+            <input placeholder="Tracking number" value={tracking} onChange={e => setTracking(e.target.value)} style={input} />
+          </div>
+          {detectCarrier(tracking) && !carrier ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 8 }}>Detected {detectCarrier(tracking)}</div> : null}
+          <button disabled={busy} onClick={() => act('ship', { carrier: carrier || detectCarrier(tracking) || undefined, tracking_number: tracking })} style={btn}>Mark as shipped</button>
+        </div>
+      )}
+      {isSeller && order.status === 'pending' && pickup && (
+        <button disabled={busy} onClick={() => act('pickup')} style={btn}>Mark as picked up</button>
+      )}
+      {order.status === 'shipped' && (
+        <button disabled={busy} onClick={() => act('deliver')} style={btn}>Mark as delivered</button>
+      )}
+      {!isSeller && order.status === 'delivered' && !order.claim_active && (
+        <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I received it</button>
+      )}
+      {!isSeller && order.status === 'picked_up' && !order.claim_active && (
+        <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I picked it up</button>
+      )}
+      {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#888' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : 'Waiting for the seller to ship.'}</div>}
+      {isSeller && (order.status === 'delivered' || order.status === 'picked_up') && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the buyer to confirm {pickup ? 'pickup' : 'receipt'}.</div>}
+      {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
+      {order.status === 'confirmed' && (() => {
+        const mine = localReview || order.my_review
+        const who = isSeller ? (order.buyer_name || 'the buyer') : (order.seller_name || 'the seller')
+        if (mine) return <div style={{ marginTop: 10, fontSize: 13, color: '#444' }}>You rated {who} <StarRating value={mine.rating} size={14} />{mine.body ? <div style={{ color: '#666', marginTop: 4 }}>“{mine.body}”</div> : null}</div>
+        if (order.can_review) return (
+          <div style={{ marginTop: 12, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Leave a review of {who}</div>
+            <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>You have until {fmtDate(order.review_deadline)}. Reviews can't be edited later.</div>
+            <StarRating value={stars} onChange={setStars} size={22} />
+            <textarea value={reviewText} onChange={e => setReviewText(e.target.value)} maxLength={2000} rows={2} placeholder="How did it go? (optional)" style={{ width: '100%', marginTop: 8, padding: 10, border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', resize: 'vertical' }} />
+            {reviewError && <div style={{ color: '#c00', fontSize: 12, marginTop: 4 }}>{reviewError}</div>}
+            <button disabled={reviewBusy} onClick={async () => {
+              if (!stars) { setReviewError('Choose a star rating'); return }
+              setReviewBusy(true); setReviewError('')
+              const d = await onReview(order.id, stars, reviewText)
+              setReviewBusy(false)
+              if (d && d.error) setReviewError(d.error)
+              else if (d && d.review) setLocalReview(d.review)
+            }} style={{ ...btn, marginTop: 8 }}>Submit review</button>
+          </div>
+        )
+        return null
+      })()}
+      {order.their_review && <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>{isSeller ? (order.buyer_name || 'Buyer') : (order.seller_name || 'Seller')} rated you <StarRating value={order.their_review.rating} size={13} />{order.their_review.body ? ` — “${order.their_review.body}”` : ''}</div>}
+      {order.claim_id && (
+        <div onClick={() => onViewClaim && onViewClaim(order.claim_id)} style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 12, cursor: 'pointer', background: order.claim_active ? '#fff8e6' : '#f5f5f5', border: '1px solid ' + (order.claim_active ? '#f0d58a' : '#e5e5e5') }}>
+          🛡 Claim: <b>{CLAIM_STATUS_LABEL[order.claim_status] || order.claim_status}</b>{order.claim_active ? ' · payout on hold' : ''} · View →
+        </div>
+      )}
+      {refunded && <div style={{ fontSize: 12, color: '#c00', fontWeight: 600, marginTop: 6 }}>{isSeller ? 'Order refunded to the buyer' : `Refunded ${money(order.total)} to your balance`}</div>}
+      <ReturnPanel order={order} isSeller={isSeller} onReload={onReload} />
+      {!isSeller && order.can_claim && onClaim && (
+        <button onClick={() => onClaim(order)} style={{ marginTop: 8, padding: '6px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>🛡 Open a claim{order.claim_deadline ? ` (until ${fmtDate(order.claim_deadline)})` : ''}</button>
+      )}
+    </div>
+  )
+}
+
+
+export function emptyAddr() {
+  return { name: '', line1: '', line2: '', city: '', state: '', zip: '', country: 'US' }
+}
+
+export function AddressFields({ value, onChange }) {
+  const set = (k, v) => onChange({ ...value, [k]: v })
+  const input = { padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 16, outline: 'none', width: '100%', boxSizing: 'border-box', minHeight: 44 }
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <input placeholder="Full name" value={value.name} onChange={e => set('name', e.target.value)} style={input} />
+      <input placeholder="Address line 1" value={value.line1} onChange={e => set('line1', e.target.value)} style={input} />
+      <input placeholder="Address line 2 (optional)" value={value.line2} onChange={e => set('line2', e.target.value)} style={input} />
+      <input placeholder="City" value={value.city} onChange={e => set('city', e.target.value)} style={input} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input placeholder="State" value={value.state} onChange={e => set('state', e.target.value)} style={{ ...input, flex: 1, minWidth: 0 }} />
+        <input placeholder="ZIP" value={value.zip} onChange={e => set('zip', e.target.value)} style={{ ...input, flex: 1, minWidth: 0 }} />
+      </div>
+      <input placeholder="Country" value={value.country} onChange={e => set('country', e.target.value)} style={input} />
+    </div>
+  )
+}
+
+export function CheckoutModal({ lotId, orderId, bundle, onClose, onDone }) {
+  useLockBody()
+  const [quote, setQuote] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [addr, setAddr] = useState(emptyAddr())
+  const [addressId, setAddressId] = useState('')
+  const [saveAddress, setSaveAddress] = useState(true)
+  const load = async () => {
+    let res
+    if (bundle) {
+      res = await apiFetch('/api/bundles/quote', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_ids: bundle.lotIds, seller_id: bundle.sellerId }) })
+    } else {
+      const qs = orderId ? ('order_id=' + encodeURIComponent(orderId)) : ('lot_id=' + encodeURIComponent(lotId))
+      res = await apiFetch('/api/checkout?' + qs, { headers: authHeaders() })
+    }
+    const d = await res.json()
+    if (d.error) { setError(d.error); return }
+    setQuote(d)
+    const def = (d.addresses || []).find(a => a.is_default) || (d.addresses || [])[0]
+    if (def) {
+      setAddressId(def.id)
+      setAddr({ name: def.name, line1: def.line1, line2: def.line2 || '', city: def.city, state: def.state, zip: def.zip, country: def.country || 'US' })
+    }
+  }
+  useEffect(() => { load().catch(() => setError('Could not load checkout')) }, [lotId, orderId, bundle && bundle.lotIds.join(',')])
+  const submit = async () => {
+    setBusy(true); setError('')
+    const pickup = quote && quote.shipping_type === 'pickup'
+    const body = { save_address: pickup ? false : saveAddress }
+    if (orderId) body.order_id = orderId
+    else if (bundle) { body.lot_ids = bundle.lotIds; body.seller_id = bundle.sellerId }
+    else body.lot_id = lotId
+    if (!pickup) {
+      if (addressId) body.address_id = addressId
+      else body.address = addr
+    } else body.pickup = true
+    const res = await apiFetch(bundle ? '/api/bundles/checkout' : '/api/checkout', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
+    const d = await res.json()
+    setBusy(false)
+    if (d.error) { setError(d.error); return }
+    onDone(d)
+  }
+  const pick = (id) => {
+    if (!id) { setAddressId(''); return }
+    const a = (quote.addresses || []).find(x => x.id === id)
+    setAddressId(id)
+    if (a) setAddr({ name: a.name, line1: a.line1, line2: a.line2 || '', city: a.city, state: a.state, zip: a.zip, country: a.country || 'US' })
+  }
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 400, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
+      <div style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'auto', padding: '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))' }} onClick={e => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ fontSize: 20, fontWeight: 700 }}>Checkout</div>
+          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
+        </div>
+        {error && <div style={{ color: '#c00', fontSize: 13, marginBottom: 10 }}>{error}</div>}
+        {quote && (
+          <>
+            {quote.items ? (
+              <>
+                <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 2 }}>Bundle of {quote.item_count} items</div>
+                <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>{quote.seller_name ? ('Sold by ' + quote.seller_name) : ''}</div>
+                <div style={{ marginBottom: 10 }}>
+                  {quote.items.map(it => (
+                    <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 0', borderTop: '1px solid #f3f3f3' }}>
+                      <img src={lotThumb(it.image_keys)} alt="" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
+                      <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
+                      <div style={{ fontSize: 13 }}>{money(it.price)}</div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>{quote.lot && quote.lot.title}</div>
+                <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>{quote.lot && quote.lot.seller_name ? ('Sold by ' + quote.lot.seller_name) : ''}</div>
+              </>
+            )}
+            <div style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
+              {quote.items ? (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Items ({quote.item_count})</span><span>{money(quote.subtotal)}</span></div>
+                  {quote.discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: '#1b6b45' }}><span>Bundle discount ({quote.discount_percent}%)</span><span>−{money(quote.discount)}</span></div>}
+                </>
+              ) : (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Item</span><span>{money(quote.item_price)}</span></div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee</span><span>{money(quote.fee)}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{quote.items ? 'Combined shipping' : 'Shipping'}{quote.shipping_type === 'pickup' ? ' (pickup)' : ''}</span><span>{quote.shipping ? money(quote.shipping) : 'Free'}</span></div>
+              {quote.shipping_label ? <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{quote.shipping_label}</div> : null}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>Total</span><span>{money(quote.total)}</span></div>
+              <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>This checkout records the order on your Lot-ly ledger. Card payments (Stripe) can be added later; you are not charged for real money here.</div>
+            </div>
+            {quote.shipping_type === 'pickup' ? (
+              <div style={{ marginBottom: 8, padding: 12, background: '#f6f4f1', borderRadius: 10, fontSize: 13 }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Local pickup</div>
+                <div>{(quote.lot && quote.lot.pickup_city) ? ('Pick up in ' + quote.lot.pickup_city) : (quote.shipping_label || 'Arrange pickup with the seller.')}</div>
+                <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>No shipping address is needed.</div>
+              </div>
+            ) : (
+              <>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Shipping address</div>
+            {(quote.addresses || []).length > 0 && (
+              <select value={addressId} onChange={e => pick(e.target.value)} style={{ width: '100%', marginBottom: 8, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }}>
+                <option value="">New address</option>
+                {quote.addresses.map(a => <option key={a.id} value={a.id}>{a.name} — {a.line1}, {a.city}{a.is_default ? ' (default)' : ''}</option>)}
+              </select>
+            )}
+            <AddressFields value={addr} onChange={(v) => { setAddr(v); setAddressId('') }} />
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 13, color: '#444' }}>
+              <input type="checkbox" checked={saveAddress} onChange={e => setSaveAddress(e.target.checked)} />
+              Save this address to my account
+            </label>
+              </>
+            )}
+            <button type="button" disabled={busy} onClick={submit} style={{ width: '100%', marginTop: 16, padding: '14px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : ('Confirm · ' + money(quote.total))}</button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function AddressBook() {
+  const [addresses, setAddresses] = useState([])
+  const [form, setForm] = useState(emptyAddr())
+  const [error, setError] = useState('')
+  const load = () => apiFetch('/api/addresses', { headers: authHeaders() }).then(r => r.json()).then(d => setAddresses(d.addresses || [])).catch(() => {})
+  useEffect(() => { load() }, [])
+  const save = async () => {
+    setError('')
+    const res = await apiFetch('/api/addresses', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ ...form, is_default: addresses.length === 0 }) })
+    const d = await res.json()
+    if (d.error) { setError(d.error); return }
+    setForm(emptyAddr()); load()
+  }
+  const remove = async (id) => { await apiFetch('/api/addresses/' + id, { method: 'DELETE', headers: authHeaders() }); load() }
+  const makeDefault = async (id) => { await apiFetch('/api/addresses/' + id + '/default', { method: 'POST', headers: authHeaders(true), body: '{}' }); load() }
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Saved addresses</div>
+      {addresses.length === 0 && <div style={{ color: '#888', fontSize: 14, marginBottom: 12 }}>No saved addresses yet. Add one for faster checkout.</div>}
+      {addresses.map(a => (
+        <div key={a.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: 12, marginBottom: 8, fontSize: 13, whiteSpace: 'pre-line' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <div>{formatShipAddr(a)}{a.is_default ? <span style={{ color: '#2a7', fontWeight: 600 }}> · Default</span> : null}</div>
+            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+              {!a.is_default && <button type="button" onClick={() => makeDefault(a.id)} style={{ background: 'none', border: 'none', color: '#555', cursor: 'pointer', fontSize: 12 }}>Default</button>}
+              <button type="button" onClick={() => remove(a.id)} style={{ background: 'none', border: 'none', color: '#c00', cursor: 'pointer', fontSize: 12 }}>Delete</button>
+            </div>
+          </div>
+        </div>
+      ))}
+      <div style={{ marginTop: 12, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 14 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Add an address</div>
+        <AddressFields value={form} onChange={setForm} />
+        {error && <div style={{ color: '#c00', fontSize: 13, marginTop: 6 }}>{error}</div>}
+        <button type="button" onClick={save} style={{ marginTop: 10, padding: '10px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Save address</button>
+      </div>
+    </div>
+  )
+}
+
+export function NotificationsPage({ items, loaded, hasMore, loadingMore, onOpen, onLoadMore, onMarkAll, unread }) {
+  const [prefs, setPrefs] = useState(null)
+  const [prefSaved, setPrefSaved] = useState('')
+  useEffect(() => {
+    if (!getToken()) return
+    apiJson('/api/notifications/prefs').then(d => { if (d.prefs) setPrefs(d.prefs) }).catch(() => {})
+  }, [])
+  const togglePref = async (type, on) => {
+    const next = { ...(prefs || {}), [type]: on }
+    setPrefs(next)
+    const d = await apiJson('/api/notifications/prefs', { method: 'PUT', json: true, body: JSON.stringify({ prefs: next }) })
+    if (d.prefs) setPrefs(d.prefs)
+    setPrefSaved('Saved')
+    setTimeout(() => setPrefSaved(''), 1200)
+  }
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>Notifications</div>
+        {unread > 0 && <button type="button" onClick={onMarkAll} style={{ background: '#fff', border: '1px solid #ddd', borderRadius: 10, padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Mark all read</button>}
+      </div>
+      <NotificationList items={items} loaded={loaded} onOpen={onOpen} />
+      {hasMore && <button type="button" onClick={onLoadMore} disabled={loadingMore} style={{ display: 'block', margin: '8px auto 16px', padding: '10px 18px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{loadingMore ? 'Loading…' : 'Load more'}</button>}
+      <div style={{ marginTop: 20, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 14 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>Notification types {prefSaved ? <span style={{ color: '#1b6b45', fontWeight: 500, fontSize: 12 }}>{prefSaved}</span> : null}</div>
+        <div style={{ fontSize: 12, color: '#888', marginBottom: 10 }}>Turn off types you don't want in the bell. On by default.</div>
+        {prefs && Object.keys(NOTIF_PREF_LABELS).map(t => (
+          <label key={t} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f2f2f2', fontSize: 13, cursor: 'pointer' }}>
+            <span>{NOTIF_PREF_LABELS[t]}</span>
+            <input type="checkbox" checked={prefs[t] !== false} onChange={e => togglePref(t, e.target.checked)} />
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function ConversationList({ convs, loaded, onOpen }) {
+  if (loaded && convs.length === 0) return <div style={{ color: '#888', fontSize: 14, padding: '8px 2px' }}>No messages yet. Open a listing and tap "Message seller" to start a conversation.</div>
+  return (
+    <div>
+      {convs.map(c => (
+        <div key={c.id} onClick={() => onOpen(c.id)} style={{ display: 'flex', gap: 12, alignItems: 'center', background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
+          <img src={lotThumb(c.lot_image_keys)} alt="" style={{ width: 52, height: 52, borderRadius: 8, objectFit: 'cover', flexShrink: 0, background: '#f0ebe6' }} loading="lazy" decoding="async" />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: 14, fontWeight: c.unread ? 700 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.other_name}</div>
+              <div style={{ fontSize: 11, color: '#999', flexShrink: 0 }}>{timeAgo(c.last_at)}</div>
+            </div>
+            <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title || 'General'}</div>
+            <div style={{ fontSize: 13, color: c.unread ? '#111' : '#777', fontWeight: c.unread ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_kind === 'system' ? '' : (c.last_from_me ? 'You: ' : '')}{c.last_body}</div>
+          </div>
+          {c.unread > 0 && <div style={{ background: '#c00', color: '#fff', borderRadius: 10, minWidth: 20, height: 20, padding: '0 6px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>{c.unread}</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [threadOffers, setThreadOffers] = useState([])
+  const endRef = useRef(null)
+  const lastCount = useRef(0)
+  const base = '/api/conversations/' + encodeURIComponent(convId)
+  const convDot = String(convId || '').indexOf('.')
+  const threadLotId = convDot > 0 && convId.slice(0, convDot) !== 'none' ? convId.slice(0, convDot) : null
+  const threadOtherId = convDot > 0 ? convId.slice(convDot + 1) : ''
+
+  const loadThreadOffers = async () => {
+    if (!threadLotId) { setThreadOffers([]); return }
+    try {
+      const res = await apiFetch('/api/offers?lot_id=' + encodeURIComponent(threadLotId), { headers: authHeaders() })
+      const d = await res.json()
+      setThreadOffers(d.offers || [])
+    } catch { /* keep previous */ }
+  }
+
+  const load = async () => {
+    try {
+      const res = await apiFetch(base + '/messages', { headers: authHeaders() })
+      const d = await res.json()
+      if (d.error) { setError(d.error); return }
+      setError('')
+      setData(d)
+      if (d.messages.some(m => !m.mine && !m.read_at)) {
+        apiFetch(base + '/read', { method: 'POST', headers: authHeaders() }).then(() => onChanged && onChanged()).catch(() => {})
+      }
+    } catch { setError('Could not load messages') }
+  }
+
+  useEffect(() => {
+    setData(null)
+    setThreadOffers([])
+    lastCount.current = 0
+    load()
+    loadThreadOffers()
+    const id = setInterval(() => { load(); loadThreadOffers() }, 8000)
+    return () => clearInterval(id)
+  }, [convId])
+
+  useEffect(() => {
+    if (data && data.messages.length !== lastCount.current) {
+      lastCount.current = data.messages.length
+      endRef.current && endRef.current.scrollIntoView({ block: 'end' })
+    }
+  }, [data])
+
+  const send = async () => {
+    const body = text.trim()
+    if (!body || sending) return
+    setSending(true)
+    try {
+      const res = await apiFetch(base + '/messages', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ body }) })
+      const d = await res.json()
+      if (d.error) setError(d.error)
+      else {
+        setText('')
+        setData(prev => prev ? { ...prev, messages: [...prev.messages, d.message] } : prev)
+        onChanged && onChanged()
+      }
+    } catch { setError('Could not send message') }
+    setSending(false)
+  }
+
+  const conv = data && data.conversation
+  const msgs = data ? data.messages : []
+  const lastMineIdx = msgs.map(m => m.mine).lastIndexOf(true)
+  let lastDay = ''
+  const wrapRef = useRef(null)
+  const [paneH, setPaneH] = useState(320)
+  useEffect(() => {
+    const upd = () => {
+      const vv = window.visualViewport
+      const vh = vv ? vv.height : window.innerHeight
+      const top = wrapRef.current ? wrapRef.current.getBoundingClientRect().top : 180
+      const nav = 64
+      setPaneH(Math.max(220, Math.floor(vh - top - nav)))
+    }
+    upd()
+    window.addEventListener('resize', upd)
+    window.visualViewport && window.visualViewport.addEventListener('resize', upd)
+    window.visualViewport && window.visualViewport.addEventListener('scroll', upd)
+    return () => {
+      window.removeEventListener('resize', upd)
+      window.visualViewport && window.visualViewport.removeEventListener('resize', upd)
+      window.visualViewport && window.visualViewport.removeEventListener('scroll', upd)
+    }
+  }, [convId, msgs.length])
+  return (
+    <div ref={wrapRef} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, overflow: 'hidden', display: 'flex', flexDirection: 'column', height: paneH }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderBottom: '1px solid #eee', flexShrink: 0 }}>
+        <button onClick={onBack} aria-label="Back to messages" style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', padding: 0, minWidth: 44, minHeight: 44 }}>‹</button>
+        {conv && conv.lot && <img src={lotThumb(conv.lot.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover' }} loading="lazy" decoding="async" />}
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>{conv ? conv.other_name : 'Loading...'}</div>
+          {conv && conv.lot && <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conv.lot.title} · ${(conv.lot.current_bid / 100).toFixed(2)}</div>}
+        </div>
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, background: '#faf9f7', WebkitOverflowScrolling: 'touch' }}>
+        {data && msgs.length === 0 && <div style={{ textAlign: 'center', color: '#999', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
+        {msgs.map((m, i) => {
+          const day = new Date(m.created_at * 1000).toDateString()
+          const showDay = day !== lastDay
+          lastDay = day
+          return (
+            <div key={m.id}>
+              {showDay && <div style={{ textAlign: 'center', fontSize: 11, color: '#aaa', margin: '8px 0' }}>{new Date(m.created_at * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</div>}
+              {m.kind === 'system' ? (
+                <div style={{ textAlign: 'center', margin: '10px 16px', fontSize: 12, color: '#666', background: '#eef3ee', borderRadius: 10, padding: '8px 10px', lineHeight: 1.45 }}>{m.body}</div>
+              ) : (
+              <div style={{ display: 'flex', justifyContent: m.mine ? 'flex-end' : 'flex-start', marginBottom: 6 }}>
+                <div style={{ maxWidth: '78%' }}>
+                  <div style={{ background: m.mine ? '#111' : '#fff', color: m.mine ? '#fff' : '#111', border: m.mine ? 'none' : '1px solid #eee', borderRadius: 16, padding: '8px 12px', fontSize: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.body}</div>
+                  <div style={{ fontSize: 10, color: '#aaa', marginTop: 2, textAlign: m.mine ? 'right' : 'left' }}>
+                    {new Date(m.created_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                    {m.kind === 'auto' ? ' · Automatic reply' : ''}{m.mine && i === lastMineIdx && m.read_at ? ' · Seen' : ''}
+                  </div>
+                </div>
+              </div>
+              )}
+            </div>
+          )
+        })}
+        <div ref={endRef} />
+      </div>
+      {error && <div style={{ color: '#c00', fontSize: 12, padding: '6px 12px' }}>{error}</div>}
+      {threadLotId && user && onRespondOffer ? groupOfferChains(threadOffers.filter(o => o.buyer_id === threadOtherId || (o.buyer_id === user.id && o.seller_id === threadOtherId))).map(chain => (
+        <div key={(chain[0] && (chain[0].chain_id || chain[0].id))} style={{ padding: '8px 10px 0' }}>
+          <OfferChainCard chain={chain} user={user} onRespond={async (id, action, amount) => { await onRespondOffer(id, action, amount); loadThreadOffers() }} />
+        </div>
+      )) : null}
+      <div style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid #eee', flexShrink: 0 }}>
+        <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={1} maxLength={2000} placeholder="Write a message..." style={{ flex: 1, resize: 'none', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, fontFamily: 'inherit', minHeight: 44 }} />
+        <button onClick={send} disabled={sending || !text.trim()} style={{ padding: '0 18px', minHeight: 44, minWidth: 64, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', opacity: sending || !text.trim() ? 0.5 : 1 }}>Send</button>
+      </div>
+    </div>
+  )
+}
+
+export const WALLET_TYPE_LABEL = { sale_credit: 'Sale credit', refund: 'Refund', reversal: 'Payout reversal', payout: 'Payout', fee: 'Fee' }
+export function WalletPage({ wallet, onReload, onOpenOrder }) {
+  const downloadCsv = async () => {
+    const res = await apiFetch('/api/wallet.csv', { headers: authHeaders() })
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'lot-ly-wallet.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+  const txs = (wallet && wallet.transactions) || []
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>Wallet</div>
+        <button type="button" onClick={downloadCsv} style={{ background: '#fff', border: '1px solid #ddd', borderRadius: 10, padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Export CSV</button>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
+        <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 16 }}>
+          <div style={{ fontSize: 12, color: '#888' }}>Available</div>
+          <div style={{ fontSize: 22, fontWeight: 700 }}>{money(wallet ? wallet.available : 0)}</div>
+        </div>
+        <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 16 }}>
+          <div style={{ fontSize: 12, color: '#888' }}>Pending</div>
+          <div style={{ fontSize: 22, fontWeight: 700 }}>{money(wallet ? wallet.pending : 0)}</div>
+          <div style={{ fontSize: 11, color: '#888', marginTop: 4 }}>Held until buyers confirm</div>
+        </div>
+      </div>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Transaction history</div>
+      {txs.length === 0 ? (
+        <div style={{ color: '#888', fontSize: 14 }}>No transactions yet. Sales, refunds, reversals, payouts and fees will show up here.</div>
+      ) : txs.map(t => (
+        <div key={t.id} onClick={() => t.order_id && onOpenOrder && onOpenOrder(t.order_id)} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: 12, marginBottom: 8, cursor: t.order_id ? 'pointer' : 'default', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 600 }}>{WALLET_TYPE_LABEL[t.type] || t.type}</div>
+            <div style={{ fontSize: 12, color: '#888' }}>{t.lot_title || t.description || ''}{t.order_id ? ' · View order' : ''}</div>
+            <div style={{ fontSize: 11, color: '#aaa' }}>{t.created_at ? new Date(Number(t.created_at) * 1000).toLocaleString() : ''}</div>
+          </div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: t.amount < 0 ? '#b42318' : '#1b6b45', whiteSpace: 'nowrap' }}>{t.amount < 0 ? '−' + money(Math.abs(t.amount)) : '+' + money(t.amount)}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function offerTimeLeft(expiresAt) {
+  if (!expiresAt) return ''
+  const sec = expiresAt - Math.floor(Date.now() / 1000)
+  if (sec <= 0) return 'Expired'
+  if (sec < 3600) return Math.max(1, Math.floor(sec / 60)) + 'm left'
+  if (sec < 86400) return Math.floor(sec / 3600) + 'h left'
+  return Math.floor(sec / 86400) + 'd left'
+}
+export function groupOfferChains(offers) {
+  const map = new Map()
+  for (const o of offers || []) {
+    const k = o.chain_id || o.id
+    if (!map.has(k)) map.set(k, [])
+    map.get(k).push(o)
+  }
+  const chains = [...map.values()].map(rows => rows.slice().sort((a, b) => (a.round || 1) - (b.round || 1) || (a.created_at || 0) - (b.created_at || 0)))
+  chains.sort((a, b) => (b[b.length - 1].created_at || 0) - (a[a.length - 1].created_at || 0))
+  return chains
+}
+export function OfferChainCard({ chain, user, onRespond }) {
+  const [counter, setCounter] = useState('')
+  const [busy, setBusy] = useState(false)
+  const latest = chain[chain.length - 1]
+  const act = async (action, amount) => {
+    if (busy) return
+    setBusy(true)
+    try { await onRespond(latest.id, action, amount) } finally { setBusy(false); setCounter('') }
+  }
+  const statusColor = { pending: '#a67c52', accepted: '#2a7', declined: '#c00', expired: '#888', countered: '#888' }
+  return (
+    <div style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.title}</div>
+        <div style={{ fontSize: 12, color: statusColor[latest.status] || '#888', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
+      </div>
+      {latest.list_price ? <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>List price {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
+      {chain.map((o, i) => (
+        <div key={o.id} style={{ fontSize: 13, color: '#333', marginBottom: 4, paddingLeft: i ? 8 : 0, borderLeft: i ? '2px solid #eee' : 'none' }}>
+          <span style={{ fontWeight: 600 }}>{(o.from_role || 'buyer') === 'seller' ? 'Seller' : (o.buyer_id === (user && user.id) ? 'You' : (o.buyer_name || 'Buyer'))}</span>
+          {' offered '}
+          <span style={{ fontWeight: 700 }}>{money(o.amount)}</span>
+          {o.status !== 'pending' && o.id !== latest.id ? <span style={{ color: '#888' }}> · {o.status}</span> : null}
+        </div>
+      ))}
+      {latest.can_accept || latest.can_decline || latest.can_counter ? (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {latest.can_accept && <button disabled={busy} onClick={() => act('accepted')} style={{ padding: '6px 12px', background: '#2a7', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>Accept</button>}
+            {latest.can_decline && <button disabled={busy} onClick={() => act('declined')} style={{ padding: '6px 12px', background: '#c00', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>Decline</button>}
+          </div>
+          {latest.can_counter && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <input type="number" step="0.01" min="0" placeholder="Counter amount" value={counter} onChange={e => setCounter(e.target.value)} style={{ flex: 1, padding: '8px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13 }} />
+              <button disabled={busy || !counter} onClick={() => act('countered', counter)} style={{ padding: '6px 12px', background: '#111', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>Counter</button>
+            </div>
+          )}
+          <div style={{ fontSize: 11, color: '#999', marginTop: 6 }}>Round {latest.round || 1} of 3</div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+export function SavedSearchesPage({ searches, onOpen, onDelete, onRename }) {
+  const [renaming, setRenaming] = useState(null)
+  const [name, setName] = useState('')
+  if (!searches) return <div style={{ color: '#888', fontSize: 14 }}>Loading…</div>
+  if (searches.length === 0) return <div style={{ color: '#888', fontSize: 14 }}>No saved searches yet. Run a search and tap “Save search”.</div>
+  return (
+    <div>
+      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div>
+      {searches.map(s => (
+        <div key={s.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+          {renaming === s.id ? (
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input value={name} onChange={e => setName(e.target.value)} style={{ flex: 1, padding: '8px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14 }} />
+              <button onClick={() => { onRename(s.id, name); setRenaming(null) }} style={{ padding: '6px 12px', background: '#111', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12 }}>Save</button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+              <div onClick={() => onOpen(s)} style={{ cursor: 'pointer', flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{s.name}</div>
+                <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{defaultSearchName(s.filters)}{s.filters && s.filters.q && s.name !== s.filters.q ? '' : ''}</div>
+              </div>
+              <button onClick={() => { setRenaming(s.id); setName(s.name) }} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 6, padding: '4px 8px', fontSize: 12, cursor: 'pointer' }}>Rename</button>
+              <button onClick={() => onDelete(s.id)} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 6, padding: '4px 8px', fontSize: 12, cursor: 'pointer', color: '#c00' }}>Delete</button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+
+export function SalesChart({ daily }) {
+  const max = Math.max(1, ...daily.map(d => d.revenue))
+  const total = daily.reduce((n, d) => n + d.revenue, 0)
+  const count = daily.reduce((n, d) => n + d.sales, 0)
+  const W = 300, H = 90, bw = W / daily.length
+  return (
+    <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 600 }}>Sales, last 30 days</div>
+        <div style={{ fontSize: 12, color: '#666' }}>{count} {count === 1 ? 'sale' : 'sales'} · {money(total)}</div>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H + 14}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+        <line x1="0" y1={H} x2={W} y2={H} stroke="#e5e5e5" />
+        {daily.map((d, i) => {
+          const h = d.revenue ? Math.max(3, (d.revenue / max) * (H - 6)) : 0
+          return (
+            <g key={d.date}>
+              <rect x={i * bw + 1} y={H - h} width={bw - 2} height={h} rx="1.5" fill="#2a7"><title>{`${d.date}: ${d.sales} sales, ${money(d.revenue)}`}</title></rect>
+              {d.revenue === 0 && <rect x={i * bw + 1} y={H - 1.5} width={bw - 2} height="1.5" fill="#ddd" />}
+            </g>
+          )
+        })}
+        <text x="0" y={H + 11} fontSize="8" fill="#aaa">{daily[0].date.slice(5)}</text>
+        <text x={W} y={H + 11} fontSize="8" fill="#aaa" textAnchor="end">{daily[daily.length - 1].date.slice(5)} (UTC)</text>
+      </svg>
+      {total === 0 && <div style={{ fontSize: 12, color: '#999', textAlign: 'center', marginTop: 4 }}>No sales in the last 30 days yet</div>}
+    </div>
+  )
+}
+
+export function SellerSettings({ onToast }) {
+  const [loaded, setLoaded] = useState(false)
+  const [err, setErr] = useState('')
+  const [tiers, setTiers] = useState([])
+  const [customShip, setCustomShip] = useState(false)
+  const [shipVal, setShipVal] = useState('')
+  const [vac, setVac] = useState(false)
+  const [until, setUntil] = useState('')
+  const [reply, setReply] = useState('')
+  const [maxItems, setMaxItems] = useState(20)
+  const [busy, setBusy] = useState('')
+  const apply = (st) => {
+    setTiers((st.bundle_tiers || []).map(t => ({ min: String(t.min), pct: String(t.pct) })))
+    setCustomShip(st.bundle_shipping_cents != null)
+    setShipVal(st.bundle_shipping_cents != null ? String(st.bundle_shipping_cents / 100) : '')
+    setVac(!!st.vacation_mode)
+    setUntil(st.vacation_until && st.vacation_until * 1000 > Date.now() ? new Date(st.vacation_until * 1000).toLocaleDateString('en-CA') : '')
+    setReply(st.vacation_message || '')
+    if (st.max_bundle_items) setMaxItems(st.max_bundle_items)
+  }
+  useEffect(() => {
+    apiFetch('/api/seller-settings', { headers: authHeaders() }).then(r => r.json()).then(d => {
+      if (d.error) setErr(d.error); else { apply(d.settings); setLoaded(true) }
+    }).catch(() => setErr('Could not load settings'))
+  }, [])
+  const save = async (which, body) => {
+    setBusy(which); setErr('')
+    try {
+      const res = await apiFetch('/api/seller-settings', { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) })
+      const d = await res.json()
+      if (d.error) setErr(d.error)
+      else { apply(d.settings); onToast && onToast(which === 'bundles' ? 'Bundle discounts saved' : (d.settings.vacation_mode ? 'Vacation mode is on' : 'Vacation mode is off')) }
+    } catch { setErr('Could not save') }
+    setBusy('')
+  }
+  const saveBundles = () => {
+    const out = tiers.filter(t => t.min !== '' || t.pct !== '').map(t => ({ min: parseInt(t.min, 10), pct: parseInt(t.pct, 10) }))
+    save('bundles', { bundle_tiers: out, bundle_shipping_cents: customShip && shipVal !== '' ? Math.round(parseFloat(shipVal) * 100) : null })
+  }
+  const saveVacation = () => {
+    let untilSecs = null
+    if (vac && until) {
+      const t = new Date(until + 'T23:59:59').getTime()
+      if (!Number.isFinite(t)) { setErr('Enter a valid return date'); return }
+      untilSecs = Math.floor(t / 1000)
+    }
+    save('vacation', { vacation_mode: vac, vacation_until: untilSecs, vacation_message: reply })
+  }
+  const card = { background: '#fff', borderRadius: 12, padding: 16, border: '1px solid #eee', marginBottom: 12 }
+  const field = { padding: '9px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' }
+  const small = { padding: '9px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+  if (!loaded && !err) return <div style={{ color: '#888', fontSize: 14 }}>Loading settings…</div>
+  return (
+    <div style={{ marginBottom: 16 }}>
+      {err && <div style={{ color: '#c00', fontSize: 13, marginBottom: 10 }}>{err}</div>}
+      <div style={card}>
+        <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>🧺 Bundle discounts</div>
+        <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>Buyers can pick several of your fixed-price listings and get a discount. They pay one shipping charge and one Buyer Protection fee. Leave empty to turn bundle discounts off (buyers can still bundle at no discount).</div>
+        {tiers.map((t, i) => (
+          <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+            <input type="number" min="2" max={maxItems} value={t.min} onChange={e => setTiers(tiers.map((x, k) => k === i ? { ...x, min: e.target.value } : x))} style={{ ...field, width: 64 }} aria-label="Minimum items" />
+            <span style={{ fontSize: 13, color: '#555' }}>or more items →</span>
+            <input type="number" min="1" max="50" value={t.pct} onChange={e => setTiers(tiers.map((x, k) => k === i ? { ...x, pct: e.target.value } : x))} style={{ ...field, width: 64 }} aria-label="Discount percent" />
+            <span style={{ fontSize: 13, color: '#555' }}>% off</span>
+            <button type="button" onClick={() => setTiers(tiers.filter((_, k) => k !== i))} aria-label="Remove tier" style={{ marginLeft: 'auto', background: 'none', border: 'none', fontSize: 20, color: '#999', cursor: 'pointer' }}>×</button>
+          </div>
+        ))}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          {tiers.length < 6 && <button type="button" onClick={() => setTiers([...tiers, { min: String((tiers.length ? parseInt(tiers[tiers.length - 1].min, 10) || 1 : 1) + 1), pct: '' }])} style={{ padding: '7px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>+ Add tier</button>}
+          <button type="button" onClick={() => setTiers([{ min: '2', pct: '10' }, { min: '3', pct: '15' }, { min: '5', pct: '20' }])} style={{ padding: '7px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>Use suggested (2+ 10%, 3+ 15%, 5+ 20%)</button>
+        </div>
+        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Bundle shipping</div>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginBottom: 6 }}><input type="radio" checked={!customShip} onChange={() => setCustomShip(false)} /> Highest shipping cost among the items</label>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginBottom: 12 }}><input type="radio" checked={customShip} onChange={() => setCustomShip(true)} /> Flat bundle shipping $<input type="number" min="0" step="0.01" value={shipVal} onChange={e => { setShipVal(e.target.value); setCustomShip(true) }} style={{ ...field, width: 80 }} aria-label="Flat bundle shipping" /></label>
+        <button type="button" disabled={busy === 'bundles'} onClick={saveBundles} style={{ ...small, opacity: busy === 'bundles' ? 0.6 : 1 }}>Save bundle settings</button>
+      </div>
+      <div style={card}>
+        <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>🏝 Vacation mode</div>
+        <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>While you're away your listings are hidden from browse and search. People with a direct link see a "Seller is away" notice and can't buy, bid, or make offers. Messages still arrive and get your automatic reply.</div>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, fontWeight: 600, marginBottom: 10 }}><input type="checkbox" checked={vac} onChange={e => setVac(e.target.checked)} /> I'm on vacation</label>
+        {vac && (
+          <>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>Back on (optional)</div>
+            <input type="date" value={until} min={new Date().toLocaleDateString('en-CA')} onChange={e => setUntil(e.target.value)} style={{ ...field, marginBottom: 4 }} />
+            <div style={{ fontSize: 11, color: '#888', marginBottom: 10 }}>Vacation mode ends automatically after this day. Leave blank to stay away until you turn it off.</div>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>Automatic reply to messages (optional)</div>
+            <textarea value={reply} onChange={e => setReply(e.target.value)} maxLength={500} rows={3} placeholder="Hi! I'm away right now and will reply when I'm back." style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 10 }} />
+          </>
+        )}
+        <button type="button" disabled={busy === 'vacation'} onClick={saveVacation} style={{ ...small, opacity: busy === 'vacation' ? 0.6 : 1 }}>Save vacation settings</button>
+      </div>
+    </div>
+  )
+}
+
+export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRelist }) {
+  const { narrow } = useMedia()
+  if (!stats || stats.error) return <div style={{ color: '#888', fontSize: 14 }}>{stats && stats.error ? stats.error : 'Loading dashboard...'}</div>
+  const link = { padding: '10px 14px', background: '#fff', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+  return (
+    <div style={{ marginBottom: 16 }}>
+      {(stats.to_ship > 0 || stats.pendingOffers > 0 || stats.claims_to_respond > 0) && (
+        <div style={{ background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Needs your attention</div>
+          {stats.to_ship > 0 && <div onClick={() => onNav('orders', 'selling')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>📦 {stats.to_ship} {stats.to_ship === 1 ? 'order' : 'orders'} to ship →</div>}
+          {stats.claims_to_respond > 0 && <div onClick={() => onNav('claims')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>🛡 {stats.claims_to_respond} buyer {stats.claims_to_respond === 1 ? 'claim needs' : 'claims need'} your response →</div>}
+          {stats.pendingOffers > 0 && <div onClick={() => onNav('offers')} style={{ fontSize: 13, cursor: 'pointer' }}>💬 {stats.pendingOffers} pending {stats.pendingOffers === 1 ? 'offer' : 'offers'} →</div>}
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr 1fr' : '1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
+        <StatTile label="Available" value={money(stats.balance)} sub="in your balance" accent="#2a7" />
+        <StatTile label="Pending payout" value={money(stats.payout_pending)} sub="held until buyer confirms" />
+        <StatTile label="Paid out" value={money(stats.payout_completed)} sub="confirmed orders" />
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+        <StatTile label="Total sales" value={stats.sales || 0} sub={`${stats.completed || 0} completed`} onClick={() => onNav('orders', 'selling')} />
+        <StatTile label="Revenue (net of fees)" value={money(stats.revenue)} sub="item price; buyer pays the fee" />
+        <StatTile label="To ship" value={stats.to_ship || 0} sub={`${stats.in_transit || 0} in transit · ${stats.awaiting_confirmation || 0} awaiting confirmation`} onClick={() => onNav('orders', 'selling')} />
+        <StatTile label="Pending offers" value={stats.pendingOffers || 0} onClick={() => onNav('offers')} />
+        <StatTile label="Active listings" value={stats.active || 0} />
+        <StatTile label="Sold listings" value={stats.sold_listings || 0} sub={stats.ended ? `${stats.ended} ended unsold` : undefined} />
+        <StatTile label="Listing views" value={(stats.views_total || 0).toLocaleString()} />
+        {stats.bundle_orders > 0 && <StatTile label="Bundle orders" value={stats.bundle_orders} sub={`${stats.items_sold || 0} items sold · ${money(stats.bundle_discounts)} in discounts`} />}
+      </div>
+      <SalesChart daily={stats.daily || []} />
+      <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Top listings</div>
+        {(stats.top_listings || []).length === 0 && <div style={{ fontSize: 13, color: '#999' }}>List something to see how it performs.</div>}
+        {(stats.top_listings || []).map(t => (
+          <div key={t.id} onClick={() => onOpenLot(t.id)} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3', cursor: 'pointer' }}>
+            <img src={lotThumb(t.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</div>
+              <div style={{ fontSize: 11, color: '#888' }}>{t.views} views · {t.offers} offers · {t.bids} bids</div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{money(t.sold_amount != null ? t.sold_amount : t.price)}</div>
+              <div style={{ fontSize: 11, color: t.status === 'sold' ? '#2a7' : '#888', textTransform: 'capitalize' }}>{t.status}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      {myLots && myLots.some(l => l.can_relist) && (
+        <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Relist ended or refunded items</div>
+          {myLots.filter(l => l.can_relist).map(l => (
+            <div key={l.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3' }}>
+              <img src={lotThumb(l.image_keys)} alt="" onClick={() => onOpenLot(l.id)} loading="lazy" decoding="async" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6', cursor: 'pointer' }} />
+              <div onClick={() => onOpenLot(l.id)} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
+                <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title}</div>
+                <div style={{ fontSize: 11, color: '#888' }}>{l.status === 'sold' ? 'Refunded — ready to relist' : l.closed_reason === 'reserve_not_met' ? 'Reserve not met' : 'Ended unsold'}</div>
+              </div>
+              <button onClick={() => onRelist(l)} style={{ padding: '8px 12px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Relist</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button onClick={() => onNav('orders', 'selling')} style={link}>Orders</button>
+        <button onClick={() => onNav('offers')} style={link}>Offers</button>
+        <button onClick={() => onNav('messages')} style={link}>Messages</button>
+        <button onClick={onSell} style={{ ...link, background: '#111', color: '#fff', border: 'none' }}>+ New listing</button>
+      </div>
+    </div>
+  )
+}
+
+export const CLAIM_REASONS = [
+  ['not_received', "Item didn't arrive"],
+  ['not_as_described', 'Not as described'],
+  ['damaged', 'Arrived damaged'],
+  ['counterfeit', 'Counterfeit / not authentic'],
+  ['other', 'Something else'],
+]
+export const CLAIM_STATUS_LABEL = {
+  open: 'Awaiting seller', return_offered: 'Return offered', return_accepted: 'Return accepted', disputed: 'Disputed by seller',
+  escalated: 'In Lot-ly review', resolved_refund: 'Refunded', resolved_release: 'Closed, seller paid', withdrawn: 'Withdrawn',
+}
+export const CLAIM_ACTION_LABEL = {
+  refund: 'Accept & refund buyer', offer_return: 'Offer a return', dispute: 'Dispute claim', withdraw: 'Withdraw claim',
+  accept_return: 'Accept return offer', escalate: 'Escalate to Lot-ly review',
+}
+
+export function ClaimModal({ order, onClose, onDone }) {
+  useLockBody()
+  const [reason, setReason] = useState('not_received')
+  const [description, setDescription] = useState('')
+  const [files, setFiles] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async () => {
+    setError('')
+    if (description.trim().length < 5) { setError('Please describe the problem'); return }
+    setBusy(true)
+    try {
+      const urls = []
+      for (const file of files.slice(0, 5)) {
+        const form = new FormData()
+        form.append('file', file)
+        const up = await (await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })).json()
+        if (up.key) urls.push(`${API}/api/image/${up.key}`)
+      }
+      const res = await apiFetch('/api/claims', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: order.id, reason, description, photo_urls: urls }) })
+      const d = await res.json()
+      if (d.error) setError(d.error)
+      else onDone(d.claim)
+    } catch { setError('Could not open the claim') }
+    setBusy(false)
+  }
+  const field = { width: '100%', padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14, boxSizing: 'border-box', fontFamily: 'inherit' }
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 20, maxWidth: 440, width: '100%', maxHeight: '90vh', overflow: 'auto', padding: 22 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>🛡 Open a Buyer Protection claim</div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
+        </div>
+        <div style={{ fontSize: 13, color: '#666', marginBottom: 14 }}>{order.title} · {money(order.total)}. The seller's payout is held while the claim is open. If it's resolved in your favor you get a full refund ({money(order.total)}) to your balance.</div>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <select value={reason} onChange={e => setReason(e.target.value)} style={field}>
+            {CLAIM_REASONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <textarea value={description} onChange={e => setDescription(e.target.value)} rows={4} maxLength={2000} placeholder="What went wrong?" style={{ ...field, resize: 'vertical' }} />
+          <label style={{ display: 'block', padding: '12px 14px', border: '1px dashed #ccc', borderRadius: 10, textAlign: 'center', cursor: 'pointer', fontSize: 13, color: '#666' }}>
+            {files.length ? `${files.length} photo${files.length > 1 ? 's' : ''} selected` : 'Add photos (optional, up to 5)'}
+            <input type="file" accept="image/*" multiple onChange={e => setFiles([...e.target.files].slice(0, 5))} style={{ display: 'none' }} />
+          </label>
+          {error && <div style={{ color: '#c00', fontSize: 13 }}>{error}</div>}
+          <button onClick={submit} disabled={busy} style={{ padding: 14, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>{busy ? 'Submitting...' : 'Submit claim'}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ClaimBadge({ status }) {
+  const active = ['open', 'return_offered', 'return_accepted', 'disputed', 'escalated'].includes(status)
+  const bad = status === 'resolved_refund'
+  return <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 10, background: active ? '#fff3cd' : bad ? '#fde8e8' : '#eee', color: active ? '#8a6100' : bad ? '#a00' : '#555' }}>{CLAIM_STATUS_LABEL[status] || status}</span>
+}
+
+export function ClaimList({ claims, loaded, onOpen }) {
+  if (loaded && claims.length === 0) return <div style={{ color: '#888', fontSize: 14 }}>No claims. If an order goes wrong, open a claim from its order card within 2 days of delivery.</div>
+  return (
+    <div>
+      {claims.map(c => (
+        <div key={c.id} onClick={() => onOpen(c.id)} style={{ background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid ' + (c.needs_action ? '#f0d58a' : '#eee'), cursor: 'pointer' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+            <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title}</div>
+            <ClaimBadge status={c.status} />
+          </div>
+          <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{c.role === 'seller' ? `Claim by ${c.buyer_name || 'buyer'}` : `Your claim vs ${c.seller_name || 'seller'}`} · {String(c.reason).replace(/_/g, ' ')} · {timeAgo(c.updated_at)}</div>
+          {c.needs_action && <div style={{ fontSize: 12, color: '#8a6100', fontWeight: 600, marginTop: 4 }}>Needs your response →</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function ClaimDetail({ claimId, onBack, onChanged, admin }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [text, setText] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const base = '/api/claims/' + claimId
+  const load = async () => {
+    try {
+      const d = await (await apiFetch(base, { headers: authHeaders() })).json()
+      if (d.error) setError(d.error); else { setError(''); setData(d) }
+    } catch { setError('Could not load claim') }
+  }
+  useEffect(() => { setData(null); load(); const id = setInterval(load, 10000); return () => clearInterval(id) }, [claimId])
+  const post = async (path, body) => {
+    setBusy(true); setError('')
+    try {
+      const d = await (await apiFetch(base + path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })).json()
+      if (d.error) setError(d.error)
+    } catch { setError('Request failed') }
+    setBusy(false)
+    await load()
+    onChanged && onChanged()
+  }
+  const c = data && data.claim
+  const msgs = data ? data.messages : []
+  const btn = (bg, fg) => ({ padding: '10px 14px', background: bg, color: fg, border: bg === '#fff' ? '1px solid #ddd' : 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' })
+  const closed = c && !['open', 'return_offered', 'return_accepted', 'disputed', 'escalated'].includes(c.status)
+  return (
+    <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, overflow: 'hidden' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderBottom: '1px solid #eee' }}>
+        <button onClick={onBack} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', padding: '0 6px' }}>‹</button>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c ? c.lot_title : 'Loading...'}</div>
+          {c && <div style={{ fontSize: 12, color: '#888' }}>{String(c.reason).replace(/_/g, ' ')} · {money(c.order_total)} · {c.buyer_name || 'Buyer'} vs {c.seller_name || 'Seller'}</div>}
+        </div>
+        {c && <ClaimBadge status={c.status} />}
+      </div>
+      {c && (
+        <div style={{ padding: 12, fontSize: 13, background: '#faf9f7', borderBottom: '1px solid #eee' }}>
+          {(c.status === 'resolved_refund' || c.status === 'resolved_release' || c.status === 'withdrawn') ? (
+            <div>{c.status === 'resolved_refund' ? `Resolved: buyer refunded ${money(c.order_total)}.` : c.status === 'resolved_release' ? 'Resolved: funds released to the seller.' : 'The buyer withdrew this claim.'}</div>
+          ) : <div>Payout is on hold until this claim is resolved. {c.status === 'escalated' ? 'Lot-ly will review and make a final decision.' : ''}</div>}
+          {c.photo_urls.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              {c.photo_urls.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 8 }} /></a>)}
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ maxHeight: 320, overflowY: 'auto', padding: 12 }}>
+        {msgs.map(m => m.kind === 'event' ? (
+          <div key={m.id} style={{ textAlign: 'center', fontSize: 11, color: '#999', margin: '8px 0' }}>{m.body} · {fmtDate(m.created_at)}</div>
+        ) : (
+          <div key={m.id} style={{ display: 'flex', justifyContent: m.mine ? 'flex-end' : 'flex-start', marginBottom: 6 }}>
+            <div style={{ maxWidth: '80%' }}>
+              <div style={{ fontSize: 10, color: '#aaa', textAlign: m.mine ? 'right' : 'left', textTransform: 'capitalize' }}>{m.role}</div>
+              <div style={{ background: m.mine ? '#111' : '#f3f3f3', color: m.mine ? '#fff' : '#111', borderRadius: 14, padding: '8px 12px', fontSize: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.body}</div>
+              <div style={{ fontSize: 10, color: '#aaa', textAlign: m.mine ? 'right' : 'left' }}>{fmtDate(m.created_at)}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      {error && <div style={{ color: '#c00', fontSize: 12, padding: '0 12px 8px' }}>{error}</div>}
+      {c && c.actions.length > 0 && (
+        <div style={{ padding: 12, borderTop: '1px solid #eee' }}>
+          <input value={note} onChange={e => setNote(e.target.value)} placeholder="Optional note with your action" style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 13, marginBottom: 8 }} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {c.actions.filter(a => a !== 'resolve').map(a => (
+              <button key={a} disabled={busy} onClick={() => { if (a === 'refund' && !confirm(`Refund the buyer ${money(c.order_total)}? This can't be undone.`)) return; post('/action', { action: a, note }); setNote('') }} style={a === 'refund' ? btn('#c00', '#fff') : a === 'withdraw' || a === 'escalate' || a === 'dispute' ? btn('#fff', '#111') : btn('#111', '#fff')}>{CLAIM_ACTION_LABEL[a]}</button>
+            ))}
+            {c.actions.includes('resolve') && (
+              <>
+                <button disabled={busy} onClick={() => { if (confirm(`Refund buyer ${money(c.order_total)}? Seller gets nothing.`)) { post('/resolve', { outcome: 'refund', note }); setNote('') } }} style={btn('#c00', '#fff')}>Refund buyer</button>
+                <button disabled={busy} onClick={() => { if (confirm(`Release ${money(c.order_amount)} to the seller?`)) { post('/resolve', { outcome: 'release', note }); setNote('') } }} style={btn('#2a7', '#fff')}>Release to seller</button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {c && !closed && (
+        <div style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid #eee' }}>
+          <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim()) { post('/messages', { body: text }); setText('') } } }} rows={1} maxLength={2000} placeholder="Write a message..." style={{ flex: 1, resize: 'none', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 14, fontFamily: 'inherit' }} />
+          <button onClick={() => { if (text.trim()) { post('/messages', { body: text }); setText('') } }} disabled={busy || !text.trim()} style={{ padding: '0 18px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, opacity: busy || !text.trim() ? 0.5 : 1 }}>Send</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
