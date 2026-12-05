@@ -10,6 +10,7 @@ import { findVariant, unitPriceOf } from '../../shared/variants.js'
 import { VariantPicker, QuantitySelect } from './Variations.jsx'
 import { SubRatingBars, SubRatingLine, fmtWhen } from './Listing42.jsx'
 import { BidNotice, BuyerChip } from './Trust44.jsx'
+import { ReplyBox } from './Away45.jsx'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -197,7 +198,7 @@ export function AwayNotice({ until, own }) {
     : (untilLabel ? `Away until ${untilLabel}.` : 'Seller is away.')
   return (
     <div style={{ fontSize: 13, color: '#5b4a8a', marginBottom: 10, padding: '10px 12px', background: '#f3effb', border: '1px solid #d9cff0', borderRadius: 10, lineHeight: 1.45 }}>
-      <b>{headline}</b> {own ? 'Your listings are hidden from browse and search, and buyers can\u2019t buy, bid, or offer. Running auctions keep counting down.' : 'Buying, bidding, and offers are paused. You can still message them and they\u2019ll reply when back.'}
+      <b>{headline}</b> {own ? 'Buyers can\u2019t buy, bid, or offer until you\u2019re back. Running auctions keep counting down.' : 'Buying, bidding, and offers are paused. You can still message them and they\u2019ll reply when back.'}
     </div>
   )
 }
@@ -984,8 +985,6 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState(() => (shopTab === 'reviews' || shopTab === 'about' ? shopTab : 'listings'))
   const [shopFilters, setShopFilters] = useState({ ...DEFAULT_FILTERS })
-  const [replyDrafts, setReplyDrafts] = useState({})
-  const [replyBusy, setReplyBusy] = useState(null)
   const [bundleMode, setBundleMode] = useState(false)
   const [picked, setPicked] = useState([])
   const [cursor, setCursor] = useState(null)
@@ -1062,17 +1061,6 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const report = () => {
     if (!user) { onNeedAuth && onNeedAuth(); return }
     onReport && onReport({ type: 'user', user: seller })
-  }
-  const replyTo = async (review) => {
-    const text = String(replyDrafts[review.id] || '').trim()
-    if (!text) return
-    setReplyBusy(review.id)
-    try {
-      const d = await (await apiFetch('/api/reviews/' + encodeURIComponent(review.id) + '/reply', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ reply: text }) })).json()
-      if (d.error) window.alert(d.error)
-      else { setReplyDrafts((m) => ({ ...m, [review.id]: '' })); await load() }
-    } catch { window.alert('Could not send the reply') }
-    setReplyBusy(null)
   }
   const hideReview = async (review) => {
     if (!window.confirm('Hide this review from the public shop?')) return
@@ -1234,17 +1222,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
                   <SubRatingLine review={r} />
                   {r.body ? <div style={{ fontSize: 14, marginTop: 6, lineHeight: 1.45 }}>{r.body}</div> : null}
                   {photoSrc ? <img src={photoSrc} alt="" style={{ marginTop: 8, maxWidth: 280, width: '100%', borderRadius: 10, display: 'block' }} /> : null}
-                  {r.reply ? (
-                    <div style={{ marginTop: 10, padding: '8px 10px', background: '#faf8f3', borderRadius: 10, fontSize: 13 }}>
-                      <div style={{ fontWeight: 600, marginBottom: 2 }}>Seller reply</div>
-                      {r.reply}
-                    </div>
-                  ) : mine ? (
-                    <div style={{ marginTop: 10 }}>
-                      <textarea value={replyDrafts[r.id] || ''} onChange={(e) => setReplyDrafts((m) => ({ ...m, [r.id]: e.target.value }))} maxLength={1000} rows={2} placeholder="Reply to this review (once)" style={{ width: '100%', padding: 10, border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }} />
-                      <button type="button" disabled={replyBusy === r.id} onClick={() => replyTo(r)} style={{ marginTop: 6, padding: '8px 12px', minHeight: 40, borderRadius: 8, border: 'none', background: '#111', color: '#fff', fontSize: 13, cursor: 'pointer' }}>{replyBusy === r.id ? 'Sending…' : 'Post reply'}</button>
-                    </div>
-                  ) : null}
+                  <ReplyBox review={r} mine={!!mine} isAdmin={!!(user && user.is_admin)} onChanged={load} />
                   {user && user.is_admin ? <button type="button" onClick={() => hideReview(r)} style={{ marginTop: 8, background: 'none', border: 'none', color: '#6b6b6b', fontSize: 12, cursor: 'pointer', padding: 0 }}>Hide review</button> : null}
                 </div>
               </div>
@@ -1994,6 +1972,8 @@ export const NOTIF_PREF_LABELS = {
   offer_expired: 'Expired offers',
   saved_search_match: 'Saved search matches',
   followed_seller_listing: 'New listings from shops you follow',
+  seller_back: 'Shops you follow coming back from time away',
+  review_reply: 'Seller replies to your reviews',
   price_drop: 'Price drops',
   late_shipment: 'Late shipment reminders',
   order_picked_up: 'Pickup updates',

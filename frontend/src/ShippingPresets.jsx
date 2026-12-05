@@ -25,13 +25,13 @@ export function useShippingPresets(enabled = true) {
   return { ...state, reload }
 }
 
-const emptyForm = (sizes) => {
+const emptyForm = (sizes, zip) => {
   const s = (sizes || []).find(x => x.key === 'small') || { length_in: 8, width_in: 6, height_in: 4, weight_oz: 16, placeholder_cents: 500 }
-  return { id: '', name: '', size_class: 'small', length_in: String(s.length_in), width_in: String(s.width_in), height_in: String(s.height_in), weight_oz: String(s.weight_oz), handling_days: '', ship_from_zip: '', price_mode: 'flat', price: '', apply_to_linked: false }
+  return { id: '', name: '', size_class: 'small', length_in: String(s.length_in), width_in: String(s.width_in), height_in: String(s.height_in), weight_oz: String(s.weight_oz), handling_days: '', ship_from_zip: zip || '', price_mode: 'flat', price: '', apply_to_linked: false }
 }
 const fromPreset = (p) => ({ id: p.id, name: p.name, size_class: p.size_class, length_in: String(p.length_in), width_in: String(p.width_in), height_in: String(p.height_in), weight_oz: String(p.weight_oz), handling_days: p.handling_days ? String(p.handling_days) : '', ship_from_zip: p.ship_from_zip || '', price_mode: p.price_mode, price: p.price_mode === 'free' ? '' : String(p.price_cents / 100), apply_to_linked: false, listings: p.listings || 0 })
 
-export function ShippingPresets({ onToast }) {
+export function ShippingPresets({ onToast, shipFrom }) {
   const { presets, sizes, loaded, max, reload } = useShippingPresets()
   const [form, setForm] = useState(null)
   const [err, setErr] = useState('')
@@ -68,7 +68,7 @@ export function ShippingPresets({ onToast }) {
           <div id="shipping-presets-h" style={{ fontSize: 16, fontWeight: 700 }}>Shipping presets</div>
           <div style={{ fontSize: 13, color: '#5C4A3A', marginTop: 2, lineHeight: 1.45 }}>Save your usual parcels once (size, weight, handling time, ship-from ZIP and shipping price), then pick one when you list or apply it to many listings at once.</div>
         </div>
-        {!form && <button type="button" className="preset-add" style={btnDark} disabled={presets.length >= (max || 20)} onClick={() => { setErr(''); setForm(emptyForm(sizes)) }}>Add preset</button>}
+        {!form && <button type="button" className="preset-add" style={btnDark} disabled={presets.length >= (max || 20)} onClick={() => { setErr(''); setForm(emptyForm(sizes, shipFrom && shipFrom.zip)) }}>Add preset</button>}
       </div>
       {loaded && !presets.length && !form && <div className="preset-empty" style={{ fontSize: 13, color: '#6b5d50', padding: '8px 0' }}>No presets yet. A “Small parcel” or “Books” preset saves a lot of typing.</div>}
       {presets.map(p => (
@@ -107,7 +107,7 @@ export function ShippingPresets({ onToast }) {
                 {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>Ships in {n} business day{n === 1 ? '' : 's'}</option>)}
               </select>
             </label>
-            <label><span style={lbl}>Ship-from ZIP</span><input name="preset_zip" value={form.ship_from_zip} onChange={e => set('ship_from_zip', e.target.value)} inputMode="numeric" autoComplete="postal-code" maxLength={10} placeholder="97201" style={{ ...field, width: '100%' }} /></label>
+            <label><span style={lbl}>Ship-from ZIP</span><input name="preset_zip" value={form.ship_from_zip} onChange={e => set('ship_from_zip', e.target.value)} inputMode="numeric" autoComplete="postal-code" maxLength={10} placeholder={shipFrom && shipFrom.zip ? shipFrom.zip : '97201'} style={{ ...field, width: '100%' }} />{shipFrom && shipFrom.zip ? <span style={{ fontSize: 11, color: '#5C4A3A' }}>Leave blank to use your default, {shipFrom.zip}.</span> : null}</label>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
             <label><span style={lbl}>Shipping price</span>

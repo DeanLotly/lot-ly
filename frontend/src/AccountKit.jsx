@@ -16,6 +16,7 @@ import {
 } from './lib.jsx'
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
 import { US_STATES, US_EXTRA_STATES, normalizeUsState, normalizeZip, isUsCountry, MAX_SAVED_ADDRESSES } from '../../shared/address.js'
+import { ShipFromCard, ShipFromNote, useShipFrom, ReplyLine } from './Away45.jsx'
 import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets, presetSummary } from './ShippingPresets.jsx'
 import { BuyerChip } from './Trust44.jsx'
 import { StockEditor, initialStock } from './Variations.jsx'
@@ -332,6 +333,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
   const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
   // Feature 44: a shipping preset fills the shipping fields; it stays "applied" only while those fields still match it.
   const sp = useShippingPresets()
+  const shipFromInfo = useShipFrom()
   const [shipPresetId, setShipPresetId] = useState(lot && lot.shipping_preset_id ? lot.shipping_preset_id : '')
   const [presetSnap, setPresetSnap] = useState(() => (lot && lot.shipping_preset_id ? {
     shippingType: lot.shipping_type || 'free', shippingCost: lot.shipping_cents ? String(lot.shipping_cents / 100) : '', handlingDays: lot.handling_days ? String(lot.handling_days) : '',
@@ -432,6 +434,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
             ) : null}
           </div>
           <PresetPicker presets={sp.presets} value={activePresetId} onPick={pickPreset} />
+          {shippingType !== 'pickup' ? <ShipFromNote sf={shipFromInfo} presetZip={(sp.presets.find(p => p.id === activePresetId) || {}).ship_from_zip}  /> : null}
           <div style={{ display: 'flex', gap: 10 }}>
             <select value={shippingType} onChange={e => setShippingType(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               <option value="free">Free shipping</option>
@@ -1221,7 +1224,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       {order.status === 'confirmed' && (() => {
         const mine = localReview || order.my_review
         const who = isSeller ? (order.buyer_name || 'the buyer') : (order.seller_name || 'the seller')
-        if (mine) return <div style={{ marginTop: 10, fontSize: 13, color: '#444' }}>You rated {who} <StarRating value={mine.rating} size={14} /><SubRatingLine review={mine} />{mine.body ? <div style={{ color: '#666', marginTop: 4 }}>“{mine.body}”</div> : null}</div>
+        if (mine) return <div style={{ marginTop: 10, fontSize: 13, color: '#444' }}>You rated {who} <StarRating value={mine.rating} size={14} /><SubRatingLine review={mine} />{mine.body ? <div style={{ color: '#666', marginTop: 4 }}>“{mine.body}”</div> : null}<ReplyLine review={mine} /></div>
         if (order.can_review) return (
           <div style={{ marginTop: 12, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Leave a review of {who}</div>
@@ -1261,7 +1264,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         )
         return null
       })()}
-      {order.their_review && <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>{isSeller ? (order.buyer_name || 'Buyer') : (order.seller_name || 'Seller')} rated you <StarRating value={order.their_review.rating} size={13} />{order.their_review.body ? ` — “${order.their_review.body}”` : ''}</div>}
+      {order.their_review && <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>{isSeller ? (order.buyer_name || 'Buyer') : (order.seller_name || 'Seller')} rated you <StarRating value={order.their_review.rating} size={13} />{order.their_review.body ? ` — “${order.their_review.body}”` : ''}<ReplyLine review={order.their_review} /></div>}
       {order.claim_id && (
         <div onClick={() => onViewClaim && onViewClaim(order.claim_id)} style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 12, cursor: 'pointer', background: order.claim_active ? '#fff8e6' : '#f5f5f5', border: '1px solid ' + (order.claim_active ? '#f0d58a' : '#e5e5e5') }}>
           🛡 Claim: <b>{CLAIM_STATUS_LABEL[order.claim_status] || order.claim_status}</b>{order.claim_active ? ' · payout on hold' : ''} · View →
@@ -2223,6 +2226,8 @@ export function SellerSettings({ onToast }) {
   const [vacActive, setVacActive] = useState(false)
   const [until, setUntil] = useState('')
   const [reply, setReply] = useState('')
+  const [vacHide, setVacHide] = useState(false)
+  const sf = useShipFrom()
   const [liveAuctions, setLiveAuctions] = useState({ count: 0, auctions: [] })
   const [maxItems, setMaxItems] = useState(20)
   const [busy, setBusy] = useState('')
@@ -2241,6 +2246,7 @@ export function SellerSettings({ onToast }) {
     setVacActive(!!st.vacation_active)
     setUntil(st.vacation_until && st.vacation_until * 1000 > Date.now() ? new Date(st.vacation_until * 1000).toLocaleDateString('en-CA') : '')
     setReply(st.vacation_message || '')
+    setVacHide(!!st.vacation_hide)
     if (st.max_bundle_items) setMaxItems(st.max_bundle_items)
     setAvatarKey(st.avatar_key || '')
     setCity(st.shop_city || '')
@@ -2275,7 +2281,7 @@ export function SellerSettings({ onToast }) {
       if (!Number.isFinite(t)) { setErr('Enter a valid return date'); return }
       untilSecs = Math.floor(t / 1000)
     }
-    const body = { vacation_mode: vac, vacation_until: untilSecs, vacation_message: reply }
+    const body = { vacation_mode: vac, vacation_until: untilSecs, vacation_message: reply, vacation_hide: vacHide }
     if (vac && !vacActive && liveAuctions.count > 0) {
       const n = liveAuctions.count
       const ok = window.confirm(`You have ${n} live auction${n === 1 ? '' : 's'}. They will keep running, but buyers can't bid, buy, or offer while you're away. Turn vacation mode on anyway?`)
@@ -2353,7 +2359,7 @@ export function SellerSettings({ onToast }) {
       </div>
       <div style={card}>
         <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>🏝 Vacation mode</div>
-        <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>While you're away your listings are hidden from browse and search (and the sitemap). People with a direct link see an "Away until" banner and can't buy, bid, or make offers. Running auctions are not cancelled — they keep counting down. Messages still arrive and get your automatic reply, and vacation mode turns itself off on your return date.</div>
+        <div style={{ fontSize: 12, color: '#777', marginBottom: 12, lineHeight: 1.5 }}>While you're away your listings stay visible with an "Away until" banner, but nobody can buy, bid, make offers, and you can't reserve items. Running auctions are not cancelled — they keep counting down. Messages still arrive and get your automatic reply. Vacation mode turns itself off on your return date and the shops' followers are told you're back.</div>
         {liveAuctions.count > 0 && (
           <div style={{ fontSize: 12, color: '#8a5a10', background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 8, padding: '8px 10px', marginBottom: 10, lineHeight: 1.45 }}>
             You have {liveAuctions.count} live auction{liveAuctions.count === 1 ? '' : 's'}. They will keep running while you're away, but buyers won't be able to bid until you're back.
@@ -2367,11 +2373,13 @@ export function SellerSettings({ onToast }) {
             <div style={{ fontSize: 11, color: '#6b6b6b', marginBottom: 10 }}>Vacation mode ends automatically after this day. Leave blank to stay away until you turn it off.</div>
             <div style={{ fontSize: 13, marginBottom: 6 }}>Automatic reply to messages (optional)</div>
             <textarea value={reply} onChange={e => setReply(e.target.value)} maxLength={500} rows={3} placeholder="Hi! I'm away right now and will reply when I'm back." style={{ ...field, width: '100%', resize: 'vertical', marginBottom: 10 }} />
+            <label className="vacation-hide" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, marginBottom: 10, lineHeight: 1.4 }}><input type="checkbox" name="vacation_hide" checked={vacHide} onChange={e => setVacHide(e.target.checked)} style={{ marginTop: 3 }} /> <span>Also hide my listings from browse and search while I'm away<span style={{ display: 'block', fontSize: 11, color: '#6b6b6b' }}>Leave this off and they stay visible with an "Away until" banner.</span></span></label>
           </>
         )}
         <button type="button" disabled={busy === 'vacation'} onClick={saveVacation} style={{ ...small, opacity: busy === 'vacation' ? 0.6 : 1 }}>Save vacation settings</button>
       </div>
-      <ShippingPresets onToast={onToast} />
+      <ShipFromCard sf={sf} onToast={onToast} />
+      <ShippingPresets onToast={onToast} shipFrom={sf.shipFrom} />
       <BuyerProtections onToast={onToast} />
     </div>
   )
