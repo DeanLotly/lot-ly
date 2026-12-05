@@ -4013,7 +4013,7 @@ const handleRequest = async (request, env, ctx) => {
           link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `item_sold:${made.id}`,
         });
         for (const l of q.lots) await declineOtherPendingOffers(env, now, l.id, null, l.title);
-        return json({ status: "purchased", order_id: made.id, ...q.quote, address: loaded.address });
+        return json({ status: "purchased", order_id: made.id, ...q.quote, address });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
