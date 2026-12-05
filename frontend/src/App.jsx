@@ -1188,8 +1188,14 @@ export default function App() {
       : { lot_id: lotId, amount }
     const res = await apiFetch('/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(payload) })
     const data = await res.json()
-    setToast(data.error || (payload.lot_ids ? 'Bundle offer sent' : 'Offer sent'))
-    setTimeout(() => setToast(''), 2500)
+    const autoAccepted = !data.error && data.auto_accepted && data.order_id
+    setToast(data.error || (autoAccepted ? 'Your offer was accepted. Complete checkout to finish.' : (payload.lot_ids ? 'Bundle offer sent' : 'Offer sent')))
+    setTimeout(() => setToast(''), data.error ? 4500 : 2500)
+    if (autoAccepted) {
+      closeLot(); loadOffers(); loadOrders()
+      openCheckout({ orderId: data.order_id })
+      return true
+    }
     if (!data.error) {
       if (!opts || !opts.stay) closeLot()
       loadOffers()
@@ -1201,6 +1207,21 @@ export default function App() {
       }
     }
     return !data.error
+  }
+
+  // Feature 39: Buy It Now on an auction ends it on the spot and goes straight to checkout.
+  const buyItNow = async (lot) => {
+    if (!getToken()) { setShowAuth(true); return }
+    const d = await apiJson('/api/lots/' + encodeURIComponent(lot.id) + '/buy-it-now', { method: 'POST', headers: authHeaders(true), body: '{}' })
+    if (d.error) {
+      setToast(d.error); setTimeout(() => setToast(''), 4500)
+      apiFetch('/api/lots/' + encodeURIComponent(lot.id) + '?fresh=1&_=' + Date.now(), { headers: authHeaders() }).then(r => r.json()).then(x => { if (x.lot) setSelected(x.bid_history ? { ...x.lot, bid_history: x.bid_history } : x.lot) }).catch(() => {})
+      return d
+    }
+    setToast('You bought it. Complete checkout to finish.'); setTimeout(() => setToast(''), 3500)
+    closeLot(); loadOrders(); loadLots({ append: false })
+    if (d.order_id) openCheckout({ orderId: d.order_id })
+    return d
   }
 
   const placeBid = async (lotId, amount) => {
@@ -1701,7 +1722,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -1739,7 +1760,7 @@ export default function App() {
         </div>
       )}
       {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
-      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
+      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit, lotId, draft, publish }) => {
         const keys = []
         const alts = []
         for (const ph of photos || []) {
@@ -1756,6 +1777,9 @@ export default function App() {
         if (edit && lotId) {
           const body = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100), hours: parseInt(hours, 10) || undefined }
           if (listingType === 'fixed') body.min_offer_cents = Number.isFinite(minOfferVal) ? minOfferVal : null
+          const toCents = (v) => (v === '' || v == null || !Number.isFinite(parseFloat(v))) ? null : Math.round(parseFloat(v) * 100)
+          if (listingType === 'fixed') { body.auto_accept_cents = toCents(autoAccept); body.auto_decline_cents = toCents(autoDecline) }
+          else body.buy_now_cents = toCents(buyNow)
           if (listingType === 'auction') body.auto_relist_max = parseInt(autoRelist, 10) || 0
           else body.auto_relist_max = 0
           if (keys.length) { body.image_keys = keys.join(','); body.image_alts = alts }
@@ -1779,6 +1803,11 @@ export default function App() {
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
         const payload = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100) || 100, ends_at: draft ? null : (listingType === 'fixed' ? null : ends_at), image_key: keys.join(','), image_alts: alts, listing_type: listingType, reserve_price: reserveCents, draft: !!draft }
         if (listingType === 'fixed' && Number.isFinite(minOfferVal) && minOfferVal > 0) payload.min_offer_cents = minOfferVal
+        {
+          const cents = (v) => (v === '' || v == null || !Number.isFinite(parseFloat(v)) || parseFloat(v) <= 0) ? null : Math.round(parseFloat(v) * 100)
+          if (listingType === 'fixed') { if (cents(autoAccept)) payload.auto_accept_cents = cents(autoAccept); if (cents(autoDecline)) payload.auto_decline_cents = cents(autoDecline) }
+          else if (cents(buyNow)) payload.buy_now_cents = cents(buyNow)
+        }
         if (listingType === 'auction') payload.auto_relist_max = parseInt(autoRelist, 10) || 0
         const created = await apiFetch('/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) }).then(r => r.json())
         if (created.error) {

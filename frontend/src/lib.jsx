@@ -1165,6 +1165,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             <span>{sold} sold</span>
             <span>{seller.follower_count || 0} follower{(seller.follower_count || 0) === 1 ? '' : 's'}</span>
             {data.active_count != null ? <span>{data.active_count} listed</span> : null}
+            {seller.cancellation && seller.cancellation.show ? <span className="shop-cancel-rate" >Cancellation rate {seller.cancellation.label}</span> : null}
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
             {seller.badge_fast_shipper ? <span style={{ fontSize: 11, fontWeight: 700, background: '#e8f6ee', color: '#1b6b45', borderRadius: 999, padding: '3px 8px' }}>Fast shipper</span> : null}
@@ -1314,7 +1315,41 @@ export function Countdown({ endsAt }) {
   return <span>{time}</span>
 }
 
-export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
+// Feature 39: Buy It Now on an auction. Shown while the seller's BIN price is still on offer (see shared/negotiate.js).
+function BuyItNow({ lot, onBuy }) {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const confirmRef = useRef(null)
+  useEffect(() => { setConfirming(false); setBusy(false) }, [lot.id, lot.buy_now_cents])
+  useEffect(() => { if (confirming && confirmRef.current) confirmRef.current.focus() }, [confirming])
+  const price = money(lot.buy_now_cents)
+  const go = async () => {
+    if (busy) return
+    setBusy(true)
+    try { await onBuy(lot) } finally { setBusy(false); setConfirming(false) }
+  }
+  return (
+    <div className="bin-panel" role="group" aria-label="Buy It Now" style={{ marginBottom: 10, padding: '12px 14px', background: '#FBF1E3', border: '1px solid #E5C9A0', borderRadius: 12 }}>
+      {!confirming ? (
+        <>
+          <button type="button" className="bin-btn" onClick={() => setConfirming(true)} style={{ width: '100%', padding: '14px 16px', minHeight: 44, background: '#A33C13', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 700, cursor: 'pointer' }}>Buy It Now · {price}</button>
+          <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 6 }}>Skip the bidding and end this auction now. {lot.has_reserve ? 'Available until the reserve is met.' : 'Available until the first bid is placed.'}</div>
+        </>
+      ) : (
+        <div>
+          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Buy this for {price}?</div>
+          <div style={{ fontSize: 13, color: '#5C4A3A', marginBottom: 10 }}>The auction ends right away, and you'll go straight to checkout. Bidders are told it ended early.</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button ref={confirmRef} type="button" disabled={busy} onClick={go} style={{ flex: 1, padding: '12px 14px', minHeight: 44, background: '#A33C13', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 700, cursor: 'pointer' }}>{busy ? 'Buying…' : 'Yes, buy it now'}</button>
+            <button type="button" disabled={busy} onClick={() => setConfirming(false)} style={{ padding: '12px 14px', minHeight: 44, background: '#fff', color: '#2A1C12', border: '1px solid #D7C0A6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Not now</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
   const [relisting, setRelisting] = useState(false)
@@ -1569,6 +1604,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
         <div style={{ fontSize: 13, color: '#555', background: '#f6f4f1', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
           {lot.views || 0} views · {lot.favorite_count || 0} watching
           {lot.status === 'draft' ? ' · Draft' : ''}
+          {lot.listing_type !== 'fixed' && Number(lot.buy_now_cents) > 0 ? ' · Buy It Now ' + money(lot.buy_now_cents) + (lot.buy_now_available ? '' : ' (ended)') : ''}
         </div>
       )}
       {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft') && !(Number(lot.bid_count) > 0) && onEdit && (
@@ -1655,6 +1691,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
             })}
           </div>
           <button type="button" onClick={() => { onBid(lot.id, amount); setAmount('') }} style={{ width: '100%', marginBottom: 8, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Set max bid</button>
+          {item.buy_now_available && Number(item.buy_now_cents) > 0 && !(user && user.id === lot.seller_id) && onBuyItNow ? <BuyItNow lot={item} onBuy={onBuyItNow} /> : null}
         </div>
       ) : null)}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1761,7 +1798,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
           ? <div className="lot-badge is-sold" style={{ position: 'absolute', top: 8, left: 8, background: '#5C4A3A', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Sold</div>
           : isFixed
           ? <div className="lot-badge is-buynow" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Buy now</div>
-          : <div className="lot-badge is-auction" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Auction</div>}
+          : <div className="lot-badge is-auction" style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>{lot.buy_now_available && Number(lot.buy_now_cents) > 0 ? 'Auction · Buy It Now' : 'Auction'}</div>}
         {lot.my_bid_state ? <div style={{ position: 'absolute', top: 36, left: 8 }}><BidStateBadge lot={lot} /></div> : null}
         {lotImageList(lot.image_keys).length > 1 && <div style={{ position: 'absolute', bottom: 8, right: 8, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>📷 {lotImageList(lot.image_keys).length}</div>}
         {!!lot.seller_away && <div style={{ position: 'absolute', bottom: 8, left: 8, background: '#f3effb', color: '#5b4a8a', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Seller away</div>}

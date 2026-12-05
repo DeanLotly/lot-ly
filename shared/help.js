@@ -55,6 +55,7 @@ export const HELP_ARTICLES = [
       p("Many buy-now listings accept offers. Auctions do not. From the item page you can suggest a price; the seller can accept, decline, or counter. You can also counter or decline a seller’s reply."),
       p("There is a minimum offer the seller can set (or a site default). Offers apply to a single item. For several items from the same seller, you can also request a bundle offer from the bundle tray."),
       p("If the seller accepts, you complete checkout from Account → Orders at the agreed price. Sold or removed items cannot be offered on."),
+      p("Some sellers set automatic limits, so a good offer can be accepted instantly, and a very low one is declined with a polite note. See Auto-accept and auto-decline offers."),
     ],
   },
   {
@@ -190,6 +191,7 @@ export const HELP_ARTICLES = [
       p("Buyers can cancel on their own for 30 minutes after paying, and any time after the seller misses the listing’s handling time. In between, the seller may already be packing it, so you send a cancellation request. The seller can approve it (you are refunded in full) or decline it."),
       p("Sellers can cancel an unshipped order at any time and pick a reason, such as the item no longer being available. The buyer is refunded in full. Cancelling because you can’t ship, or never shipping, is counted on your seller dashboard for 90 days. Approving a buyer’s own request is not."),
       p("If an order sits unshipped for 4 days after its handling time, it cancels itself and the buyer is refunded in full."),
+      p("A seller’s shop page shows a cancellation rate once they have 5 or more orders in the last 90 days. It counts orders the seller cancelled themselves (not ones a buyer asked them to cancel, and not buyer cancellations) and orders that cancelled because they were never shipped."),
       L(p("The refund goes straight back to the buyer’s Lot-ly balance and appears in the wallet history as a refund. The item stays marked sold until the seller relists it from My listings.")),
       C(p("A card payment is refunded to the original card, which can take a few days to show up. The item stays marked sold until the seller relists it from My listings.")),
     ],
@@ -238,6 +240,39 @@ export const HELP_ARTICLES = [
       p("If a bid is placed in the last 2 minutes of an auction, the end time is extended by 2 minutes. Extensions can add up to 30 minutes in total. After that cap, the auction can end even if bids are still coming in near the close."),
       p("When the auction ends with a reserve met (or no reserve) and a leading bidder, that bidder wins and can check out at the final price, plus shipping and the Buyer Protection fee. If you are outbid, you will see it on the item and in your notifications and Account → Bids."),
       p("Bid history on the item shows public bids with masked bidder names and a feedback count, not anyone’s max bid."),
+    ],
+  },
+  {
+    category: "auctions-bidding",
+    slug: "buy-it-now",
+    title: "Buy It Now on auctions",
+    description: "End an auction early at the seller’s Buy It Now price.",
+    body: [
+      p("Some auctions have a Buy It Now price. If you see a Buy It Now button, you can skip the bidding: tap it, confirm, and the auction ends right away with you as the buyer. You go straight to checkout at that price, plus shipping and the Buyer Protection fee."),
+      h2("When it is available"),
+      ul([
+        "On an auction with no reserve, Buy It Now is available until the first bid is placed.",
+        "On an auction with a reserve, it stays available until the reserve is met, so bids under the reserve do not remove it.",
+        "It is not available once the auction has ended or sold.",
+      ]),
+      p("If someone bids a moment before you confirm, Buy It Now is gone and you are told; you can still bid. If you buy a moment before someone else bids, their bid is not placed. Only one of you can win."),
+      p("Everyone who had bid on the item is notified that the auction ended early. Sellers can add a Buy It Now price when they list an auction, as long as it is at least 30% above the starting bid (and not below the reserve). It can only be set or changed while the auction has no bids."),
+    ],
+  },
+  {
+    category: "bundles-offers",
+    slug: "offer-automation",
+    title: "Auto-accept and auto-decline offers",
+    description: "Sellers can set private limits so offers are settled instantly.",
+    body: [
+      p("On a buy-now listing, sellers can set two private limits. Buyers never see them."),
+      ul([
+        "Auto-accept: an offer at or above this amount is accepted at once, and the buyer goes straight to checkout.",
+        "Auto-decline: an offer below this amount is declined at once with a polite note. The note never says what the limit is.",
+      ]),
+      p("The limits must make sense together: auto-decline is lower than auto-accept, and auto-accept is no higher than the price. Offers between the two limits wait for the seller as usual."),
+      p("The limits also apply to a buyer’s counter-offer: a counter at or above auto-accept is accepted, and one below auto-decline is turned down politely while the seller’s counter stays open. For bundle offers, auto-accept applies when every item in the bundle has one (the bundle must reach the total), and auto-decline adds up the limits that are set."),
+      p("Offers settled this way are marked “automatically” in Account → Offers and in the message thread."),
     ],
   },
   {

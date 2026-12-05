@@ -312,6 +312,10 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
   const [pkgHt, setPkgHt] = useState(lot && lot.package_height_in ? String(lot.package_height_in) : '')
   const [pkgWt, setPkgWt] = useState(lot && lot.package_weight_oz ? String(lot.package_weight_oz) : '')
   const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
+  // Feature 39: Buy It Now (auctions) and private offer thresholds (fixed price).
+  const [buyNow, setBuyNow] = useState(lot && lot.buy_now_cents ? String(lot.buy_now_cents / 100) : '')
+  const [autoAccept, setAutoAccept] = useState(lot && lot.auto_accept_cents ? String(lot.auto_accept_cents / 100) : '')
+  const [autoDecline, setAutoDecline] = useState(lot && lot.auto_decline_cents ? String(lot.auto_decline_cents / 100) : '')
   const [photos, setPhotos] = useState(() => {
     if (!lot) return []
     let alts = []
@@ -324,7 +328,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
     setUploading(true)
     setFormErr('')
     setFormHelp('')
-    const result = await onCreate({ title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
     setUploading(false)
     if (result && result.error) {
       setFormErr(result.error)
@@ -466,6 +470,39 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           {listingType === 'fixed' && (
             <input type="number" step="0.01" min="0" placeholder="Minimum offer (optional)" value={minOffer} onChange={e => setMinOffer(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           )}
+          {listingType === 'auction' && (() => {
+            const startC = Math.round(parseFloat(bid) * 100) || 0
+            const minC = Math.ceil(startC * 1.3 - 1e-9)
+            const v = buyNow === '' ? null : Math.round(parseFloat(buyNow) * 100)
+            const resC = Math.round(parseFloat(reserve) * 100) || 0
+            const err = v == null ? '' : (!Number.isFinite(v) || v <= 0) ? 'Enter a valid price.' : (startC && v < minC) ? `Must be at least ${money(minC)}, which is 30% above the starting bid.` : (resC && v < resC) ? `Can't be lower than your reserve (${money(resC)}).` : ''
+            return (
+              <div className="bin-field" style={{ display: 'grid', gap: 6 }}>
+                <label htmlFor="listing-buy-now" style={{ fontSize: 13, color: '#444' }}>Buy It Now price (optional)</label>
+                <input id="listing-buy-now" type="number" step="0.01" min="0" inputMode="decimal" placeholder={startC ? `At least ${money(minC)}` : 'Price'} value={buyNow} onChange={e => setBuyNow(e.target.value)} aria-invalid={err ? 'true' : undefined} aria-describedby="listing-buy-now-help" style={{ padding: '14px 16px', border: '1px solid ' + (err ? '#c0391b' : '#e5e5e5'), borderRadius: 12, fontSize: 15, outline: 'none' }} />
+                <div id="listing-buy-now-help" role={err ? 'alert' : undefined} style={{ fontSize: 12, color: err ? '#a32a10' : '#5C4A3A' }}>{err || 'Lets a buyer end the auction right away at this price. It disappears after the first bid' + (resC ? ', or once your reserve is met.' : '.')}</div>
+              </div>
+            )
+          })()}
+          {listingType === 'fixed' && (() => {
+            const priceC = Math.round(parseFloat(bid) * 100) || 0
+            const a = autoAccept === '' ? null : Math.round(parseFloat(autoAccept) * 100)
+            const d = autoDecline === '' ? null : Math.round(parseFloat(autoDecline) * 100)
+            const bad = (x) => x != null && (!Number.isFinite(x) || x <= 0)
+            const aErr = bad(a) ? 'Enter a valid amount.' : (a && priceC && a > priceC) ? `Can't be higher than your price (${money(priceC)}).` : ''
+            const dErr = bad(d) ? 'Enter a valid amount.' : (d && priceC && d >= priceC) ? `Must be below your price (${money(priceC)}).` : (a && d && d >= a) ? 'Must be lower than auto-accept.' : ''
+            return (
+              <fieldset className="offer-rules" style={{ border: '1px solid #ecdcb8', background: '#faf5e8', borderRadius: 12, padding: '12px 14px', margin: 0, display: 'grid', gap: 8 }}>
+                <legend style={{ fontSize: 13, fontWeight: 700, padding: '0 6px' }}>Offer automation <span style={{ fontWeight: 500, color: '#5C4A3A' }}>(private, only you see it)</span></legend>
+                <label htmlFor="listing-auto-accept" style={{ fontSize: 13, color: '#444' }}>Auto-accept offers at or above</label>
+                <input id="listing-auto-accept" type="number" step="0.01" min="0" inputMode="decimal" placeholder="Off" value={autoAccept} onChange={e => setAutoAccept(e.target.value)} aria-invalid={aErr ? 'true' : undefined} aria-describedby="listing-auto-accept-help" style={{ padding: '12px 14px', border: '1px solid ' + (aErr ? '#c0391b' : '#e5e5e5'), borderRadius: 12, fontSize: 15, outline: 'none', background: '#fff' }} />
+                {aErr ? <div id="listing-auto-accept-help" role="alert" style={{ fontSize: 12, color: '#a32a10' }}>{aErr}</div> : <div id="listing-auto-accept-help" style={{ fontSize: 12, color: '#5C4A3A' }}>The buyer goes straight to checkout.</div>}
+                <label htmlFor="listing-auto-decline" style={{ fontSize: 13, color: '#444' }}>Auto-decline offers below</label>
+                <input id="listing-auto-decline" type="number" step="0.01" min="0" inputMode="decimal" placeholder="Off" value={autoDecline} onChange={e => setAutoDecline(e.target.value)} aria-invalid={dErr ? 'true' : undefined} aria-describedby="listing-auto-decline-help" style={{ padding: '12px 14px', border: '1px solid ' + (dErr ? '#c0391b' : '#e5e5e5'), borderRadius: 12, fontSize: 15, outline: 'none', background: '#fff' }} />
+                {dErr ? <div id="listing-auto-decline-help" role="alert" style={{ fontSize: 12, color: '#a32a10' }}>{dErr}</div> : <div id="listing-auto-decline-help" style={{ fontSize: 12, color: '#5C4A3A' }}>The buyer gets a polite note and never sees this number. Counter-offers and bundles follow the same limits.</div>}
+              </fieldset>
+            )
+          })()}
           {(!editing || (lot && lot.status === 'draft')) && (
             <button type="button" disabled={uploading} onClick={() => submit(null, { draft: true })} style={{ padding: '16px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
               {uploading ? 'Saving...' : 'Save draft'}
@@ -997,7 +1034,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
         <div style={{ fontSize: 14, fontWeight: 600, color: isSeller ? '#2a7' : '#111' }}>${((isSeller ? order.amount : order.total) / 100).toFixed(2)}</div>
       </div>
       <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>
-        {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : order.source === 'auction' ? ' · auction won' : ''}{order.item_count > 1 ? ` · bundle of ${order.item_count}` : ''}
+        {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : order.source === 'auction' ? ' · auction won' : order.source === 'auction_bin' ? ' · Buy It Now' : ''}{order.item_count > 1 ? ` · bundle of ${order.item_count}` : ''}
       </div>
       {(order.items || []).length > 1 && (
         <div style={{ marginBottom: 12, padding: '8px 10px', background: '#f8f8f8', borderRadius: 8, fontSize: 12, color: '#333' }}>
@@ -1893,7 +1930,7 @@ export function OfferChainCard({ chain, user, onRespond }) {
     <div style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
         <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.is_bundle && latest.item_count > 1 ? ((latest.title || 'Bundle') + ' + ' + (latest.item_count - 1) + ' more') : latest.title}</div>
-        <div style={{ fontSize: 12, color: statusColor[latest.status] || '#6b6b6b', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
+        <div style={{ fontSize: 12, color: statusColor[latest.status] || '#6b6b6b', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.auto_action ? ' automatically' : ''}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
       </div>
       {latest.list_price ? <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{latest.is_bundle ? 'Bundled price' : 'List price'} {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
       {latest.items && latest.items.length > 1 ? (
