@@ -114,7 +114,53 @@ const canRelistLot = async (env, lot) => {
 
 
 const LOT_SELECT = `l.*, u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
-          (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count`;
+          (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
+          (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = l.seller_id AND r.role = 'buyer') AS seller_rating_avg,
+          (SELECT COUNT(*) FROM reviews r WHERE r.reviewee_id = l.seller_id AND r.role = 'buyer') AS seller_rating_count,
+          (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
+
+const REVIEW_WINDOW = 14 * 86400;
+const UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
+const UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/jpg"];
+
+const ratingSummary = async (env, userId) => {
+  const row = await env.DB.prepare(`
+    SELECT
+      AVG(CASE WHEN role = 'buyer' THEN rating END) AS seller_avg,
+      COUNT(CASE WHEN role = 'buyer' THEN 1 END) AS seller_count,
+      AVG(CASE WHEN role = 'seller' THEN rating END) AS buyer_avg,
+      COUNT(CASE WHEN role = 'seller' THEN 1 END) AS buyer_count,
+      AVG(rating) AS avg,
+      COUNT(*) AS count
+    FROM reviews WHERE reviewee_id = ?
+  `).bind(userId).first();
+  const num = (v) => (v == null ? null : Math.round(Number(v) * 10) / 10);
+  return {
+    rating_avg: num(row && row.seller_avg),
+    rating_count: (row && row.seller_count) || 0,
+    buyer_rating_avg: num(row && row.buyer_avg),
+    buyer_rating_count: (row && row.buyer_count) || 0,
+    overall_avg: num(row && row.avg),
+    overall_count: (row && row.count) || 0,
+  };
+};
+
+const attachReviews = async (env, now, orders, userId) => {
+  if (!orders.length) return orders;
+  const ids = orders.map((o) => o.id);
+  const ph = ids.map(() => "?").join(",");
+  const { results } = await env.DB.prepare(`SELECT id, order_id, reviewer_id, reviewee_id, role, rating, body, created_at FROM reviews WHERE order_id IN (${ph})`).bind(...ids).all();
+  const byOrder = {};
+  for (const r of results) (byOrder[r.order_id] ||= []).push(r);
+  return orders.map((o) => {
+    const revs = byOrder[o.id] || [];
+    const mine = revs.find((r) => r.reviewer_id === userId) || null;
+    const theirs = revs.find((r) => r.reviewer_id !== userId) || null;
+    const deadline = o.confirmed_at ? o.confirmed_at + REVIEW_WINDOW : null;
+    const can_review = o.status === "confirmed" && !mine && !!deadline && now < deadline;
+    return { ...o, my_review: mine, their_review: theirs, can_review, review_deadline: can_review || mine ? deadline : null };
+  });
+};
 
 const b64urlEnc = (obj) => btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const b64urlDec = (str) => {
@@ -128,7 +174,7 @@ const b64urlDec = (str) => {
 };
 const escapeLike = (s) => String(s).replace(/([\\%_])/g, "\\$1");
 
-const listLots = async (env, url) => {
+const listLots = async (env, url, userId = null) => {
   const q = url.searchParams;
   const status = q.get("status") || "active";
   const category = (q.get("category") || "").trim();
@@ -161,6 +207,11 @@ const listLots = async (env, url) => {
   const binds = [status];
   if (category && category !== "All") { where.push("l.category = ?"); binds.push(category); }
   if (sellerId) { where.push("l.seller_id = ?"); binds.push(sellerId); }
+  if (q.get("following") === "1") {
+    if (!userId) return { lots: [], total: 0, limit, page: 1, sort: "newest", next_cursor: null, next_page: null, has_more: false };
+    where.push("l.seller_id IN (SELECT seller_id FROM follows WHERE follower_id = ?)");
+    binds.push(userId);
+  }
   if (condition) { where.push("LOWER(COALESCE(l.condition, '')) = LOWER(?)"); binds.push(condition); }
   if (size) { where.push("LOWER(TRIM(COALESCE(l.size, ''))) = LOWER(?)"); binds.push(size); }
   if (brand) { where.push("LOWER(COALESCE(l.brand, '')) LIKE LOWER(?) ESCAPE '\\'"); binds.push("%" + escapeLike(brand) + "%"); }
@@ -189,13 +240,17 @@ const listLots = async (env, url) => {
   }
   const offset = useCursor ? 0 : (page - 1) * limit;
 
+  const favSelect = userId
+    ? ", EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited"
+    : ", 0 AS favorited";
+  const selectBinds = userId ? [userId] : [];
   const { results } = await env.DB.prepare(`
-    SELECT ${LOT_SELECT}
+    SELECT ${LOT_SELECT}${favSelect}
     FROM lots l LEFT JOIN users u ON u.id = l.seller_id
     WHERE ${listWhere}
     ORDER BY ${sort.sql}
     LIMIT ? OFFSET ?
-  `).bind(...listBinds, limit + 1, offset).all();
+  `).bind(...selectBinds, ...listBinds, limit + 1, offset).all();
 
   const extra = results.length > limit;
   const lots = extra ? results.slice(0, limit) : results;
@@ -223,7 +278,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" };
+    const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" };
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     const json = (data, status = 200) => Response.json(data, { status, headers: { ...cors, "Content-Type": "application/json" } });
     const now = Math.floor(Date.now() / 1000);
@@ -298,7 +353,8 @@ export default {
     }
     if (path === "/api/lots" && request.method === "GET") {
       try {
-        const result = await listLots(env, url);
+        const viewer = await userIdFromRequest();
+        const result = await listLots(env, url, viewer);
         return json(result);
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -306,11 +362,13 @@ export default {
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && request.method === "GET") {
       const lotId = path.split("/")[3];
+      const viewer = await userIdFromRequest();
       const lot = await env.DB.prepare(`
-        SELECT ${LOT_SELECT}
+        SELECT ${LOT_SELECT},
+          EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited
         FROM lots l LEFT JOIN users u ON u.id = l.seller_id
         WHERE l.id = ?
-      `).bind(lotId).first();
+      `).bind(viewer || "", lotId).first();
       if (!lot) return json({ error: "Listing not found" }, 404);
       return json({ lot });
     }
@@ -318,13 +376,31 @@ export default {
       const sellerId = decodeURIComponent(path.split("/")[3]);
       const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at FROM users WHERE id = ?").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
+      const viewer = await userIdFromRequest();
       const listUrl = new URL(url);
       if (!listUrl.searchParams.get("seller_id") && !listUrl.searchParams.get("seller")) listUrl.searchParams.set("seller_id", sellerId);
       if (!listUrl.searchParams.get("status")) listUrl.searchParams.set("status", "active");
       try {
-        const result = await listLots(env, listUrl);
-        const counts = await env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(sellerId).first();
-        return json({ seller: { id: seller.id, name: seller.name || seller.username || "Seller", username: seller.username, is_demo: seller.is_demo, member_since: seller.created_at }, active_count: counts?.active || 0, sold_count: counts?.sold || 0, ...result });
+        const result = await listLots(env, listUrl, viewer);
+        const [counts, rating, followRow, followingRow, reviewPage] = await Promise.all([
+          env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(sellerId).first(),
+          ratingSummary(env, sellerId),
+          env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(sellerId).first(),
+          viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, sellerId).first() : null,
+          env.DB.prepare(`SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.is_demo, r.created_at, u.name AS reviewer_name
+            FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
+            WHERE r.reviewee_id = ? ORDER BY r.created_at DESC LIMIT 30`).bind(sellerId).all(),
+        ]);
+        return json({
+          seller: {
+            id: seller.id, name: seller.name || seller.username || "Seller", username: seller.username,
+            is_demo: seller.is_demo, member_since: seller.created_at,
+            ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok),
+          },
+          reviews: reviewPage.results,
+          active_count: counts?.active || 0, sold_count: counts?.sold || 0,
+          ...result,
+        });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -418,11 +494,18 @@ export default {
     }
     if (path === "/api/upload" && request.method === "POST") {
       try {
+        const uploader = await userIdFromRequest();
+        if (!uploader) return json({ error: "Sign in to upload" }, 401);
         const form = await request.formData();
         const file = form.get("file");
-        if (!file) return json({ error: "No file" }, 400);
-        const key = crypto.randomUUID() + "-" + file.name.replace(/[^a-zA-Z0-9.-]/g, "");
-        await env.IMAGES.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+        if (!file || typeof file === "string") return json({ error: "No file" }, 400);
+        const type = (file.type || "").toLowerCase();
+        if (!UPLOAD_TYPES.includes(type)) return json({ error: "Please upload a JPEG, PNG, WebP, or GIF image" }, 400);
+        const size = Number(file.size) || 0;
+        if (size > UPLOAD_MAX_BYTES) return json({ error: "Image must be 8 MB or smaller" }, 400);
+        const safe = (file.name || "image").replace(/[^a-zA-Z0-9.-]/g, "");
+        const key = crypto.randomUUID() + "-" + safe;
+        await env.IMAGES.put(key, file.stream(), { httpMetadata: { contentType: type === "image/jpg" ? "image/jpeg" : type } });
         return json({ key });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -797,7 +880,8 @@ export default {
       const where = role === "buyer" ? "o.buyer_id = ?" : role === "seller" ? "o.seller_id = ?" : "(o.buyer_id = ? OR o.seller_id = ?)";
       const binds = role === "buyer" || role === "seller" ? [userId] : [userId, userId];
       const { results } = await env.DB.prepare(`${ORDER_SELECT} WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`).bind(...binds).all();
-      return json({ orders: results.map((o) => withRole(o, userId)) });
+      const withRev = await attachReviews(env, now, results, userId);
+      return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
       const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm))?$/);
@@ -813,7 +897,8 @@ export default {
           const action = m[2];
           if (!action) {
             if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-            return json({ order: withRole(order, userId) });
+            const [one] = await attachReviews(env, now, [order], userId);
+            return json({ order: withRole(one, userId) });
           }
           if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
           let result;
@@ -838,7 +923,8 @@ export default {
           }
           if (!result.meta.changes) return json({ error: "Order was updated by someone else, refresh and try again" }, 409);
           const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
-          return json({ order: withRole(updated, userId) });
+          const [one] = await attachReviews(env, now, [updated], userId);
+          return json({ order: withRole(one, userId) });
         } catch (e) {
           return json({ error: e.message }, 400);
         }
@@ -949,6 +1035,140 @@ export default {
         return json({ error: e.message }, 400);
       }
     }
+
+    // ---- Reviews, follows, favorites ----
+    if (path === "/api/reviews" && request.method === "POST") {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to leave a review" }, 401);
+        const body = await request.json();
+        const order = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(body.order_id).first();
+        if (!order) return json({ error: "Order not found" }, 404);
+        if (order.buyer_id !== userId && order.seller_id !== userId) return json({ error: "Not your order" }, 403);
+        if (order.status !== "confirmed") return json({ error: "You can only review a completed order" }, 409);
+        if (!order.confirmed_at || now >= order.confirmed_at + REVIEW_WINDOW) return json({ error: "The 14-day review window has closed" }, 409);
+        const rating = parseInt(body.rating, 10);
+        if (!(rating >= 1 && rating <= 5)) return json({ error: "Choose a rating from 1 to 5 stars" }, 400);
+        const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
+        const role = order.buyer_id === userId ? "buyer" : "seller";
+        const revieweeId = role === "buyer" ? order.seller_id : order.buyer_id;
+        const id = crypto.randomUUID();
+        try {
+          await env.DB.prepare("INSERT INTO reviews (id, order_id, reviewer_id, reviewee_id, role, rating, body, is_demo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)").bind(id, order.id, userId, revieweeId, role, rating, text, now).run();
+        } catch (e) {
+          if (/UNIQUE/i.test(String(e.message || e))) return json({ error: "You already reviewed this order" }, 409);
+          throw e;
+        }
+        const review = { id, order_id: order.id, reviewer_id: userId, reviewee_id: revieweeId, role, rating, body: text, created_at: now };
+        return json({ review }, 201);
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
+    if (path === "/api/reviews" && request.method === "GET") {
+      const userId = url.searchParams.get("user_id") || url.searchParams.get("seller_id");
+      if (!userId) return json({ error: "user_id is required" }, 400);
+      const role = (url.searchParams.get("role") || "all").toLowerCase();
+      const roleSql = role === "buyer" || role === "seller" ? "AND r.role = ?" : "";
+      const binds = roleSql ? [userId, role] : [userId];
+      const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get("limit") || "30", 10) || 30));
+      const { results } = await env.DB.prepare(`
+        SELECT r.id, r.order_id, r.reviewer_id, r.reviewee_id, r.role, r.rating, r.body, r.is_demo, r.created_at, u.name AS reviewer_name
+        FROM reviews r LEFT JOIN users u ON u.id = r.reviewer_id
+        WHERE r.reviewee_id = ? ${roleSql}
+        ORDER BY r.created_at DESC LIMIT ?
+      `).bind(...binds, limit).all();
+      const summary = await ratingSummary(env, userId);
+      return json({ reviews: results, ...summary });
+    }
+    if (path === "/api/follows" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in to follow a seller" }, 401);
+      const body = await request.json();
+      const sellerId = body.seller_id;
+      if (!sellerId) return json({ error: "seller_id is required" }, 400);
+      if (sellerId === userId) return json({ error: "You can't follow yourself" }, 400);
+      const seller = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(sellerId).first();
+      if (!seller) return json({ error: "Seller not found" }, 404);
+      await env.DB.prepare("INSERT OR IGNORE INTO follows (follower_id, seller_id, created_at) VALUES (?, ?, ?)").bind(userId, sellerId, now).run();
+      const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(sellerId).first();
+      return json({ following: true, follower_count: n?.n || 0 });
+    }
+    if (path === "/api/follows" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ sellers: [] });
+      const { results } = await env.DB.prepare(`
+        SELECT u.id, u.name, u.username, u.is_demo, f.created_at
+        FROM follows f JOIN users u ON u.id = f.seller_id
+        WHERE f.follower_id = ? ORDER BY f.created_at DESC LIMIT 200
+      `).bind(userId).all();
+      return json({ sellers: results });
+    }
+    {
+      const fm = path.match(/^\/api\/follows\/([^/]+)$/);
+      if (fm && request.method === "DELETE") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const sellerId = decodeURIComponent(fm[1]);
+        await env.DB.prepare("DELETE FROM follows WHERE follower_id = ? AND seller_id = ?").bind(userId, sellerId).run();
+        const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(sellerId).first();
+        return json({ following: false, follower_count: n?.n || 0 });
+      }
+    }
+    if (path === "/api/favorites" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const { results } = await env.DB.prepare(`
+        SELECT ${LOT_SELECT}, 1 AS favorited
+        FROM favorites f JOIN lots l ON l.id = f.lot_id
+        LEFT JOIN users u ON u.id = l.seller_id
+        WHERE f.user_id = ?
+        ORDER BY f.created_at DESC LIMIT 200
+      `).bind(userId).all();
+      return json({ lots: results, total: results.length });
+    }
+    if (path === "/api/favorites" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in to save a favorite" }, 401);
+      const body = await request.json();
+      const lotId = body.lot_id;
+      if (!lotId) return json({ error: "lot_id is required" }, 400);
+      const lot = await env.DB.prepare("SELECT id FROM lots WHERE id = ?").bind(lotId).first();
+      if (!lot) return json({ error: "Listing not found" }, 404);
+      await env.DB.prepare("INSERT OR IGNORE INTO favorites (user_id, lot_id, created_at) VALUES (?, ?, ?)").bind(userId, lotId, now).run();
+      const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM favorites WHERE lot_id = ?").bind(lotId).first();
+      return json({ favorited: true, favorite_count: n?.n || 0 });
+    }
+    if (path === "/api/favorites/migrate" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const body = await request.json().catch(() => ({}));
+      const ids = Array.isArray(body.lot_ids) ? body.lot_ids.filter((x) => typeof x === "string" && x).slice(0, 200) : [];
+      for (const lotId of ids) {
+        const lot = await env.DB.prepare("SELECT id FROM lots WHERE id = ?").bind(lotId).first();
+        if (lot) await env.DB.prepare("INSERT OR IGNORE INTO favorites (user_id, lot_id, created_at) VALUES (?, ?, ?)").bind(userId, lotId, now).run();
+      }
+      const { results } = await env.DB.prepare(`
+        SELECT ${LOT_SELECT}, 1 AS favorited
+        FROM favorites f JOIN lots l ON l.id = f.lot_id
+        LEFT JOIN users u ON u.id = l.seller_id
+        WHERE f.user_id = ?
+        ORDER BY f.created_at DESC LIMIT 200
+      `).bind(userId).all();
+      return json({ lots: results, total: results.length, migrated: ids.length });
+    }
+    {
+      const fm = path.match(/^\/api\/favorites\/([^/]+)$/);
+      if (fm && request.method === "DELETE") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const lotId = decodeURIComponent(fm[1]);
+        await env.DB.prepare("DELETE FROM favorites WHERE user_id = ? AND lot_id = ?").bind(userId, lotId).run();
+        const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM favorites WHERE lot_id = ?").bind(lotId).first();
+        return json({ favorited: false, favorite_count: n?.n || 0 });
+      }
+    }
+
     return new Response("Lot-ly API", { headers: cors });
   }
 };

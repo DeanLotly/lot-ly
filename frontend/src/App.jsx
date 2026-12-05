@@ -1,6 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 
 const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
+function authHeaders(json) {
+  const h = { Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }
+  if (json) h['Content-Type'] = 'application/json'
+  return h
+}
+function StarRating({ value, onChange, size = 18 }) {
+  const current = Number(value) || 0
+  return (
+    <span style={{ display: 'inline-flex', gap: 1, verticalAlign: 'middle' }}>
+      {[1, 2, 3, 4, 5].map(n => (
+        <span key={n} onClick={onChange ? (e) => { e.stopPropagation(); onChange(n) } : undefined} style={{ cursor: onChange ? 'pointer' : 'default', fontSize: size, color: n <= current ? '#c4a012' : '#ddd', lineHeight: 1 }}>{n <= current ? '★' : '☆'}</span>
+      ))}
+    </span>
+  )
+}
+function RatingLabel({ avg, count, style }) {
+  if (!count) return null
+  return <span style={{ color: '#8a6d12', fontWeight: 600, ...style }}>★{Number(avg).toFixed(1)} ({count})</span>
+}
 const CATS = [
   { id: 'All', slugs: [] },
   { id: 'Fashion', slugs: ['fashion'] },
@@ -54,6 +73,7 @@ function parsePath(pathname, search) {
   if ((m = path.match(/^\/item\/([^/]+)$/))) return { name: 'item', id: decodeURIComponent(m[1]) }
   if ((m = path.match(/^\/seller\/([^/]+)$/))) return { name: 'seller', id: decodeURIComponent(m[1]) }
   if (path === '/watchlist') return { name: 'watchlist' }
+  if (path === '/following') return { name: 'following' }
   if (path === '/account' || path.startsWith('/account/')) {
     const rest = path === '/account' ? 'overview' : path.slice('/account/'.length).split('/')[0]
     return { name: 'account', section: ACCOUNT_SECTIONS.includes(rest) ? rest : 'overview' }
@@ -182,24 +202,27 @@ function FilterBar({ filters, total, onChange, onClear }) {
   )
 }
 
-function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRelist }) {
+function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRelist, onNeedAuth }) {
   const [seller, setSeller] = useState(null)
   const [lots, setLots] = useState([])
+  const [reviews, setReviews] = useState([])
   const [total, setTotal] = useState(0)
   const [cursor, setCursor] = useState(null)
   const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [sold, setSold] = useState(0)
+  const [followBusy, setFollowBusy] = useState(false)
   const load = async (append) => {
     const qs = new URLSearchParams({ limit: String(LIMIT) })
     if (append && cursor) qs.set('cursor', cursor)
     try {
-      const r = await fetch(API + '/api/sellers/' + encodeURIComponent(sellerId) + '?' + qs.toString())
+      const r = await fetch(API + '/api/sellers/' + encodeURIComponent(sellerId) + '?' + qs.toString(), { headers: authHeaders() })
       const d = await r.json()
       if (d.error) { setError(d.error); setLoading(false); return }
       setSeller(d.seller)
       setSold(d.sold_count || 0)
+      setReviews(d.reviews || [])
       setLots(prev => append ? [...prev, ...(d.lots || [])] : (d.lots || []))
       setTotal(d.total || 0)
       setCursor(d.next_cursor || null)
@@ -208,6 +231,18 @@ function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRel
     setLoading(false)
   }
   useEffect(() => { setLoading(true); setLots([]); setError(''); load(false) }, [sellerId])
+  const toggleFollow = async () => {
+    if (!user) { onNeedAuth && onNeedAuth(); return }
+    if (user.id === sellerId) return
+    setFollowBusy(true)
+    try {
+      const res = seller.following
+        ? await fetch(API + '/api/follows/' + encodeURIComponent(sellerId), { method: 'DELETE', headers: authHeaders() })
+        : await fetch(API + '/api/follows', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ seller_id: sellerId }) })
+      const d = await res.json()
+      if (!d.error) setSeller(prev => prev ? { ...prev, following: !!d.following, follower_count: d.follower_count } : prev)
+    } finally { setFollowBusy(false) }
+  }
   const cols = [[], [], [], []]
   lots.forEach((lot, i) => cols[i % 4].push(lot))
   return (
@@ -215,9 +250,21 @@ function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRel
       {error && <div style={{ color: '#c00', fontSize: 14 }}>{error}</div>}
       {seller && (
         <div style={{ background: '#fff', borderRadius: 16, padding: 20, border: '1px solid #eee', marginBottom: 16 }}>
-          <div style={{ fontSize: 22, fontWeight: 700 }}>{seller.name || 'Seller'}</div>
-          {seller.is_demo ? <div style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Demo seller</div> : null}
-          <div style={{ fontSize: 13, color: '#666', marginTop: 8 }}>{total} active {total === 1 ? 'listing' : 'listings'}{sold ? ` · ${sold} sold` : ''}</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+            <div>
+              <div style={{ fontSize: 22, fontWeight: 700 }}>{seller.name || 'Seller'}</div>
+              {seller.is_demo ? <div style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Demo seller</div> : null}
+              <div style={{ marginTop: 6 }}>
+                {seller.rating_count > 0
+                  ? <span><StarRating value={Math.round(seller.rating_avg)} size={16} /> <RatingLabel avg={seller.rating_avg} count={seller.rating_count} /></span>
+                  : <span style={{ fontSize: 13, color: '#888' }}>No reviews yet</span>}
+              </div>
+              <div style={{ fontSize: 13, color: '#666', marginTop: 8 }}>{total} active {total === 1 ? 'listing' : 'listings'}{sold ? ` · ${sold} sold` : ''} · {seller.follower_count || 0} {(seller.follower_count || 0) === 1 ? 'follower' : 'followers'}</div>
+            </div>
+            {user && user.id === sellerId ? null : (
+              <button type="button" disabled={followBusy} onClick={toggleFollow} style={{ padding: '10px 16px', borderRadius: 10, border: seller.following ? '1px solid #ddd' : 'none', background: seller.following ? '#fff' : '#111', color: seller.following ? '#111' : '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{seller.following ? 'Following' : 'Follow'}</button>
+            )}
+          </div>
         </div>
       )}
       {loading && !lots.length && <div style={{ color: '#888', fontSize: 14 }}>Loading listings…</div>}
@@ -232,6 +279,20 @@ function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots, onRel
         ))}
       </div>
       {hasMore && <button type="button" onClick={() => load(true)} style={{ display: 'block', margin: '16px auto 0', padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Load more</button>}
+      {reviews.length > 0 && (
+        <div style={{ marginTop: 24, background: '#fff', borderRadius: 16, padding: 16, border: '1px solid #eee' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 10 }}>Reviews</div>
+          {reviews.map(r => (
+            <div key={r.id} style={{ padding: '10px 0', borderTop: '1px solid #f3f3f3' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{r.reviewer_name || 'User'} <span style={{ fontWeight: 400, color: '#888' }}>· {r.role === 'buyer' ? 'as a buyer' : 'as a seller'}{r.is_demo ? ' · sample' : ''}</span></div>
+                <StarRating value={r.rating} size={14} />
+              </div>
+              {r.body ? <div style={{ fontSize: 13, color: '#444', marginTop: 4, lineHeight: 1.45 }}>{r.body}</div> : null}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -291,7 +352,7 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, onReli
             <div style={{ fontWeight: 600, marginBottom: 2 }}>Shipping</div>
             {lot.shipping || 'Prepaid USPS Ground label included. The seller is paid after you confirm the item arrived (2-day window).'}
           </div>
-          <div style={{ fontSize: 13, color: '#444', marginBottom: 16 }}>Sold by <span onClick={() => onSeller && lot.seller_id && onSeller(lot)} style={{ fontWeight: 600, cursor: onSeller && lot.seller_id ? 'pointer' : 'default', textDecoration: onSeller && lot.seller_id ? 'underline' : 'none' }}>{lot.seller_name || (lot.seller_id === 'demo' ? 'Lot-ly' : 'Seller')}</span></div>
+          <div style={{ fontSize: 13, color: '#444', marginBottom: 16 }}>Sold by <span onClick={() => onSeller && lot.seller_id && onSeller(lot)} style={{ fontWeight: 600, cursor: onSeller && lot.seller_id ? 'pointer' : 'default', textDecoration: onSeller && lot.seller_id ? 'underline' : 'none' }}>{lot.seller_name || (lot.seller_id === 'demo' ? 'Lot-ly' : 'Seller')}</span>{lot.seller_rating_count > 0 ? <span> <RatingLabel avg={lot.seller_rating_avg} count={lot.seller_rating_count} /></span> : null}</div>
           {lot.reserve_price > 0 && lot.listing_type !== 'fixed' && (
             <div style={{ fontSize: 13, color: '#666', marginBottom: 8 }}>
               {lot.closed_reason === 'reserve_not_met' ? 'Ended: reserve not met' : (lot.current_bid >= lot.reserve_price && (lot.bid_count > 0 || lot.status === 'sold') ? 'Reserve met' : 'Reserve not yet met')}
@@ -349,8 +410,8 @@ function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist }) {
       <div style={{ height: h, background: '#f0ebe6', position: 'relative' }}>
         <img src={imgSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
         {lot.listing_type === 'fixed' && <div style={{ position: 'absolute', top: 8, left: 8, background: '#111', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Fixed</div>}
-        <button onClick={e => { e.stopPropagation(); onWatch(lot.id) }} style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 28, height: 28, fontSize: 14, cursor: 'pointer' }}>
-          {watched ? '♥' : '♡'}
+        <button onClick={e => { e.stopPropagation(); onWatch(lot.id) }} style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: 14, minWidth: 28, height: 28, padding: '0 7px', fontSize: 13, cursor: 'pointer' }}>
+          {watched ? '♥' : '♡'}{lot.favorite_count > 0 ? <span style={{ fontSize: 10, marginLeft: 3, color: '#666' }}>{lot.favorite_count}</span> : null}
         </button>
       </div>
       <div style={{ padding: '10px 10px 12px' }}>
@@ -362,7 +423,7 @@ function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist }) {
           <div style={{ fontSize: 15, fontWeight: 700 }}>${(lot.current_bid / 100).toFixed(0)}</div>
           {lot.listing_type === 'fixed' ? <div style={{ fontSize: 11, color: '#888' }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
-        <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
+        <div style={{ fontSize: 11, color: '#999', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
         {canRelist && (
           <button onClick={e => { e.stopPropagation(); onRelist && onRelist(lot) }} style={{ marginTop: 8, width: '100%', padding: '8px 10px', background: '#111', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Relist</button>
         )}
@@ -472,10 +533,15 @@ function fmtDate(ts) {
   return new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-function OrderCard({ order, onAction, onClaim, onViewClaim }) {
+function OrderCard({ order, onAction, onClaim, onViewClaim, onReview }) {
   const [carrier, setCarrier] = useState('')
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState(false)
+  const [stars, setStars] = useState(0)
+  const [reviewText, setReviewText] = useState('')
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const [localReview, setLocalReview] = useState(null)
   const isSeller = order.role === 'seller'
   const refunded = order.status === 'refunded'
   const current = refunded ? 2 : ORDER_STEPS.findIndex(s => s.key === order.status)
@@ -535,6 +601,30 @@ function OrderCard({ order, onAction, onClaim, onViewClaim }) {
       {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the seller to ship.</div>}
       {isSeller && order.status === 'delivered' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the buyer to confirm receipt.</div>}
       {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
+      {order.status === 'confirmed' && (() => {
+        const mine = localReview || order.my_review
+        const who = isSeller ? (order.buyer_name || 'the buyer') : (order.seller_name || 'the seller')
+        if (mine) return <div style={{ marginTop: 10, fontSize: 13, color: '#444' }}>You rated {who} <StarRating value={mine.rating} size={14} />{mine.body ? <div style={{ color: '#666', marginTop: 4 }}>“{mine.body}”</div> : null}</div>
+        if (order.can_review) return (
+          <div style={{ marginTop: 12, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Leave a review of {who}</div>
+            <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>You have until {fmtDate(order.review_deadline)}. Reviews can't be edited later.</div>
+            <StarRating value={stars} onChange={setStars} size={22} />
+            <textarea value={reviewText} onChange={e => setReviewText(e.target.value)} maxLength={2000} rows={2} placeholder="How did it go? (optional)" style={{ width: '100%', marginTop: 8, padding: 10, border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', resize: 'vertical' }} />
+            {reviewError && <div style={{ color: '#c00', fontSize: 12, marginTop: 4 }}>{reviewError}</div>}
+            <button disabled={reviewBusy} onClick={async () => {
+              if (!stars) { setReviewError('Choose a star rating'); return }
+              setReviewBusy(true); setReviewError('')
+              const d = await onReview(order.id, stars, reviewText)
+              setReviewBusy(false)
+              if (d && d.error) setReviewError(d.error)
+              else if (d && d.review) setLocalReview(d.review)
+            }} style={{ ...btn, marginTop: 8 }}>Submit review</button>
+          </div>
+        )
+        return null
+      })()}
+      {order.their_review && <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>{isSeller ? (order.buyer_name || 'Buyer') : (order.seller_name || 'Seller')} rated you <StarRating value={order.their_review.rating} size={13} />{order.their_review.body ? ` — “${order.their_review.body}”` : ''}</div>}
       {order.claim_id && (
         <div onClick={() => onViewClaim && onViewClaim(order.claim_id)} style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 12, cursor: 'pointer', background: order.claim_active ? '#fff8e6' : '#f5f5f5', border: '1px solid ' + (order.claim_active ? '#f0d58a' : '#e5e5e5') }}>
           🛡 Claim: <b>{CLAIM_STATUS_LABEL[order.claim_status] || order.claim_status}</b>{order.claim_active ? ' · payout on hold' : ''} · View →
@@ -546,12 +636,6 @@ function OrderCard({ order, onAction, onClaim, onViewClaim }) {
       )}
     </div>
   )
-}
-
-function authHeaders(json) {
-  const h = { Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }
-  if (json) h['Content-Type'] = 'application/json'
-  return h
 }
 
 function lotThumb(keys) {
@@ -837,7 +921,7 @@ function ClaimModal({ order, onClose, onDone }) {
       for (const file of files.slice(0, 5)) {
         const form = new FormData()
         form.append('file', file)
-        const up = await (await fetch(API + '/api/upload', { method: 'POST', body: form })).json()
+        const up = await (await fetch(API + '/api/upload', { method: 'POST', headers: authHeaders(), body: form })).json()
         if (up.key) urls.push(`${API}/api/image/${up.key}`)
       }
       const res = await fetch(API + '/api/claims', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: order.id, reason, description, photo_urls: urls }) })
@@ -1023,7 +1107,7 @@ export default function App() {
   const sentinelRef = useRef(null)
   const lotSeq = useRef(0)
   const route = parsePath(loc.split('?')[0] || '/', loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
-  const tab = route.name === 'watchlist' ? 'watchlist' : route.name === 'account' ? 'account' : route.name === 'seller' ? 'seller' : 'home'
+  const tab = route.name === 'watchlist' ? 'watchlist' : route.name === 'account' ? 'account' : route.name === 'seller' ? 'seller' : route.name === 'following' ? 'following' : 'home'
   const accountSection = route.name === 'account' ? route.section : 'overview'
   const cat = (CATS.find(c => (c.slugs || [])[0] === filters.category) || {}).id || (filters.category ? filters.category : 'All')
   const [showCreate, setShowCreate] = useState(false)
@@ -1169,10 +1253,11 @@ export default function App() {
     if (filters.brand) qs.set('brand', filters.brand)
     if (filters.type) qs.set('type', filters.type)
     if (filters.sort && filters.sort !== 'newest') qs.set('sort', filters.sort)
+    if (tab === 'following') qs.set('following', '1')
     if (append && lotCursor) qs.set('cursor', lotCursor)
     else qs.set('page', '1')
     try {
-      const r = await fetch(API + '/api/lots?' + qs.toString())
+      const r = await fetch(API + '/api/lots?' + qs.toString(), { headers: authHeaders() })
       const d = await r.json()
       if (seq !== lotSeq.current) return
       const next = d.lots || []
@@ -1237,13 +1322,20 @@ export default function App() {
     if (token) {
       fetch(API + '/api/me', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
+      migrateAndLoadFavorites(token)
     }
   }, [])
 
   useEffect(() => {
     if (tab === 'account' || tab === 'watchlist' || tab === 'seller') return
     loadLots({ append: false })
-  }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.type, filters.sort])
+  }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.type, filters.sort, tab])
+
+  useEffect(() => {
+    if (!user) return
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller') return
+    loadLots({ append: false })
+  }, [user && user.id])
 
   useEffect(() => {
     if (route.name !== 'item') {
@@ -1254,7 +1346,7 @@ export default function App() {
     setItemError('')
     const cached = lots.find(l => l.id === route.id) || myLots.find(l => l.id === route.id) || watchLots.find(l => l.id === route.id)
     if (cached) setSelected(cached)
-    fetch(API + '/api/lots/' + encodeURIComponent(route.id))
+    fetch(API + '/api/lots/' + encodeURIComponent(route.id), { headers: authHeaders() })
       .then(r => r.json())
       .then(d => {
         if (d.lot) setSelected(d.lot)
@@ -1269,18 +1361,22 @@ export default function App() {
     else if (route.name === 'search') document.title = (filters.q ? ('“' + filters.q + '” · ') : '') + 'Search | Lot-ly'
     else if (route.name === 'account') document.title = 'Account | Lot-ly'
     else if (route.name === 'watchlist') document.title = 'Watchlist | Lot-ly'
+    else if (route.name === 'following') document.title = 'Following | Lot-ly'
     else document.title = 'Lot-ly'
   }, [route.name, route.id, selected, filters.q])
 
   useEffect(() => {
-    if (route.name !== 'watchlist') return
-    if (!watch.length) { setWatchLots([]); return }
-    Promise.all(watch.map(id => fetch(API + '/api/lots/' + encodeURIComponent(id)).then(r => r.json()).then(d => d.lot).catch(() => null)))
-      .then(rows => setWatchLots(rows.filter(Boolean)))
-  }, [route.name, watch.join(',')])
+    if (route.name !== 'watchlist' && route.name !== 'account') return
+    if (!localStorage.getItem('lotly-token')) { if (route.name === 'watchlist') setWatchLots([]); return }
+    fetch(API + '/api/favorites', { headers: authHeaders() }).then(r => r.json()).then(d => {
+      const rows = d.lots || []
+      setWatchLots(rows)
+      setWatch(rows.map(l => l.id))
+    }).catch(() => {})
+  }, [route.name, user && user.id])
 
   useEffect(() => {
-    if (!lotHasMore || lotsLoading || lotsLoadingMore || tab !== 'home') return
+    if (!lotHasMore || lotsLoading || lotsLoadingMore || (tab !== 'home' && tab !== 'following')) return
     const el = sentinelRef.current
     if (!el) return
     const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) loadLots({ append: true }) }, { rootMargin: '500px' })
@@ -1301,19 +1397,70 @@ export default function App() {
     setUser(data.user)
     setShowAuth(false)
     setAuthEmail(''); setAuthPassword(''); setAuthName('')
+    migrateAndLoadFavorites(data.token)
   }
 
   const logout = () => {
     localStorage.removeItem('lotly-token')
     setUser(null)
+    setWatch([])
+    setWatchLots([])
   }
 
-  const toggleWatch = (id) => {
-    setWatch(w => {
-      const next = w.includes(id) ? w.filter(x => x !== id) : [...w, id]
-      localStorage.setItem('lotly-watch', JSON.stringify(next))
-      return next
-    })
+  const migrateAndLoadFavorites = async (token) => {
+    const t = token || localStorage.getItem('lotly-token')
+    if (!t) return
+    let local = []
+    try { local = JSON.parse(localStorage.getItem('lotly-watch') || '[]') } catch { local = [] }
+    try {
+      if (local.length) {
+        const d = await (await fetch(API + '/api/favorites/migrate', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ lot_ids: local }) })).json()
+        const rows = d.lots || []
+        setWatchLots(rows)
+        setWatch(rows.map(l => l.id))
+        localStorage.removeItem('lotly-watch')
+        return
+      }
+      const d = await (await fetch(API + '/api/favorites', { headers: { Authorization: 'Bearer ' + t } })).json()
+      const rows = d.lots || []
+      setWatchLots(rows)
+      setWatch(rows.map(l => l.id))
+    } catch {}
+  }
+
+  const toggleWatch = async (id) => {
+    const token = localStorage.getItem('lotly-token')
+    if (!token) { setShowAuth(true); return }
+    const on = watch.includes(id)
+    setWatch(w => on ? w.filter(x => x !== id) : [...w, id])
+    try {
+      const res = on
+        ? await fetch(API + '/api/favorites/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() })
+        : await fetch(API + '/api/favorites', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: id }) })
+      const d = await res.json()
+      if (d.error) {
+        setWatch(w => on ? [...w, id] : w.filter(x => x !== id))
+        setToast(d.error)
+        setTimeout(() => setToast(''), 2000)
+        return
+      }
+      setLots(prev => prev.map(l => l.id === id ? { ...l, favorited: d.favorited, favorite_count: d.favorite_count } : l))
+      setSelected(prev => prev && prev.id === id ? { ...prev, favorited: d.favorited, favorite_count: d.favorite_count } : prev)
+      if (on) setWatchLots(prev => prev.filter(l => l.id !== id))
+    } catch {
+      setWatch(w => on ? [...w, id] : w.filter(x => x !== id))
+    }
+  }
+
+  const submitReview = async (orderId, rating, body) => {
+    try {
+      const res = await fetch(API + '/api/reviews', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: orderId, rating, body }) })
+      const d = await res.json()
+      if (!d.error) loadOrders()
+      return d
+    } catch {
+      return { error: 'Could not submit the review' }
+    }
   }
 
   const openClaim = (order) => {
@@ -1378,7 +1525,7 @@ export default function App() {
     setToast(data.error || 'Bid placed')
     setTimeout(() => setToast(''), 2000)
     if (!data.error) {
-      fetch(API + '/api/lots/' + encodeURIComponent(lotId)).then(r => r.json()).then(d => { if (d.lot) setSelected(d.lot) }).catch(() => {})
+      fetch(API + '/api/lots/' + encodeURIComponent(lotId), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.lot) setSelected(d.lot) }).catch(() => {})
       loadLots({ append: false })
     }
   }
@@ -1386,7 +1533,7 @@ export default function App() {
   const browseLots = tab === 'watchlist' ? watchLots : lots
   const colCount = 4
   const cols = Array.from({ length: colCount }, () => [])
-  if (tab === 'home' || tab === 'watchlist') browseLots.forEach((lot, i) => cols[i % colCount].push(lot))
+  if (tab === 'home' || tab === 'watchlist' || tab === 'following') browseLots.forEach((lot, i) => cols[i % colCount].push(lot))
 
   return (
     <div style={{ fontFamily: 'system-ui', background: '#faf9f7', minHeight: '100vh', color: '#1a1a1a' }}>
@@ -1502,15 +1649,15 @@ export default function App() {
               <div style={{ color: '#888', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
             )}
             {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).map(o => (
-              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} />
+              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} />
             ))}
           </div>
         )}
         {tab === 'account' && user && accountSection === 'favorites' && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Favorites</div>
-            {lots.filter(l => watch.includes(l.id)).length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No favorites yet</div>}
-            {lots.filter(l => watch.includes(l.id)).map(l => (
+            {watchLots.length === 0 && <div style={{ color: '#888', fontSize: 14 }}>No favorites yet</div>}
+            {watchLots.map(l => (
               <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
                 <div style={{ fontSize: 13, color: '#888' }}>${(l.current_bid / 100).toFixed(2)}</div>
@@ -1556,12 +1703,13 @@ export default function App() {
           </div>
         )}
         {tab === 'seller' && route.id && (
-          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} />
+          <SellerPage sellerId={route.id} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={relistLot} onNeedAuth={() => setShowAuth(true)} />
         )}
         {(tab === 'home') && (
           <FilterBar filters={filters} total={lotsLoading && !lots.length ? undefined : lotTotal} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} />
         )}
         {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
+        {tab === 'following' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Following</div>}
         {tab === 'home' && !filtersActive(filters) && browseLots[0] && (
           <div onClick={() => openLot(browseLots[0])} style={{ display: 'flex', gap: 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee' }}>
             <div style={{ width: 280, height: 180, background: '#f0ebe6', flexShrink: 0 }}>
@@ -1575,7 +1723,20 @@ export default function App() {
             </div>
           </div>
         )}
-        {tab === 'home' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#888', padding: 40, fontSize: 14 }}>Loading listings…</div>}
+        {(tab === 'home' || tab === 'following') && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#888', padding: 40, fontSize: 14 }}>Loading listings…</div>}
+        {tab === 'following' && !user && !lotsLoading && (
+          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888' }}>
+            <div style={{ fontSize: 16, fontWeight: 600, color: '#333', marginBottom: 8 }}>Follow sellers you like</div>
+            <div style={{ marginBottom: 16 }}>Sign in to see new listings from people you follow.</div>
+            <button onClick={() => setShowAuth(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>
+          </div>
+        )}
+        {tab === 'following' && user && !lotsLoading && browseLots.length === 0 && (
+          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888' }}>
+            <div style={{ fontSize: 16, fontWeight: 600, color: '#333', marginBottom: 8 }}>No listings from people you follow</div>
+            <div>Open a seller’s page and tap Follow to see their new items here.</div>
+          </div>
+        )}
         {tab === 'home' && !lotsLoading && browseLots.length === 0 && (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#888' }}>
             <div style={{ fontSize: 18, fontWeight: 600, color: '#333', marginBottom: 8 }}>{filtersActive(filters) ? 'No items match your filters' : 'No listings yet'}</div>
@@ -1586,9 +1747,9 @@ export default function App() {
           </div>
         )}
         {tab === 'watchlist' && watchLots.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888', fontSize: 14 }}>Save items you like and they’ll show up here.</div>
+          <div style={{ textAlign: 'center', padding: '40px 20px', color: '#888', fontSize: 14 }}>{user ? 'Save items you like and they’ll show up here.' : 'Sign in to save favorites to your watchlist.'}</div>
         )}
-        {(tab === 'home' || tab === 'watchlist') && (
+        {(tab === 'home' || tab === 'watchlist' || (tab === 'following' && user && browseLots.length > 0)) && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           {cols.map((col, ci) => (
             <div key={ci} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1599,7 +1760,7 @@ export default function App() {
           ))}
         </div>
         )}
-        {tab === 'home' && lotHasMore && (
+        {(tab === 'home' || tab === 'following') && lotHasMore && (
           <div ref={sentinelRef} style={{ textAlign: 'center', marginTop: 16 }}>
             <button type="button" onClick={() => loadLots({ append: true })} disabled={lotsLoadingMore} style={{ padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lotsLoadingMore ? 'Loading…' : 'Load more'}</button>
           </div>
@@ -1607,9 +1768,9 @@ export default function App() {
       </div>
 
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', padding: '12px 0 28px' }}>
-        {['Home', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <div key={item} onClick={() => i === 1 ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: (i !== 1 && ((item === 'Home' && (tab === 'home' || tab === 'seller')) || (item === 'Watchlist' && tab === 'watchlist') || (item === 'Account' && tab === 'account'))) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
-            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '+', '♡', '👤'][i]}{item === 'Account' && unreadTotal > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal}</span>}</div>
+        {['Home', 'Following', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
+          <div key={item} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: (item !== 'Sell' && ((item === 'Home' && (tab === 'home' || tab === 'seller')) || (item === 'Following' && tab === 'following') || (item === 'Watchlist' && tab === 'watchlist') || (item === 'Account' && tab === 'account'))) ? '#111' : '#aaa', fontSize: 11, cursor: 'pointer' }}>
+            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && unreadTotal > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal}</span>}</div>
             {item}
           </div>
         ))}
@@ -1652,12 +1813,13 @@ export default function App() {
         for (const file of images) {
           const form = new FormData()
           form.append('file', file)
-          const up = await fetch(API + '/api/upload', { method: 'POST', body: form })
+          const up = await fetch(API + '/api/upload', { method: 'POST', headers: authHeaders(), body: form })
           const upData = await up.json()
+          if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return }
           if (upData.key) keys.push(upData.key)
         }
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
-        const created = await fetch(API + '/api/lots', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }, body: JSON.stringify({ title, brand, description, category, condition, size, shipping, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents }) }).then(r => r.json())
+        const created = await fetch(API + '/api/lots', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ title, brand, description, category, condition, size, shipping, starting_bid: Math.round(parseFloat(bid) * 100), ends_at: listingType === 'fixed' ? null : ends_at, image_key: keys.join(','), listing_type: listingType, reserve_price: reserveCents }) }).then(r => r.json())
         setShowCreate(false)
         setToast(created.error || 'Lot listed')
         setTimeout(() => setToast(''), 2000)
