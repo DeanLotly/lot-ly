@@ -1,3 +1,4 @@
+import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail } from "./email.js";
 const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
@@ -49,7 +50,11 @@ const notify = async (env, now, rec) => {
       String(eventKey).slice(0, 200),
       now
     ).run();
-    return !!(r && r.meta && r.meta.changes);
+    const inserted = !!(r && r.meta && r.meta.changes);
+    if (inserted) {
+      try { queueNotificationEmail(env, now, { ...rec, id, eventKey }); } catch (_e) { /* email must never break notify */ }
+    }
+    return inserted;
   } catch (_e) {
     return false;
   }
@@ -295,6 +300,7 @@ const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   await autoConfirmDue(env, now);
   await expireOffers(env, now);
+  await pruneEmailData(env, now).catch(() => {});
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
 };
 
@@ -836,11 +842,21 @@ const listLots = async (env, url, userId = null) => {
 
 
 export default {
-  async scheduled(_event, env) {
+  async scheduled(_event, env, ctx) {
     const now = Math.floor(Date.now() / 1000);
-    await runMaintenance(env, now);
+    try { await runMaintenance(env, now); } finally { drain(ctx); }
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    try {
+      return await handleRequest(request, env);
+    } finally {
+      drain(ctx); // background email sends run via ctx.waitUntil, never blocking the response
+    }
+  },
+};
+
+const handleRequest = async (request, env) => {
+  {
     const url = new URL(request.url);
     const path = url.pathname;
     const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" };
@@ -911,6 +927,117 @@ export default {
         return json({ error: e.message }, 500);
       }
     }
+    // ---- Feature 14: password reset, email verification, email settings, unsubscribe ----
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const readJson = async () => { try { return await request.json(); } catch (_e) { return {}; } };
+    const hashPassword = async (password) => {
+      const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(password + "lotly-salt"));
+      return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    };
+    if (path === "/api/auth/forgot" && request.method === "POST") {
+      // Always 200 with the same body: no account enumeration. Sending happens in the background.
+      const generic = json({ ok: true, message: "If that email has a Lot-ly account, a reset link is on its way." });
+      try {
+        const body = await readJson();
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!email || email.length > 254 || !email.includes("@")) return generic;
+        if (!(await rateAllow(env, `forgot:ip:${clientIp}`, 10, 3600, now))) return generic;
+        if (!(await rateAllow(env, `forgot:email:${email}`, 3, 3600, now))) return generic;
+        const user = await env.DB.prepare("SELECT id, email, name, is_demo FROM users WHERE email = ?").bind(email).first();
+        if (user) track(sendPasswordReset(env, now, user));
+      } catch (e) {
+        console.error("forgot failed:", e && e.message ? e.message : "error");
+      }
+      return generic;
+    }
+    if (path === "/api/auth/reset" && request.method === "POST") {
+      const body = await readJson();
+      if (!(await rateAllow(env, `reset:ip:${clientIp}`, 20, 3600, now))) return json({ error: "Too many attempts. Try again later." }, 429);
+      const password = String(body.password || "");
+      if (password.length < 8) return json({ error: "Password must be at least 8 characters." }, 400);
+      if (password.length > 200) return json({ error: "Password is too long." }, 400);
+      const tok = await consumeToken(env, now, "reset", body.token);
+      if (!tok) return json({ error: "This reset link is invalid or has expired. Request a new one." }, 400);
+      const session = crypto.randomUUID();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").bind(await hashPassword(password), now, tok.user_id),
+        env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(tok.user_id),
+        env.DB.prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'reset' AND used_at IS NULL").bind(now, tok.user_id),
+        env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(session, tok.user_id, now + 86400 * 30),
+      ]);
+      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin FROM users WHERE id = ?").bind(tok.user_id).first();
+      return json({ ok: true, token: session, user: { ...user, email_verified: true } });
+    }
+    if (path === "/api/auth/verify" && request.method === "POST") {
+      const body = await readJson();
+      if (!(await rateAllow(env, `verify:ip:${clientIp}`, 30, 3600, now))) return json({ error: "Too many attempts. Try again later." }, 429);
+      const tok = await consumeToken(env, now, "verify", body.token);
+      if (!tok) return json({ error: "This verification link is invalid or has expired. Sign in and request a new one." }, 400);
+      // Only verify if the token's email is still the account email.
+      await env.DB.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?").bind(now, tok.user_id, tok.email).run();
+      return json({ ok: true, email: tok.email });
+    }
+    if (path === "/api/auth/resend-verification" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      const user = await env.DB.prepare("SELECT id, email, name, is_demo, email_verified_at FROM users WHERE id = ?").bind(userId).first();
+      if (!user) return json({ error: "Unauthorized" }, 401);
+      if (user.email_verified_at) return json({ ok: true, already_verified: true });
+      if (!(await rateAllow(env, `resendverify:user:${userId}`, 3, 3600, now))) return json({ error: "Too many requests. Try again in an hour." }, 429);
+      track(sendVerification(env, now, user));
+      return json({ ok: true, message: "Verification email sent." });
+    }
+    if (path === "/api/email-settings" && (request.method === "GET" || request.method === "PUT")) {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      if (request.method === "PUT") {
+        const body = await readJson();
+        const cur = await emailPrefsFor(env, userId);
+        const types = { ...cur.types };
+        if (body.types && typeof body.types === "object") {
+          for (const t of Object.keys(EMAIL_TYPE_LABELS)) if (typeof body.types[t] === "boolean") types[t] = body.types[t];
+        }
+        const unsubAll = typeof body.unsub_all === "boolean" ? body.unsub_all : cur.unsub_all;
+        const stored = {};
+        for (const t of Object.keys(types)) if (types[t] === false) stored[t] = false;
+        await env.DB.prepare("INSERT INTO email_prefs (user_id, prefs, unsub_all, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, unsub_all = excluded.unsub_all, updated_at = excluded.updated_at")
+          .bind(userId, JSON.stringify(stored), unsubAll ? 1 : 0, now).run();
+      }
+      const u = await env.DB.prepare("SELECT email, email_verified_at FROM users WHERE id = ?").bind(userId).first();
+      const prefs = await emailPrefsFor(env, userId);
+      return json({ email: u.email, verified: !!u.email_verified_at, unsub_all: prefs.unsub_all, types: prefs.types,
+        labels: EMAIL_TYPE_LABELS, deliverable: !undeliverableEmail(u.email) });
+    }
+    if (path === "/api/email/unsubscribe" && (request.method === "POST" || request.method === "GET")) {
+      const uid = url.searchParams.get("u") || "";
+      const scope = url.searchParams.get("t") || "all";
+      const sig = url.searchParams.get("s") || "";
+      if (request.method === "GET") {
+        // Mail clients/scanners may GET the header link: never change state on GET; send people to the confirmation page.
+        return Response.redirect(`${String(env.SITE_URL || "https://lot-ly.com").replace(/\/+$/, "")}/unsubscribe?u=${encodeURIComponent(uid)}&t=${encodeURIComponent(scope)}&s=${encodeURIComponent(sig)}`, 302);
+      }
+      if (!(await rateAllow(env, `unsub:ip:${clientIp}`, 60, 3600, now))) return json({ error: "Too many requests" }, 429);
+      if (!uid || !(await verifyUnsub(env, uid, scope, sig))) return json({ error: "This unsubscribe link is invalid." }, 400);
+      const cur = await emailPrefsFor(env, uid);
+      const stored = {};
+      for (const t of Object.keys(cur.types)) if (cur.types[t] === false) stored[t] = false;
+      let unsubAll = cur.unsub_all;
+      if (scope === "all") unsubAll = true;
+      else if (EMAIL_TYPE_LABELS[scope]) stored[scope] = false;
+      else return json({ error: "This unsubscribe link is invalid." }, 400);
+      await env.DB.prepare("INSERT INTO email_prefs (user_id, prefs, unsub_all, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, unsub_all = excluded.unsub_all, updated_at = excluded.updated_at")
+        .bind(uid, JSON.stringify(stored), unsubAll ? 1 : 0, now).run();
+      return json({ ok: true, scope });
+    }
+    if (path === "/api/admin/email-test" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId || !(await isAdmin(userId))) return json({ error: "Forbidden" }, 403);
+      const body = await readJson();
+      const to = String(body.to || "").toLowerCase();
+      if (!/^[a-z0-9._+-]+@resend\.dev$/.test(to)) return json({ error: "Test emails may only go to @resend.dev test addresses." }, 400);
+      const r = await sendTestEmail(env, now, to);
+      return json(r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error }, r.ok ? 200 : 502);
+    }
     if (path === "/api/register" && request.method === "POST") {
       try {
         const { email, password, name } = await request.json();
@@ -921,7 +1048,8 @@ export default {
         await env.DB.prepare("INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)").bind(id, email.toLowerCase(), hashHex, name || "").run();
         const token = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(token, id, now + 86400 * 30).run();
-        return json({ token, user: { id, email, name } });
+        track(sendVerification(env, now, { id, email: email.toLowerCase(), name: name || "", is_demo: 0 }));
+        return json({ token, user: { id, email, name, email_verified: false } });
       } catch (e) {
         return json({ error: e.message.includes("UNIQUE") ? "Email already registered" : e.message }, 400);
       }
@@ -935,7 +1063,7 @@ export default {
         if (!user) return json({ error: "Invalid email or password" }, 401);
         const token = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(token, user.id, now + 86400 * 30).run();
-        return json({ token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin } });
+        return json({ token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at } });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -945,7 +1073,8 @@ export default {
       if (!token) return json({ error: "No token" }, 401);
       const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
       if (!session) return json({ error: "Invalid session" }, 401);
-      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin FROM users WHERE id = ?").bind(session.user_id).first();
+      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin, email_verified_at FROM users WHERE id = ?").bind(session.user_id).first();
+      if (user) { user.email_verified = !!user.email_verified_at; delete user.email_verified_at; }
       return json({ user });
     }
     if (path === "/api/lots" && request.method === "GET") {

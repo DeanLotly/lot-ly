@@ -19,3 +19,8 @@ crons = ["*/10 * * * *"]
 # Set to false to hide all demo sellers, listings, and sample reviews site-wide.
 [vars]
 SHOW_DEMO = "true"
+
+# Email (Feature 14). RESEND_API_KEY and EMAIL_LINK_SECRET are Worker secrets (wrangler secret put), never committed.
+SITE_URL = "https://lot-ly.com"
+API_URL = "https://lot-ly-api.dean-holdings-fcc.workers.dev"
+EMAIL_FROM = "Lot-ly <no-reply@lot-ly.com>"

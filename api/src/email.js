@@ -1,0 +1,270 @@
+// Transactional email via Resend: tokens, templates, sending, notification emails, unsubscribe signing.
+// Secrets (RESEND_API_KEY, EMAIL_LINK_SECRET) come from the Worker environment and are never logged.
+
+export const EMAIL_TYPE_LABELS = {
+  item_sold: "Your item sells",
+  offer_received: "You receive an offer",
+  offer_countered: "An offer is countered",
+  offer_accepted: "An offer is accepted",
+  order_shipped: "Your order ships",
+  checkout_needed: "You need to complete checkout",
+  claim_opened: "A claim is opened on an order",
+  claim_updated: "A claim is updated",
+  claim_resolved: "A claim is resolved",
+  auction_won: "You win an auction",
+  new_message: "You get a new message (max 1 email per conversation per hour)",
+};
+
+export const RESET_TTL = 3600;
+export const VERIFY_TTL = 3 * 86400;
+const DAILY_CAP = 25;
+const MESSAGE_THROTTLE = 3600;
+
+const enc = new TextEncoder();
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const sha256hex = async (s) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+export const randomToken = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
+const hmacHex = async (secret, msg) => {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, enc.encode(msg)));
+};
+const safeEq = (a, b) => {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+};
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const siteUrl = (env) => String(env.SITE_URL || "https://lot-ly.com").replace(/\/+$/, "");
+const apiUrl = (env) => String(env.API_URL || "https://lot-ly-api.dean-holdings-fcc.workers.dev").replace(/\/+$/, "");
+const fromAddr = (env) => env.EMAIL_FROM || "Lot-ly <no-reply@lot-ly.com>";
+
+// Never email demo/placeholder/QA addresses.
+export const undeliverableEmail = (email) => {
+  const e = String(email || "").toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return true;
+  const domain = e.split("@")[1];
+  return /(^|\.)test$/.test(domain) || /(^|\.)invalid$/.test(domain) || /(^|\.)example$/.test(domain) ||
+    ["example.com", "example.org", "example.net", "lot-ly.test"].includes(domain);
+};
+
+// ---- background task tracking (so sends run via ctx.waitUntil without delaying API responses) ----
+const pending = [];
+export const track = (promise) => {
+  pending.push(Promise.resolve(promise).catch((e) => console.error("email task failed:", e && e.message ? e.message : "error")));
+};
+export const drain = (ctx) => {
+  if (!pending.length || !ctx || !ctx.waitUntil) return;
+  ctx.waitUntil(Promise.allSettled(pending.splice(0)));
+};
+
+// ---- rate limiting (fixed window). Returns true when the call is ALLOWED. ----
+export const rateAllow = async (env, key, limit, windowSecs, now) => {
+  try {
+    const row = await env.DB.prepare(
+      `INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)
+       ON CONFLICT(key) DO UPDATE SET
+         count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END,
+         window_start = CASE WHEN window_start <= ? THEN ? ELSE window_start END
+       RETURNING count`
+    ).bind(key, now, now - windowSecs, now - windowSecs, now).first();
+    return !!row && row.count <= limit;
+  } catch (_e) {
+    return true;
+  }
+};
+
+// ---- templates ----
+export const renderEmail = (env, { preheader, heading, lines = [], cta, note, unsubUrl, settingsUrl }) => {
+  const paras = lines.filter(Boolean).map((l) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#2b2b2b">${esc(l)}</p>`).join("");
+  const button = cta ? `<p style="margin:22px 0"><a href="${esc(cta.url)}" style="background:#111;color:#fff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:8px;display:inline-block">${esc(cta.label)}</a></p>
+<p style="margin:0 0 14px;font-size:12px;color:#777;word-break:break-all">Or paste this link into your browser:<br>${esc(cta.url)}</p>` : "";
+  const noteHtml = note ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#666">${esc(note)}</p>` : "";
+  const footerLinks = unsubUrl
+    ? `<p style="margin:0;font-size:12px;color:#888">You get this because of your Lot-ly email settings. <a href="${esc(settingsUrl)}" style="color:#888">Manage email settings</a> · <a href="${esc(unsubUrl)}" style="color:#888">Unsubscribe</a></p>`
+    : `<p style="margin:0;font-size:12px;color:#888">This is a one-off account email from Lot-ly, so it has no unsubscribe link.</p>`;
+  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f2">
+<span style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader || heading)}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f2;padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:12px;border:1px solid #e6e6e1">
+<tr><td style="padding:22px 28px 0;font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#111">Lot-ly</td></tr>
+<tr><td style="padding:14px 28px 26px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<h1 style="margin:0 0 14px;font-size:20px;line-height:1.3;color:#111">${esc(heading)}</h1>
+${paras}${button}${noteHtml}
+</td></tr>
+<tr><td style="padding:16px 28px;border-top:1px solid #eee;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">${footerLinks}</td></tr>
+</table></td></tr></table></body></html>`;
+  const text = [heading, "", ...lines.filter(Boolean), ...(cta ? ["", `${cta.label}: ${cta.url}`] : []), ...(note ? ["", note] : []), "",
+    "--", "Lot-ly", ...(unsubUrl ? [`Email settings: ${settingsUrl}`, `Unsubscribe: ${unsubUrl}`] : ["One-off account email; no unsubscribe link."])].join("\n");
+  return { html, text };
+};
+
+// ---- Resend ----
+export const sendViaResend = async (env, { to, subject, html, text, headers, idempotencyKey }) => {
+  if (!env.RESEND_API_KEY) return { ok: false, error: "no_api_key" };
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const h = { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" };
+    if (idempotencyKey) h["Idempotency-Key"] = String(idempotencyKey).slice(0, 250);
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST", headers: h, signal: ctl.signal,
+      body: JSON.stringify({ from: fromAddr(env), to: [to], subject, html, text, ...(headers ? { headers } : {}) }),
+    });
+    let data = null;
+    try { data = await res.json(); } catch (_e) { data = null; }
+    if (res.ok && data && data.id) return { ok: true, id: data.id };
+    return { ok: false, error: `${res.status} ${(data && (data.name || data.message)) || "error"}`.slice(0, 200) };
+  } catch (e) {
+    return { ok: false, error: (e && e.name === "AbortError" ? "timeout" : "network_error") };
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const logRow = async (env, now, row) => {
+  await env.DB.prepare(
+    "INSERT INTO email_log (id, user_id, type, thread_key, to_domain, status, provider_id, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(row.id, row.userId || null, row.type, row.threadKey || null, row.domain || null, row.status, row.providerId || null, row.error || null, now).run();
+};
+const logUpdate = (env, id, status, providerId, error) =>
+  env.DB.prepare("UPDATE email_log SET status = ?, provider_id = ?, error = ? WHERE id = ?").bind(status, providerId || null, error ? String(error).slice(0, 200) : null, id).run();
+
+// ---- unsubscribe links (HMAC signed; no login needed) ----
+export const unsubSig = async (env, userId, scope) => env.EMAIL_LINK_SECRET ? hmacHex(env.EMAIL_LINK_SECRET, `unsub:${userId}:${scope}`) : null;
+export const verifyUnsub = async (env, userId, scope, sig) => {
+  const good = await unsubSig(env, userId, scope);
+  return !!good && safeEq(good, String(sig || ""));
+};
+const unsubLinks = async (env, userId, scope) => {
+  const s = await unsubSig(env, userId, scope);
+  if (!s) return null;
+  const q = `u=${encodeURIComponent(userId)}&t=${encodeURIComponent(scope)}&s=${s}`;
+  return { page: `${siteUrl(env)}/unsubscribe?${q}`, oneClick: `${apiUrl(env)}/api/email/unsubscribe?${q}` };
+};
+
+// ---- account emails: always sent (not subject to notification prefs) ----
+const sendAccountEmail = async (env, now, user, type, build) => {
+  const id = crypto.randomUUID();
+  const domain = String(user.email).split("@")[1] || "";
+  if (user.is_demo || undeliverableEmail(user.email)) {
+    await logRow(env, now, { id, userId: user.id, type, domain, status: "skipped", error: "undeliverable" });
+    return { skipped: true };
+  }
+  await logRow(env, now, { id, userId: user.id, type, domain, status: "queued" });
+  const msg = await build();
+  const r = await sendViaResend(env, { to: user.email, subject: msg.subject, html: msg.html, text: msg.text, idempotencyKey: `acct-${id}` });
+  if (r.ok) await logUpdate(env, id, "sent", r.id);
+  else { await logUpdate(env, id, "failed", null, r.error); console.error(`email ${type} failed: ${r.error}`); }
+  return r;
+};
+
+const issueToken = async (env, now, user, kind, ttl) => {
+  // Invalidate older unused tokens of the same kind so only the newest link works.
+  await env.DB.prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = ? AND used_at IS NULL").bind(now, user.id, kind).run();
+  const raw = randomToken();
+  await env.DB.prepare("INSERT INTO auth_tokens (id, user_id, kind, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), user.id, kind, await sha256hex(raw), user.email, now + ttl, now).run();
+  return raw;
+};
+
+export const sendPasswordReset = async (env, now, user) => {
+  const raw = await issueToken(env, now, user, "reset", RESET_TTL);
+  return sendAccountEmail(env, now, user, "password_reset", async () => {
+    const url = `${siteUrl(env)}/reset-password?token=${raw}`;
+    const { html, text } = renderEmail(env, {
+      preheader: "Reset your Lot-ly password", heading: "Reset your password",
+      lines: [`Hi ${user.name || "there"},`, "We got a request to reset your Lot-ly password. This link works once and expires in 1 hour."],
+      cta: { label: "Choose a new password", url }, note: "If you didn't ask for this, you can ignore this email. Your password stays the same.",
+    });
+    return { subject: "Reset your Lot-ly password", html, text };
+  });
+};
+
+export const sendVerification = async (env, now, user) => {
+  const raw = await issueToken(env, now, user, "verify", VERIFY_TTL);
+  return sendAccountEmail(env, now, user, "verify_email", async () => {
+    const url = `${siteUrl(env)}/verify-email?token=${raw}`;
+    const { html, text } = renderEmail(env, {
+      preheader: "Confirm your email for Lot-ly", heading: "Confirm your email",
+      lines: [`Hi ${user.name || "there"},`, "Confirm this email address so we can send you offer, order, and message updates. The link expires in 3 days."],
+      cta: { label: "Verify email", url }, note: "If you didn't create a Lot-ly account, you can ignore this email.",
+    });
+    return { subject: "Confirm your email for Lot-ly", html, text };
+  });
+};
+
+// Consume a single-use token atomically. Returns the token row (user_id, email) or null.
+export const consumeToken = async (env, now, kind, raw) => {
+  if (!raw || typeof raw !== "string" || raw.length > 200) return null;
+  const hash = await sha256hex(raw);
+  const r = await env.DB.prepare("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ? AND kind = ? AND used_at IS NULL AND expires_at > ?").bind(now, hash, kind, now).run();
+  if (!r.meta || !r.meta.changes) return null;
+  return env.DB.prepare("SELECT user_id, email FROM auth_tokens WHERE token_hash = ?").bind(hash).first();
+};
+
+// ---- notification emails (hooked from notify(); runs in the background) ----
+export const emailPrefsFor = async (env, userId) => {
+  const row = await env.DB.prepare("SELECT prefs, unsub_all FROM email_prefs WHERE user_id = ?").bind(userId).first();
+  let prefs = {};
+  try { prefs = row && row.prefs ? JSON.parse(row.prefs) : {}; } catch (_e) { prefs = {}; }
+  const types = {};
+  for (const t of Object.keys(EMAIL_TYPE_LABELS)) types[t] = prefs[t] !== false;
+  return { types, unsub_all: !!(row && row.unsub_all) };
+};
+
+export const queueNotificationEmail = (env, now, rec) => {
+  if (!rec || !EMAIL_TYPE_LABELS[rec.type]) return;
+  track(deliverNotification(env, now, rec));
+};
+
+const deliverNotification = async (env, now, rec) => {
+  const user = await env.DB.prepare("SELECT id, email, name, is_demo, email_verified_at FROM users WHERE id = ?").bind(rec.userId).first();
+  if (!user || user.is_demo || !user.email_verified_at) return;           // demo + unverified: silently no email
+  const prefs = await emailPrefsFor(env, user.id);
+  if (prefs.unsub_all || prefs.types[rec.type] === false) return;
+  const id = crypto.randomUUID();
+  const domain = String(user.email).split("@")[1] || "";
+  const threadKey = rec.type === "new_message" ? String(rec.link || rec.entityId || "thread").slice(0, 200) : null;
+  // Atomic gate: per-thread throttle for messages + per-user daily cap. 'failed' rows don't count.
+  const ins = await env.DB.prepare(
+    `INSERT INTO email_log (id, user_id, type, thread_key, to_domain, status, created_at)
+     SELECT ?, ?, ?, ?, ?, 'queued', ?
+     WHERE (SELECT COUNT(*) FROM email_log WHERE user_id = ? AND status <> 'failed' AND type NOT IN ('password_reset','verify_email') AND created_at > ?) < ?
+       AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM email_log WHERE user_id = ? AND type = 'new_message' AND thread_key = ? AND status <> 'failed' AND created_at > ?))`
+  ).bind(id, user.id, rec.type, threadKey, domain, now, user.id, now - 86400, DAILY_CAP, threadKey, user.id, threadKey, now - MESSAGE_THROTTLE).run();
+  if (!ins.meta || !ins.meta.changes) return;
+  if (undeliverableEmail(user.email)) { await logUpdate(env, id, "skipped", null, "undeliverable"); return; }
+  const links = await unsubLinks(env, user.id, "all");
+  if (!links) { await logUpdate(env, id, "skipped", null, "no_link_secret"); return; }
+  const link = rec.link ? (String(rec.link).startsWith("http") ? rec.link : `${siteUrl(env)}${String(rec.link).startsWith("/") ? "" : "/"}${rec.link}`) : siteUrl(env);
+  const body = rec.body ? String(rec.body).slice(0, 300) : "";
+  const { html, text } = renderEmail(env, {
+    preheader: body || rec.title, heading: String(rec.title || "Lot-ly update").slice(0, 160),
+    lines: [body], cta: { label: "View on Lot-ly", url: link }, unsubUrl: links.page, settingsUrl: `${siteUrl(env)}/account/email`,
+  });
+  const r = await sendViaResend(env, {
+    to: user.email, subject: String(rec.title || "Lot-ly update").slice(0, 160), html, text,
+    headers: { "List-Unsubscribe": `<${links.oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+    idempotencyKey: `notif-${id}`,
+  });
+  if (r.ok) await logUpdate(env, id, "sent", r.id);
+  else { await logUpdate(env, id, "failed", null, r.error); console.error(`notification email ${rec.type} failed: ${r.error}`); }
+};
+
+// Admin/diagnostic: send a one-off test through the same pipeline (restricted to resend.dev test addresses by the caller).
+export const sendTestEmail = async (env, now, to) => {
+  const { html, text } = renderEmail(env, { heading: "Lot-ly email test", lines: ["This is a delivery test from the Lot-ly API."], cta: { label: "Open Lot-ly", url: siteUrl(env) } });
+  const r = await sendViaResend(env, { to, subject: "Lot-ly email test", html, text, idempotencyKey: `test-${now}-${to}` });
+  const id = crypto.randomUUID();
+  await logRow(env, now, { id, type: "test", domain: String(to).split("@")[1], status: r.ok ? "sent" : "failed", providerId: r.id, error: r.ok ? null : r.error });
+  return r;
+};
+
+export const pruneEmailData = async (env, now) => {
+  await env.DB.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").bind(now - 7 * 86400).run();
+  await env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?").bind(now - 2 * 86400).run();
+  await env.DB.prepare("DELETE FROM email_log WHERE created_at < ?").bind(now - 90 * 86400).run();
+};
