@@ -169,7 +169,7 @@ export default {
         } catch {
           html = injectMeta(html, { title: "Lot-ly", description: DEFAULT_DESC, url: shareUrl, image: DEFAULT_IMAGE });
         }
-        return withSecurity(new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
+        return withSecurity(new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60, must-revalidate", "X-Lotly-Cache": "html-short" } }));
       }
       if (seller) {
         let html = await htmlIndex(env, url);
@@ -195,7 +195,7 @@ export default {
         } catch {
           html = injectMeta(html, { title: "Lot-ly", description: DEFAULT_DESC, url: shareUrl, image: DEFAULT_IMAGE });
         }
-        return withSecurity(new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
+        return withSecurity(new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60, must-revalidate", "X-Lotly-Cache": "html-short" } }));
       }
       if (path === "/search") {
         let html = await htmlIndex(env, url);
@@ -204,7 +204,7 @@ export default {
         const description = q ? `Search results for “${q}” on Lot-ly, a secondhand marketplace.` : "Search secondhand listings on Lot-ly.";
         const shareUrl = `${self}/search${url.search || ""}`;
         html = injectMeta(html, { title, description, url: shareUrl, image: DEFAULT_IMAGE });
-        return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
+        return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60, must-revalidate", "X-Lotly-Cache": "html-short" } }));
       }
       if (path === "/reset-password" || path === "/verify-email" || path === "/unsubscribe") {
         // Link-with-token pages: never indexed, never cached, never leak the token via Referer.
@@ -219,10 +219,18 @@ export default {
         let html = await htmlIndex(env, url);
         const shareUrl = self + (path === "/" ? "/" : path);
         html = injectMeta(html, { title: page.title, description: page.description, url: shareUrl, image: DEFAULT_IMAGE });
-        return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } }));
+        return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60, must-revalidate", "X-Lotly-Cache": "html-short" } }));
       }
     }
 
-    return withSecurity(await env.ASSETS.fetch(request));
+    const assetRes = await env.ASSETS.fetch(request);
+    const type = (assetRes.headers.get("content-type") || "").toLowerCase();
+    const hashedAsset = /^\/assets\//.test(url.pathname);
+    const cacheControl = hashedAsset
+      ? "public, max-age=31536000, immutable"
+      : type.includes("text/html")
+        ? "public, max-age=60, must-revalidate"
+        : (assetRes.headers.get("cache-control") || "public, max-age=300");
+    return withSecurity(assetRes, { "Cache-Control": cacheControl, "X-Lotly-Cache": hashedAsset ? "asset-immutable" : (type.includes("text/html") ? "html-short" : "asset") });
   },
 };

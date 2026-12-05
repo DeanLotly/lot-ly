@@ -981,20 +981,41 @@ export default {
   },
   async fetch(request, env, ctx) {
     try {
-      return await handleRequest(request, env);
+      return await handleRequest(request, env, ctx);
     } finally {
       drain(ctx); // background email sends run via ctx.waitUntil, never blocking the response
     }
   },
 };
 
-const handleRequest = async (request, env) => {
+const handleRequest = async (request, env, ctx) => {
   {
     const url = new URL(request.url);
     const path = url.pathname;
     const cors = corsHeaders(request.headers.get("Origin"));
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    const json = (data, status = 200) => Response.json(data, { status, headers: { ...cors, "Content-Type": "application/json" } });
+    const json = (data, status = 200, extraHeaders = {}) => Response.json(data, { status, headers: { ...cors, "Content-Type": "application/json", ...extraHeaders } });
+    const PUBLIC_CATALOG_CACHE = { "Cache-Control": "public, max-age=45, s-maxage=45, stale-while-revalidate=180" };
+    const isAnonymousRequest = !request.headers.get("Authorization");
+    const catalogCacheHeaders = () => (isAnonymousRequest ? PUBLIC_CATALOG_CACHE : { "Cache-Control": "private, no-store" });
+    const cachePublicJson = async (payload) => {
+      const headers = catalogCacheHeaders();
+      const res = json(payload, 200, headers);
+      if (isAnonymousRequest && url.searchParams.get("following") !== "1") {
+        try {
+          const cache = caches.default;
+          const key = new Request(new URL(request.url), { method: "GET" });
+          ctx.waitUntil(cache.put(key, res.clone()));
+        } catch (_e) { /* cache is best-effort */ }
+      }
+      return res;
+    };
+    const matchPublicCatalog = async () => {
+      if (!isAnonymousRequest || url.searchParams.get("following") === "1") return null;
+      try { return await caches.default.match(new Request(new URL(request.url), { method: "GET" })); }
+      catch (_e) { return null; }
+    };
+
     const now = Math.floor(Date.now() / 1000);
     const clientIp = request.headers.get("CF-Connecting-IP") || (request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
     const requestToken = bearerToken(request);
@@ -1329,9 +1350,11 @@ const handleRequest = async (request, env) => {
     }
     if (path === "/api/lots" && request.method === "GET") {
       try {
+        const hit = await matchPublicCatalog();
+        if (hit) return hit;
         const viewer = await userIdFromRequest();
         const result = await listLots(env, url, viewer);
-        return json(result);
+        return await cachePublicJson(result);
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -1634,8 +1657,10 @@ const handleRequest = async (request, env) => {
     }
     if (path === "/api/search/suggest" && request.method === "GET") {
       try {
+        const hit = await matchPublicCatalog();
+        if (hit) return hit;
         const q = (url.searchParams.get("q") || "").trim().slice(0, 40);
-        if (q.length < 2) return json({ suggestions: [] });
+        if (q.length < 2) return json({ suggestions: [] }, 200, catalogCacheHeaders());
         if (!(await rateAllow(env, `suggest:ip:${clientIp}`, 60, 60, now))) return tooMany();
         const like = "%" + escapeLike(q) + "%";
         const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
@@ -1665,7 +1690,7 @@ const handleRequest = async (request, env) => {
         for (const b of brands || []) if (b.brand) push({ type: "brand", text: b.brand });
         for (const c of cats || []) if (c.category) push({ type: "category", text: c.category });
         for (const t of titles || []) if (t.title) push({ type: "title", text: t.title, lot_id: t.id });
-        return json({ suggestions: suggestions.slice(0, 8) });
+        return await cachePublicJson({ suggestions: suggestions.slice(0, 8) });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
