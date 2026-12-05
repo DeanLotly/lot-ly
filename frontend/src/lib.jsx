@@ -1010,7 +1010,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   )
   const metaBits = [
     seller.city || null,
-    since ? 'Member since ' + since : null,
+    since || null,
     seller.last_active || null,
     seller.response_time ? 'Replies ' + seller.response_time : null,
   ].filter(Boolean)
