@@ -110,7 +110,9 @@ const isAsset = (pathname) =>
   pathname === "/sw.js" || pathname === "/manifest.json" || pathname === "/offline.html";
 
 const htmlIndex = async (env, url) => {
-  const res = await env.ASSETS.fetch(new Request(new URL("/index.html", url.origin), { method: "GET" }));
+  // Fetch the uploaded asset shell directly. Using the request origin here can
+  // recurse through the CDN cache and keep serving a stale index.html forever.
+  const res = await env.ASSETS.fetch(new Request("https://assets.internal/index.html", { method: "GET" }));
   return res.text();
 };
 
