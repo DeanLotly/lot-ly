@@ -35,6 +35,7 @@ test('account navigation: avatar menu and a plain sidebar on desktop, a drill-do
     const pos1 = await side.boundingBox(); const content1 = await page.locator('.account-content').boundingBox()
     if (sh) await page.screenshot({ path: sh + '/nav-sidebar-desktop.png' })
     await side.getByRole('button', { name: 'Selling', exact: true }).click(); await waitPath(/\/account\/dashboard/)
+    await side.locator('.account-side-sublink', { hasText: 'My listings' }).waitFor({ timeout: 15000 })
     eq((await side.locator('.account-side-sublink').allInnerTexts()).join('|'), 'Dashboard|My listings|Seller settings', 'Selling groups the seller tools')
     const pos2 = await side.boundingBox(); const content2 = await page.locator('.account-content').boundingBox()
     eq(Math.round(pos2.x), Math.round(pos1.x), 'sidebar keeps its column'); eq(Math.round(pos2.y), Math.round(pos1.y), 'sidebar keeps its place')
