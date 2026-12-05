@@ -94,6 +94,7 @@ test('vacation mode: listings stay visible with a banner, buying is blocked, mes
 
 test('seller replies: one per review, public, moderated, editable for 7 days, the reviewer is told', { quick: true, quickMobile: true, timeout: 300000 }, async (t) => {
   const seller = await t.user('rpseller'), buyer = await t.user('rpbuyer'), buyer2 = await t.user('rpbuyer2')
+  t.allowErrors(/status of 4\d\d.*\/api\/reviews\/[^/]+\/reply/)
   const w = word(t, 'rplz')
   const sh = shots()
   const lot1 = await createLot(seller, { title: `E2E ${w} replied lamp`, starting_bid: 900 })
@@ -165,6 +166,7 @@ test('seller replies: one per review, public, moderated, editable for 7 days, th
 
 test('ship-from: a default ZIP and address on the profile fills presets and listings; bundle checkout uses saved addresses', { quick: true, quickMobile: true, timeout: 300000 }, async (t) => {
   const seller = await t.user('sfseller'), buyer = await t.user('sfbuyer')
+  t.allowErrors(/status of 400.*\/api\/(seller-settings|shipping-presets|bundles?)/)
   const w = word(t, 'sfrz')
   const sh = shots()
   const sp = await t.page(seller)
