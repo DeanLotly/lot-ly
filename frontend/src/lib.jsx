@@ -8,6 +8,7 @@ import { lotPhotoAlt, groupNotifications } from '../../shared/notify-prefs.js'
 import { buildChart, shortDate } from '../../shared/insights.js'
 import { findVariant, unitPriceOf } from '../../shared/variants.js'
 import { VariantPicker, QuantitySelect } from './Variations.jsx'
+import { SubRatingBars, SubRatingLine, fmtWhen } from './Listing42.jsx'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -1111,7 +1112,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const reviews = data.reviews || []
   const lots = data.lots || []
   const sold = data.sold_count || 0
-  const isFixedActive = (l) => l.listing_type === 'fixed' && (l.status === 'active' || !l.status)
+  const isFixedActive = (l) => l.listing_type === 'fixed' && (l.status === 'active' || !l.status) && !l.reserved
   const bundleEligible = lots.filter(isFixedActive)
   const canBundle = !!seller && !seller.is_demo && !seller.away && !(user && user.id === seller.id) && bundleEligible.length >= 2
   const bTiers = parseTiers(seller.bundle_tiers)
@@ -1170,6 +1171,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             {data.active_count != null ? <span>{data.active_count} listed</span> : null}
             {seller.cancellation && seller.cancellation.show ? <span className="shop-cancel-rate" >Cancellation rate {seller.cancellation.label}</span> : null}
           </div>
+          <SubRatingBars items={seller.sub_ratings} style={{ maxWidth: 420 }} />
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
             {seller.badge_fast_shipper ? <span style={{ fontSize: 11, fontWeight: 700, background: '#e8f6ee', color: '#1b6b45', borderRadius: 999, padding: '3px 8px' }}>Fast shipper</span> : null}
             {seller.badge_top_rated ? <span style={{ fontSize: 11, fontWeight: 700, background: '#fff4d6', color: '#8a5a10', borderRadius: 999, padding: '3px 8px' }}>Top rated</span> : null}
@@ -1228,6 +1230,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
                     <div style={{ fontSize: 12, color: '#6b6b6b' }}>{r.created_at ? new Date(r.created_at * 1000).toLocaleDateString() : ''}</div>
                   </div>
                   {r.lot_title ? <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>{r.lot_title}</div> : null}
+                  <SubRatingLine review={r} />
                   {r.body ? <div style={{ fontSize: 14, marginTop: 6, lineHeight: 1.45 }}>{r.body}</div> : null}
                   {photoSrc ? <img src={photoSrc} alt="" style={{ marginTop: 8, maxWidth: 280, width: '100%', borderRadius: 10, display: 'block' }} /> : null}
                   {r.reply ? (
@@ -1465,16 +1468,28 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const list = lotImageList(lot.image_keys)
   // Feature 41: stocked listings (quantity / variations).
   const vDims = item.listing_type === 'fixed' && Array.isArray(item.variant_dims) && item.variant_dims.length ? item.variant_dims : null
-  const vList = Array.isArray(item.variants) ? item.variants : []
+  // Feature 42: units held for someone else are not available to this viewer.
+  const isOwnerView = !!(user && lot.seller_id === user.id)
+  const resv = item.reservation || null
+  const heldOthers = !isOwnerView && resv ? Number(resv.held_others) || 0 : 0
+  const mineResv = resv && resv.mine ? resv.mine : null
+  const reservedOut = active && item.listing_type === 'fixed' && !!item.reserved && !isOwnerView
+  const vList = (Array.isArray(item.variants) ? item.variants : []).map((v) => (Number(v.held) > 0 ? { ...v, _held: Number(v.held), quantity: Math.max(0, (Number(v.quantity) || 0) - Number(v.held)) } : v))
   const chosen = vDims ? findVariant(vDims, vList, picked) : null
   const stocked = item.listing_type === 'fixed' && item.quantity != null
-  const stockLeft = vDims ? (chosen ? Number(chosen.quantity) || 0 : 0) : (stocked ? Number(item.quantity) || 0 : 1)
+  const stockLeft = vDims ? (chosen ? Number(chosen.quantity) || 0 : 0) : (stocked ? Math.max(0, (Number(item.quantity) || 0) - heldOthers) : 1)
   const unitCents = unitPriceOf(item, chosen)
   const qtyNow = stocked ? Math.max(1, Math.min(buyQty, stockLeft || 1)) : 1
   const lineCents = unitCents * qtyNow
+  const releaseHold = async (r) => {
+    const d = await apiJson('/api/lots/' + encodeURIComponent(lot.id) + '/release', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ reservation_id: r.id }) })
+    if (d && d.error) { setPickErr(d.error); return }
+    try { const f = await apiJson('/api/lots/' + encodeURIComponent(lot.id) + '?fresh=1', { headers: authHeaders() }); if (f && f.lot) setLiveLot(f.lot) } catch { /* keep last */ }
+  }
+  const holdLabel = (r) => [r.variant_label, r.quantity > 1 ? r.quantity + ' units' : ''].filter(Boolean).join(' · ')
   const needPick = () => {
     if (vDims && !chosen) { setPickErr('Choose ' + vDims.map((d) => d.toLowerCase()).join(' and ') + ' first.'); return true }
-    if (vDims && chosen && !(Number(chosen.quantity) > 0)) { setPickErr('That option is sold out.'); return true }
+    if (vDims && chosen && !(Number(chosen.quantity) > 0)) { setPickErr(chosen._held ? 'That option is reserved for another buyer.' : 'That option is sold out.'); return true }
     setPickErr('')
     return false
   }
@@ -1597,6 +1612,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         {lot.seller_rating_count > 0 ? <RatingLabel avg={lot.seller_rating_avg} count={lot.seller_rating_count} /> : null}
         <SellerBadges fast={lot.seller_fast_shipper} top={lot.seller_top_rated} />
       </div>
+      <SubRatingBars items={lot.seller_sub_ratings} />
     </section>
   )
 
@@ -1637,8 +1653,24 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         </div>
       )}
       {user && lot.seller_id === user.id && lot.status === 'active' && !lot.seller_is_demo && onLowerPrice ? <OwnerMarket lot={lot} onLowerPrice={onLowerPrice} /> : null}
-      {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft' || item.sold_out) && !(Number(lot.bid_count) > 0) && onEdit && (
-        <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : (item.sold_out ? 'Restock or edit listing' : 'Edit listing')}</button>
+      {isOwnerView && lot.status === 'scheduled' ? (
+        <div className="scheduled-note" role="status" style={{ margin: '0 0 12px', padding: '10px 12px', border: '1px solid #D7C0A6', borderRadius: 12, background: '#FBF6EC', fontSize: 13, color: '#2A1C12' }}>
+          <b>Scheduled.</b> Hidden from buyers until {fmtWhen(item.scheduled_at)}{item.scheduled_tz ? ' (' + item.scheduled_tz + ')' : ''}. Edit it to change the time, or publish it now from My listings.
+        </div>
+      ) : null}
+      {isOwnerView && resv && Array.isArray(resv.reservations) && resv.reservations.length > 0 ? (
+        <section className="owner-reservations" aria-label="Reservations" style={{ margin: '0 0 12px', padding: '10px 12px', border: '1px solid #D7C0A6', borderRadius: 12, background: '#FBF6EC' }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#2A1C12', marginBottom: 4 }}>Reserved for buyers</div>
+          {resv.reservations.map((r) => (
+            <div key={r.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 13, padding: '4px 0', flexWrap: 'wrap' }}>
+              <span>{r.buyer_name || 'A buyer'}{holdLabel(r) ? ' · ' + holdLabel(r) : ''} · until {fmtWhen(r.expires_at)}</span>
+              <button type="button" onClick={() => releaseHold(r)} style={{ minHeight: 36, padding: '0 12px', border: '1px solid #D7C0A6', background: '#fff', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Release</button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+      {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft' || lot.status === 'scheduled' || item.sold_out) && !(Number(lot.bid_count) > 0) && onEdit && (
+        <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : lot.status === 'scheduled' ? 'Edit schedule or listing' : (item.sold_out ? 'Restock or edit listing' : 'Edit listing')}</button>
       )}
       {lot.listing_type === 'fixed' && lot.min_offer_cents > 0 && lot.status === 'active' && !lot.seller_is_demo && (
         <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Minimum offer {money(lot.min_offer_cents)}</div>
@@ -1648,7 +1680,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       )}
       {active && lot.listing_type === 'fixed' && !lot.seller_is_demo && !lot.seller_away && !(user && user.id === lot.seller_id) && (onAddToBundle || onShopBundle) && (
         <>
-          {onAddToBundle ? (
+          {onAddToBundle && !reservedOut ? (
             (bundle && bundle.items && bundle.items.some((i) => i.id === lot.id))
               ? <button type="button" onClick={() => onAddToBundle(lot)} style={{ width: '100%', padding: '11px 14px', marginBottom: 8, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>In your bundle · tap to remove</button>
               : <button type="button" onClick={() => { if (needPick()) return; onAddToBundle(lot, chosen ? { variantId: chosen.id, variantLabel: [vDims[0] + ': ' + chosen.opt1, chosen.opt2 && vDims[1] ? vDims[1] + ': ' + chosen.opt2 : ''].filter(Boolean).join(' · '), unit: unitCents } : {}) }} style={{ width: '100%', padding: '11px 14px', marginBottom: 8, background: '#f8f4ec', color: '#111', border: '1px solid #e6dcc6', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>🧺 Add to bundle</button>
@@ -1696,15 +1728,26 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
           )}
         </div>
       )}
+      {active && mineResv ? (
+        <div className="reserved-mine" role="status" style={{ margin: '0 0 12px', padding: '10px 12px', border: '1px solid #1C4A32', borderRadius: 12, background: '#EAF4EE', fontSize: 13, color: '#1C4A32' }}>
+          <b>Reserved for you</b> until {fmtWhen(mineResv.expires_at)}{holdLabel(mineResv) ? ' · ' + holdLabel(mineResv) : ''}. Only you can buy it until then.
+          {' '}<button type="button" onClick={() => releaseHold(mineResv)} style={{ background: 'none', border: 'none', padding: 0, color: '#1C4A32', textDecoration: 'underline', cursor: 'pointer', fontSize: 13 }}>Let it go</button>
+        </div>
+      ) : null}
+      {reservedOut ? (
+        <div className="reserved-note" role="status" style={{ margin: '0 0 12px', padding: '12px 14px', border: '1px solid #D7C0A6', borderRadius: 12, background: '#FBF6EC', fontSize: 14, color: '#2A1C12' }}>
+          <b>Reserved.</b> The seller is holding this for another buyer. It can't be bought or bundled right now. Check back soon: holds last 24 or 48 hours.
+        </div>
+      ) : null}
       {active && !lot.seller_is_demo && !lot.seller_away && (lot.listing_type === 'fixed' ? (
         <>
-        {vDims ? <VariantPicker lot={item} picked={picked} onPick={onPickVariant} /> : null}
+        {vDims ? <VariantPicker lot={{ ...item, variants: vList }} picked={picked} onPick={onPickVariant} /> : null}
         {stocked && !(user && user.id === lot.seller_id) && stockLeft > 1 ? <QuantitySelect stock={stockLeft} value={qtyNow} onChange={setBuyQty} /> : null}
         {pickErr ? <div role="alert" className="variant-error" style={{ fontSize: 13, color: '#A33B24', marginBottom: 8 }}>{pickErr}</div> : null}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+        {reservedOut ? null : <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
           <button onClick={() => { if (needPick()) return; onPurchase && onPurchase(lot, { variantId: chosen ? chosen.id : undefined, quantity: qtyNow }) }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>{qtyNow > 1 ? `Buy ${qtyNow}` : 'Buy'}</button>
           <button onClick={() => { if (amount && needPick()) return; onOffer && onOffer(lot.id, amount, chosen ? { variantId: chosen.id } : undefined); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
-        </div>
+        </div>}
         </>
       ) : active && !lot.seller_is_demo && !lot.seller_away ? (
         <div className="bid-panel" style={{ marginBottom: 8 }}>
@@ -1852,7 +1895,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
           {lot.price_from && lot.status === 'active'
             ? <div style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}><span style={{ fontSize: 11, color: '#5C4A3A' }}>from</span><PriceView lot={{ ...lot, current_bid: lot.price_from, previous_price: null }} compact /></div>
             : <PriceView lot={lot} compact />}
-          {lot.sold_out ? <div className="lot-sold-out" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Sold out</div> : lot.status === 'sold' ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>{isFixed ? 'Bought' : 'Won'}</div> : isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
+          {lot.sold_out ? <div className="lot-sold-out" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Sold out</div> : lot.reserved && lot.status === 'active' ? <div className="lot-reserved" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Reserved</div> : lot.status === 'sold' ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>{isFixed ? 'Bought' : 'Won'}</div> : isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
         <div className="lot-seller" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
         {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <div className="lot-bundle-flag" style={{ fontSize: 11, color: '#7a6a3a', marginTop: 3 }}>Bundle discount available</div> : null}
@@ -1940,6 +1983,10 @@ export const NOTIF_PREF_LABELS = {
   claim_updated: 'Claim updates',
   claim_resolved: 'Claims resolved',
   review_received: 'Reviews received',
+  item_reserved: 'Items reserved for you',
+  reservation_ended: 'Reservations ended',
+  reservation_released: 'Reservations released',
+  listing_live: 'Scheduled listings live',
   new_follower: 'New followers',
   checkout_needed: 'Checkout needed',
   offer_expired: 'Expired offers',

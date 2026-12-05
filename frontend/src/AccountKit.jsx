@@ -16,6 +16,8 @@ import {
 } from './lib.jsx'
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
 import { StockEditor, initialStock } from './Variations.jsx'
+import { ReservePanel } from './Reserve.jsx'
+import { SubRatingInputs, SubRatingLine, ScheduleFields, initialSchedule, scheduleBody } from './Listing42.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
 export function RelistModal({ lot, onClose, onConfirm }) {
@@ -97,12 +99,14 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
   const [err, setErr] = useState('')
   const groups = {
     active: (lots || []).filter(l => l.status === 'active'),
+    scheduled: (lots || []).filter(l => l.status === 'scheduled'),
     drafts: (lots || []).filter(l => l.status === 'draft'),
     sold: (lots || []).filter(l => l.status === 'sold'),
     ended: (lots || []).filter(l => l.status === 'ended'),
   }
   const tabs = [
     ['active', 'Active', groups.active.length],
+    ...(groups.scheduled.length ? [['scheduled', 'Scheduled', groups.scheduled.length]] : []),
     ['drafts', 'Drafts', groups.drafts.length],
     ['sold', 'Sold', groups.sold.length],
     ['ended', 'Ended', groups.ended.length],
@@ -187,20 +191,21 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
       {err && <div style={{ color: '#a11', fontSize: 13, marginBottom: 10 }}>{err}</div>}
       {!list.length && <div style={{ padding: 28, textAlign: 'center', color: '#6b6b6b', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>}
       {list.map(lot => (
-        <div key={lot.id} style={{ display: 'flex', gap: 12, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, border: '1px solid #eee', minWidth: 0 }}>
+        <div key={lot.id} data-lot-id={lot.id} className="my-lot-row" style={{ display: 'flex', gap: 12, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, border: '1px solid #eee', minWidth: 0 }}>
           <input type="checkbox" checked={selected.has(lot.id)} onChange={() => toggle(lot.id)} aria-label={'Select ' + (lot.title || 'listing')} style={{ marginTop: 28, flexShrink: 0 }} />
           <img src={lotThumb(lot.image_keys)} alt="" onClick={() => onOpen(lot)} style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 8, background: '#f0ebe6', cursor: 'pointer', flexShrink: 0 }} loading="lazy" decoding="async" />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div onClick={() => onOpen(lot)} style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
             <div style={{ fontSize: 13, color: '#555', margin: '2px 0 6px' }}>{money(lot.current_bid)} · {lot.listing_type === 'fixed' ? 'Fixed' : 'Auction'}{lot.closed_reason === 'sold_elsewhere' ? ' · sold elsewhere' : ''}{lot.auto_relist_max > 0 && lot.status === 'active' ? ` · auto-relist ${lot.auto_relist_count || 0}/${lot.auto_relist_max}` : ''}</div>
+            {lot.status === 'scheduled' ? <div className="scheduled-label" style={{ fontSize: 12, fontWeight: 700, color: '#7A3B16', marginBottom: 2 }}>Scheduled · goes live {lot.scheduled_label || ''}</div> : null}
             <div style={{ fontSize: 12, color: '#6b6b6b' }}>{lot.views || 0} views · {lot.favorite_count || 0} watching{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
             {lot.health && lot.health.hints && lot.health.hints.length > 0 && lot.status === 'active' && (
               <div style={{ fontSize: 11, color: '#8a5a10', marginTop: 4 }}>{lot.health.hints.join(' · ')}</div>
             )}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
               {lot.can_edit && onEdit && <button type="button" onClick={() => onEdit(lot)} style={miniBtn}>Edit</button>}
-              {lot.can_publish && onPublish && <button type="button" onClick={() => onPublish(lot)} style={miniBtnDark}>Publish</button>}
-              {lot.can_draft && onUnpublish && <button type="button" onClick={() => onUnpublish(lot)} style={miniBtn}>Move to drafts</button>}
+              {lot.can_publish && onPublish && <button type="button" onClick={() => onPublish(lot)} style={miniBtnDark}>{lot.status === 'scheduled' ? 'Publish now' : 'Publish'}</button>}
+              {(lot.can_draft || lot.can_unschedule) && onUnpublish && <button type="button" onClick={() => onUnpublish(lot)} style={miniBtn}>Move to drafts</button>}
               {onDuplicate && <button type="button" onClick={() => onDuplicate(lot)} style={miniBtn}>Sell similar</button>}
               {lot.can_relist && onRelist && <button type="button" onClick={() => onRelist(lot)} style={miniBtnDark}>Relist</button>}
               {lot.can_sold_elsewhere && onSoldElsewhere && <button type="button" onClick={() => onSoldElsewhere(lot)} style={miniBtn}>Sold elsewhere</button>}
@@ -326,13 +331,17 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
   })
   // Feature 41: quantity and variations (buy now only).
   const [stock, setStock] = useState(() => initialStock(lot, photos))
+  // Feature 42: go live later (new listings, drafts, and already-scheduled listings).
+  const [sched, setSched] = useState(() => initialSchedule(lot))
+  const wasScheduled = !!(lot && lot.status === 'scheduled')
+  const canSchedule = !editing || (lot && (lot.status === 'draft' || lot.status === 'scheduled'))
   const [uploading, setUploading] = useState(false)
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
     setFormErr('')
     setFormHelp('')
-    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock: listingType === 'fixed' ? stock : null, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft) })
+    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock: listingType === 'fixed' ? stock : null, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft && !sched.on), schedule: opts.draft ? null : sched, wasScheduled })
     setUploading(false)
     if (result && result.error) {
       setFormErr(result.error)
@@ -343,7 +352,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
     <div ref={modalRef} role="dialog" aria-modal="true" aria-label={editing ? 'Edit listing' : 'Create listing'} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
       <form onSubmit={submit} onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'auto', padding: '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-          <div style={{ fontSize: 20, fontWeight: 700 }}>{editing ? (lot.status === 'draft' ? 'Edit draft' : 'Edit listing') : 'List a lot'}</div>
+          <div style={{ fontSize: 20, fontWeight: 700 }}>{editing ? (lot.status === 'draft' ? 'Edit draft' : lot.status === 'scheduled' ? 'Edit scheduled listing' : 'Edit listing') : 'List a lot'}</div>
           <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
         </div>
         {limits && limits.new_account && (
@@ -508,13 +517,14 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
               </fieldset>
             )
           })()}
+          {canSchedule ? <ScheduleFields value={sched} onChange={setSched} disabled={uploading} /> : null}
           {(!editing || (lot && lot.status === 'draft')) && (
             <button type="button" disabled={uploading} onClick={() => submit(null, { draft: true })} style={{ padding: '16px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
               {uploading ? 'Saving...' : 'Save draft'}
             </button>
           )}
           <button type="submit" disabled={uploading} style={{ padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
-            {uploading ? 'Uploading...' : (editing ? ((lot && lot.status === 'draft') ? 'Publish' : 'Save changes') : 'List lot')}
+            {uploading ? 'Uploading...' : (sched.on ? (wasScheduled ? 'Save schedule' : 'Schedule listing') : wasScheduled ? 'Move to drafts' : (editing ? ((lot && lot.status === 'draft') ? 'Publish' : 'Save changes') : 'List lot'))}
           </button>
         </div>
       </form>
@@ -996,6 +1006,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState(false)
   const [stars, setStars] = useState(0)
+  const [subs, setSubs] = useState({})
   const [reviewText, setReviewText] = useState('')
   const [reviewPhoto, setReviewPhoto] = useState(null)
   const [reviewPhotoBusy, setReviewPhotoBusy] = useState(false)
@@ -1173,12 +1184,13 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       {order.status === 'confirmed' && (() => {
         const mine = localReview || order.my_review
         const who = isSeller ? (order.buyer_name || 'the buyer') : (order.seller_name || 'the seller')
-        if (mine) return <div style={{ marginTop: 10, fontSize: 13, color: '#444' }}>You rated {who} <StarRating value={mine.rating} size={14} />{mine.body ? <div style={{ color: '#666', marginTop: 4 }}>“{mine.body}”</div> : null}</div>
+        if (mine) return <div style={{ marginTop: 10, fontSize: 13, color: '#444' }}>You rated {who} <StarRating value={mine.rating} size={14} /><SubRatingLine review={mine} />{mine.body ? <div style={{ color: '#666', marginTop: 4 }}>“{mine.body}”</div> : null}</div>
         if (order.can_review) return (
           <div style={{ marginTop: 12, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Leave a review of {who}</div>
             <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>You have until {fmtDate(order.review_deadline)}. Reviews can't be edited later.</div>
             <StarRating value={stars} onChange={setStars} size={22} />
+            {!isSeller ? <SubRatingInputs value={subs} onChange={setSubs} disabled={reviewBusy} /> : null}
             <textarea value={reviewText} onChange={e => setReviewText(e.target.value)} maxLength={2000} rows={2} placeholder="How did it go? (optional)" style={{ width: '100%', marginTop: 8, padding: 10, border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', resize: 'vertical' }} />
             <div style={{ marginTop: 8, fontSize: 12 }}>
               <label style={{ display: 'inline-block', padding: '6px 10px', border: '1px solid #ddd', borderRadius: 8, cursor: 'pointer', background: '#fff' }}>
@@ -1203,7 +1215,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
             <button disabled={reviewBusy || reviewPhotoBusy} onClick={async () => {
               if (!stars) { setReviewError('Choose a star rating'); return }
               setReviewBusy(true); setReviewError('')
-              const d = await onReview(order.id, stars, reviewText, reviewPhoto)
+              const d = await onReview(order.id, stars, reviewText, reviewPhoto, isSeller ? undefined : subs)
               setReviewBusy(false)
               if (d && d.error) setReviewError(d.error)
               else if (d && d.review) setLocalReview(d.review)
@@ -1536,6 +1548,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   const [uploading, setUploading] = useState(false)
   const [offerAmt, setOfferAmt] = useState('')
   const [offerOpen, setOfferOpen] = useState(false)
+  const [reserveOpen, setReserveOpen] = useState(false)
   const endRef = useRef(null)
   const lastCount = useRef(0)
   const lastOfferKey = useRef('')
@@ -1585,6 +1598,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
     setThreadOffers([])
     lastCount.current = 0
     setMenuOpen(false)
+    setReserveOpen(false)
     setSafetyNotice(false)
     let cancelled = false
     let timer = 0
@@ -1706,6 +1720,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   const canBuy = !!(lot && !isSeller && lot.listing_type === 'fixed' && lot.status === 'active' && !order)
   const canOffer = canBuy
   const canViewOrder = !!order
+  const canReserve = !!(lot && isSeller && lot.listing_type === 'fixed' && lot.status === 'active' && !order && conv && conv.other_id)
   const bundleItems = (order && order.items && order.items.length > 1)
     ? order.items
     : ((threadOffers.find((o) => o.is_bundle && o.items && o.items.length > 1) || {}).items || [])
@@ -1748,6 +1763,8 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
               {canBuy && onBuy ? <button type="button" className="is-primary" onClick={() => onBuy(lot)}>Buy</button> : null}
               {canOffer && onMakeOffer ? <button type="button" onClick={() => setOfferOpen(v => !v)}>Make offer</button> : null}
               {canViewOrder && onViewOrder ? <button type="button" onClick={() => onViewOrder(order)}>View order</button> : null}
+              {canReserve ? <button type="button" onClick={() => setReserveOpen(v => !v)} aria-expanded={reserveOpen}>Reserve</button> : null}
+              {reserveOpen && canReserve ? <ReservePanel lotId={lot.id} buyerId={conv.other_id} buyerName={conv.other_name} onChanged={() => load().catch(() => {})} onClose={() => setReserveOpen(false)} /> : null}
               {offerOpen && canOffer ? (
                 <span style={{ display: 'flex', gap: 6, alignItems: 'center', width: '100%' }}>
                   <input type="number" step="0.01" min="0" placeholder="Your offer" value={offerAmt} onChange={e => setOfferAmt(e.target.value)} style={{ flex: 1, minWidth: 0, padding: '6px 8px', borderRadius: 8, border: '1px solid #D7C0A6', fontSize: 13 }} />
@@ -1933,6 +1950,7 @@ export function groupOfferChains(offers) {
 export function OfferChainCard({ chain, user, onRespond }) {
   const [counter, setCounter] = useState('')
   const [busy, setBusy] = useState(false)
+  const [reserveOpen, setReserveOpen] = useState(false)
   const latest = chain[chain.length - 1]
   const act = async (action, amount) => {
     if (busy) return
@@ -1970,7 +1988,9 @@ export function OfferChainCard({ chain, user, onRespond }) {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {latest.can_accept && <button disabled={busy} onClick={() => act('accepted')} style={{ padding: '6px 12px', background: '#2a7', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>Accept</button>}
             {latest.can_decline && <button disabled={busy} onClick={() => act('declined')} style={{ padding: '6px 12px', background: '#c00', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>Decline</button>}
+            {latest.can_accept && (latest.from_role || 'buyer') === 'buyer' && !(latest.is_bundle && latest.item_count > 1) && latest.lot_id && <button type="button" disabled={busy} onClick={() => setReserveOpen(v => !v)} aria-expanded={reserveOpen} style={{ padding: '6px 12px', background: '#fff', color: '#111', border: '1px solid #D7C0A6', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>Reserve for this buyer</button>}
           </div>
+          {reserveOpen && latest.lot_id ? <ReservePanel lotId={latest.lot_id} buyerId={latest.buyer_id} buyerName={latest.buyer_name} offerId={latest.id} onClose={() => setReserveOpen(false)} /> : null}
           {latest.can_counter && (
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <input type="number" step="0.01" min="0" placeholder="Counter amount" value={counter} onChange={e => setCounter(e.target.value)} style={{ flex: 1, padding: '8px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13 }} />
