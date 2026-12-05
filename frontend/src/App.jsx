@@ -37,6 +37,7 @@ const WalletPage = lazy(() => import('./AccountKit.jsx').then((m) => ({ default:
 const OfferChainCard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.OfferChainCard })))
 const SavedSearchesPage = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SavedSearchesPage })))
 const SellerSettings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerSettings })))
+import { FeedOnboardingSheet, FeedPrefsPage } from './FeedOnboarding.jsx'
 const ClaimModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimModal })))
 const ClaimList = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimList })))
 const ClaimDetail = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimDetail })))
@@ -131,6 +132,19 @@ export default function App() {
   const [editLot, setEditLot] = useState(null)
   const [savedSearches, setSavedSearches] = useState([])
   const [user, setUser] = useState(null)
+  const [homeFeed, setHomeFeed] = useState(() => {
+    try { return sessionStorage.getItem('lotly-home-feed') === 'newest' ? 'newest' : 'for_you' } catch { return 'for_you' }
+  })
+  const [feedLots, setFeedLots] = useState([])
+  const [feedTotal, setFeedTotal] = useState(0)
+  const [feedHasMore, setFeedHasMore] = useState(false)
+  const [feedLoading, setFeedLoading] = useState(false)
+  const [feedLoadingMore, setFeedLoadingMore] = useState(false)
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  const [gridMinH, setGridMinH] = useState(0)
+  const gridSlotRef = useRef(null)
+  const feedCursorRef = useRef(null)
+  const feedSeq = useRef(0)
   const [showAuth, setShowAuth] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifItems, setNotifItems] = useState([])
@@ -571,6 +585,65 @@ export default function App() {
     }
   }
 
+  const loadFeed = async ({ append } = {}) => {
+    if (!getToken()) return
+    if (append && (feedLoadingMore || !feedHasMore)) return
+    const seq = append ? feedSeq.current : ++feedSeq.current
+    if (append) setFeedLoadingMore(true)
+    else {
+      setFeedLoading(true)
+      feedCursorRef.current = null
+    }
+    const qs = new URLSearchParams()
+    qs.set('limit', String(LIMIT))
+    if (filters.q) qs.set('q', filters.q)
+    if (filters.category) qs.set('category', filters.category)
+    if (filters.min_price) qs.set('min_price', filters.min_price)
+    if (filters.max_price) qs.set('max_price', filters.max_price)
+    if (filters.condition) qs.set('condition', filters.condition)
+    if (filters.size) qs.set('size', filters.size)
+    if (filters.brand) qs.set('brand', filters.brand)
+    if (filters.color) qs.set('color', filters.color)
+    if (filters.material) qs.set('material', filters.material)
+    if (filters.type) qs.set('type', filters.type)
+    if (user && user.is_admin) qs.set('explain', '1')
+    const cursor = feedCursorRef.current
+    if (append && cursor) qs.set('cursor', cursor)
+    try {
+      const r = await apiFetch('/api/feed?' + qs.toString(), { headers: authHeaders() })
+      const d = await r.json()
+      if (seq !== feedSeq.current) return
+      if (d.error) {
+        if (!append) setFeedLots([])
+        setFeedHasMore(false)
+      } else {
+        const next = d.lots || []
+        setFeedLots(prev => append ? [...prev, ...next] : next)
+        setFeedTotal(d.total || 0)
+        setFeedHasMore(!!d.has_more)
+        feedCursorRef.current = d.next_cursor || null
+      }
+    } catch {
+      if (seq === feedSeq.current && !append) setFeedLots([])
+    }
+    if (seq === feedSeq.current) {
+      setFeedLoading(false)
+      setFeedLoadingMore(false)
+      setGridMinH(0)
+    }
+  }
+
+  const switchHomeFeed = (next) => {
+    if (next === homeFeed) return
+    if (gridSlotRef.current) setGridMinH(gridSlotRef.current.offsetHeight)
+    setHomeFeed(next)
+    try { sessionStorage.setItem('lotly-home-feed', next) } catch {}
+  }
+
+  const maybeOnboard = (u) => {
+    if (u && u.feed_prefs && u.feed_prefs.onboarded === false) setShowOnboarding(true)
+  }
+
   const openRelist = (lot) => setRelistTarget(lot)
   const confirmRelist = async (lot, body) => {
     const res = await apiFetch('/api/lots/' + lot.id + '/relist', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body || {}) })
@@ -686,6 +759,7 @@ export default function App() {
       if (cancelled) return
       if (!res.ok || !d.user) return
       setUser(d.user)
+      maybeOnboard(d.user)
       migrateAndLoadFavorites()
       loadConvs()
       loadOrders()
@@ -702,6 +776,12 @@ export default function App() {
     if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item') return
     loadLots({ append: false })
   }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.color, filters.material, filters.type, filters.sort, tab])
+
+  useEffect(() => {
+    if (!getToken()) return
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item' || tab === 'following') return
+    loadFeed({ append: false })
+  }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.color, filters.material, filters.type, tab, user && user.id, user && user.is_admin])
 
   useEffect(() => {
     if (!user) return
@@ -853,13 +933,15 @@ export default function App() {
   }, [route.name, user && user.id])
 
   useEffect(() => {
-    if (!lotHasMore || lotsLoading || lotsLoadingMore || (tab !== 'home' && tab !== 'following')) return
+    const more = (tab === 'home' && user && homeFeed === 'for_you') ? feedHasMore : lotHasMore
+    const loading = (tab === 'home' && user && homeFeed === 'for_you') ? (feedLoading || feedLoadingMore) : (lotsLoading || lotsLoadingMore)
+    if (!more || loading || (tab !== 'home' && tab !== 'following')) return
     const el = sentinelRef.current
     if (!el) return
-    const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) loadLots({ append: true }) }, { rootMargin: '500px' })
+    const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) { if (tab === 'home' && user && homeFeed === 'for_you') loadFeed({ append: true }); else loadLots({ append: true }) } }, { rootMargin: '500px' })
     io.observe(el)
     return () => io.disconnect()
-  }, [lotHasMore, lotsLoading, lotsLoadingMore, lots.length, tab])
+  }, [lotHasMore, lotsLoading, lotsLoadingMore, lots.length, feedHasMore, feedLoading, feedLoadingMore, feedLots.length, tab, homeFeed, user])
 
   const [forgotSent, setForgotSent] = useState(false)
   const [forgotBusy, setForgotBusy] = useState(false)
@@ -889,6 +971,8 @@ export default function App() {
     setShowAuth(false)
     setAuthEmail(''); setAuthPassword(''); setAuthName('')
     migrateAndLoadFavorites(data.token)
+    maybeOnboard(data.user)
+    if (tab === 'home') loadFeed({ append: false })
   }
 
   const logout = () => {
@@ -896,6 +980,8 @@ export default function App() {
     if (token) apiFetch('/api/logout', { method: 'POST' }).catch(() => {})
     clearStoredSession()
     setUser(null)
+    setFeedLots([])
+    setShowOnboarding(false)
     setWatch([])
     setWatchLots([])
     setNotifOpen(false)
@@ -941,6 +1027,7 @@ export default function App() {
         return
       }
       setLots(prev => prev.map(l => l.id === id ? { ...l, favorited: d.favorited, favorite_count: d.favorite_count } : l))
+      setFeedLots(prev => prev.map(l => l.id === id ? { ...l, favorited: d.favorited, favorite_count: d.favorite_count } : l))
       setSelected(prev => prev && prev.id === id ? { ...prev, favorited: d.favorited, favorite_count: d.favorite_count } : prev)
       if (on) setWatchLots(prev => prev.filter(l => l.id !== id))
     } catch {
@@ -1092,7 +1179,8 @@ export default function App() {
     }
   }
 
-  const browseLots = tab === 'watchlist' ? watchLots : lots
+  const usingForYou = tab === 'home' && !!user && homeFeed === 'for_you'
+  const browseLots = tab === 'watchlist' ? watchLots : (usingForYou ? feedLots : lots)
   const { cols: colCount, narrow, phone, gutter, width } = useLayoutMedia()
   const cols = (tab === 'home' || tab === 'watchlist' || tab === 'following')
     ? packMasonry(browseLots, colCount, { width, gutter })
@@ -1420,6 +1508,13 @@ export default function App() {
             }}
           />
         )}
+        {tab === 'account' && user && accountSection === 'preferences' && (
+          <FeedPrefsPage
+            prefs={user.feed_prefs}
+            onSaved={(prefs) => { setUser((u) => u ? { ...u, feed_prefs: prefs } : u); loadFeed({ append: false }) }}
+            onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }}
+          />
+        )}
         {tab === 'account' && user && accountSection === 'settings' && <SellerSettings onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />}
         {tab === 'account' && user && accountSection === 'notifications' && (
           <NotificationsPage items={notifItems} loaded={notifLoaded} hasMore={notifHasMore} loadingMore={notifLoadingMore} onOpen={openNotification} onLoadMore={() => loadNotifs(true)} onMarkAll={markAllNotifs} unread={unreadNotifs} />
@@ -1445,6 +1540,13 @@ export default function App() {
         {tab === 'home' && (
           <div className="market-feed-head" id="hearth-market">
             <h2>{filtersActive(filters) ? 'In this aisle' : 'In the market'}</h2>
+            {user && (
+              <div className="home-feed-tabs">
+                <button type="button" className={'home-feed-tab' + (homeFeed === 'for_you' ? ' is-on' : '')} onClick={() => switchHomeFeed('for_you')}>For you</button>
+                <button type="button" className={'home-feed-tab' + (homeFeed === 'newest' ? ' is-on' : '')} onClick={() => switchHomeFeed('newest')}>Newest</button>
+                <button type="button" className="home-feed-tune" onClick={() => go('/account/preferences')}>Tune your feed</button>
+              </div>
+            )}
           </div>
         )}
         {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
@@ -1492,10 +1594,10 @@ export default function App() {
             <div>Open a seller’s page and tap Follow to see their new items here.</div>
           </div>
         )}
-        {tab === 'home' && !lotsLoading && browseLots.length === 0 && (
+        {tab === 'home' && !(usingForYou ? feedLoading : lotsLoading) && browseLots.length === 0 && (
           <EmptyState
-            title={filtersActive(filters) ? 'Nothing in this aisle' : 'The stalls are empty'}
-            body={filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : 'Be the first to list something with a past.'}
+            title={filtersActive(filters) ? 'Nothing in this aisle' : (usingForYou ? 'Nothing in For you yet' : 'The stalls are empty')}
+            body={filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : (usingForYou ? 'Like a few items, follow a shop, or tune your feed to help us pick stalls for you. Newest is still just below.' : 'Be the first to list something with a past.')}
             action={filtersActive(filters)
               ? <button onClick={() => applyFilters(DEFAULT_FILTERS)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Clear filters</button>
               : <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>List a lot</button>}
@@ -1505,16 +1607,18 @@ export default function App() {
           <EmptyState title="Your watchlist is quiet" body={user ? 'Tap the heart on something you like and it will land here.' : 'Sign in to save favorites to your watchlist.'} />
         )}
         {(tab === 'home' || tab === 'watchlist' || (tab === 'following' && user && browseLots.length > 0)) && (
+        <div className="market-grid-slot" ref={gridSlotRef} style={gridMinH ? { minHeight: gridMinH } : undefined}>
         <LotGrid cols={cols}>
               {(lot) => (
                 <LotCard key={lot.id} lot={lot} onClick={() => openLot(lot)} watched={watch.includes(lot.id)} onWatch={toggleWatch} canRelist={!!(user && lot.seller_id === user.id && myLots.some(l => l.id === lot.id && l.can_relist))} onRelist={openRelist} priority={tab === 'home' && filtersActive(filters) && browseLots[0] && browseLots[0].id === lot.id} />
               )}
         </LotGrid>
+        </div>
         )}
         </div>
-        {(tab === 'home' || tab === 'following') && lotHasMore && (
+        {(tab === 'home' || tab === 'following') && (usingForYou ? feedHasMore : lotHasMore) && (
           <div ref={sentinelRef} style={{ textAlign: 'center', margin: '16px 0 24px' }}>
-            <button type="button" onClick={() => loadLots({ append: true })} disabled={lotsLoadingMore} style={{ padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lotsLoadingMore ? 'Loading…' : 'Load more'}</button>
+            <button type="button" onClick={() => usingForYou ? loadFeed({ append: true }) : loadLots({ append: true })} disabled={usingForYou ? feedLoadingMore : lotsLoadingMore} style={{ padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{(usingForYou ? feedLoadingMore : lotsLoadingMore) ? 'Loading…' : 'Load more'}</button>
           </div>
         )}
         </Suspense>
@@ -1569,6 +1673,12 @@ export default function App() {
         </div>
       )}
       <InstallHint />
+      <FeedOnboardingSheet
+        open={!!showOnboarding && !!user}
+        initial={user && user.feed_prefs}
+        onClose={() => setShowOnboarding(false)}
+        onSaved={(prefs) => { setUser((u) => u ? { ...u, feed_prefs: prefs } : u); loadFeed({ append: false }) }}
+      />
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
           <div className="auth-modal" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
