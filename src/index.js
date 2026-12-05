@@ -3,6 +3,7 @@ import {
   productJsonLd, itemBreadcrumbs, shopBreadcrumbs, categoryBreadcrumbs,
   robotsTxt, priceAmount, isUnavailableLot, unavailableCopy, parseSeoPath,
 } from "../shared/seo.js";
+import { helpSitemapPaths, helpStaticMeta } from "../shared/help.js";
 
 const API = "https://lot-ly-api.dean-holdings-fcc.workers.dev";
 const PROD = "https://lot-ly.com";
@@ -28,6 +29,18 @@ const firstImage = (keys, width = 1200) => {
 };
 
 const money = (cents) => `$${priceAmount(cents)}`;
+
+const HERO_WIDTH = 800;
+
+const injectLotBoot = (html, payload, heroUrl) => {
+  if (!html || !payload) return html;
+  const json = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const preload = heroUrl
+    ? `<link rel="preload" as="image" href="${esc(heroUrl)}" fetchpriority="high" />\n`
+    : "";
+  const boot = `${preload}<script type="application/json" id="lot-boot">${json}</script>\n`;
+  return html.replace("</head>", `${boot}</head>`);
+};
 
 const STATIC_META = {
   "/": { title: "Lot-ly — Buy and sell secondhand", description: DEFAULT_DESC },
@@ -145,8 +158,11 @@ const sitemapXml = async (origin) => {
   } catch { /* still publish the static URLs */ }
   const urls = [
     { loc: `${origin}/`, changefreq: "hourly", priority: "1.0" },
-    { loc: `${origin}/help`, changefreq: "monthly", priority: "0.6" },
-    { loc: `${origin}/buyer-protection`, changefreq: "monthly", priority: "0.6" },
+    ...helpSitemapPaths().map((path) => ({
+      loc: `${origin}${path}`,
+      changefreq: "monthly",
+      priority: path === "/help" || path === "/buyer-protection" ? "0.6" : "0.5",
+    })),
     { loc: `${origin}/terms`, changefreq: "yearly", priority: "0.3" },
     { loc: `${origin}/privacy`, changefreq: "yearly", priority: "0.3" },
     ...categories.map((c) => ({ loc: `${origin}${c.path || categoryPath(c.slug)}`, changefreq: "daily", priority: "0.7" })),
@@ -218,6 +234,13 @@ const handle = async (request, env, ctx) => {
             robots: gone ? "noindex, follow" : undefined,
             jsonLd: [productJsonLd(lot, { url: shareUrl, image }), itemBreadcrumbs(lot, self)],
           });
+          const hero = firstImage(lot.image_keys, HERO_WIDTH);
+          html = injectLotBoot(html, {
+            lot,
+            similar: data.similar || [],
+            more_from_seller: data.more_from_seller || [],
+            bid_history: Array.isArray(data.bid_history) ? data.bid_history.slice(0, 20) : [],
+          }, hero);
         } else {
           status = 404;
           const shareUrl = `${self}/item/${encodeURIComponent(param)}`;
@@ -310,6 +333,23 @@ const handle = async (request, env, ctx) => {
       html = injectMeta(html, { title: titles[path], description: DEFAULT_DESC, url: self + path, image: DEFAULT_IMAGE, robots: "noindex, nofollow" });
       html = html.replace("</head>", '<meta name="referrer" content="no-referrer" />\n</head>');
       return withSecurity(new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } }));
+    }
+
+    const helpMeta = helpStaticMeta(path);
+    if (helpMeta) {
+      let html = await htmlIndex(env, url);
+      html = injectMeta(html, {
+        title: helpMeta.title,
+        description: helpMeta.description,
+        url: self + helpMeta.path,
+        image: DEFAULT_IMAGE,
+      });
+      return withSecurity(new Response(html, { headers: htmlHeaders() }));
+    }
+    if (path.startsWith("/help/")) {
+      let html = await htmlIndex(env, url);
+      html = injectMeta(html, { title: "Help article not found | Lot-ly", description: "That help page is not available.", url: self + path, image: DEFAULT_IMAGE, robots: "noindex, follow" });
+      return withSecurity(new Response(html, { status: 404, headers: htmlHeaders() }));
     }
 
     const page = STATIC_META[path] || (path.startsWith("/account") ? STATIC_META["/account"] : path === "/" ? STATIC_META["/"] : null);
