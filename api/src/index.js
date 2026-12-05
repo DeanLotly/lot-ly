@@ -29,6 +29,7 @@ import {
   parseBulkBody, nextBulkPrice, listingsCsv, insertListingCopy, liveAuctionsOf, BULK_LIMIT,
 } from "./seller-tools.js";
 import { handleSupportRoutes } from "./support.js";
+import { handleE2eRoutes } from "./e2e-admin.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
   releaseStripeOrder, refundStripeOrder, expireUnpaidOrders, retryDueTransfers, pruneStripeEvents, startOrderPayment, connectOnboard,
@@ -1440,6 +1441,10 @@ const handleRequest = async (request, env, ctx) => {
 
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
     if (supportRes) return supportRes;
+
+    // ---- Feature 34: admin-only seed/cleanup for the e2e regression suite (qa-e2e-*@lot-ly.test only) ----
+    const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession } });
+    if (e2eRes) return e2eRes;
 
     // ---- Feature 30: Stripe Connect (404s unless STRIPE_ENABLED=true and all three secrets are set) ----
     if (path.startsWith("/api/stripe/") || /^\/api\/orders\/[^/]+\/pay$/.test(path) || path === "/api/admin/payments" || /^\/api\/admin\/orders\/[^/]+\/clear-flag$/.test(path)) {
