@@ -125,7 +125,7 @@ async function browse(chromium, lots, viewport, label) {
   const page = await ctx.newPage()
   const consoleErrors = []
   const exceptions = []
-  const ignoredNet = /favicon|apple-touch-icon|manifest\.webmanifest|robots\.txt|\/sw\.js/i
+  const ignoredNet = /favicon|apple-touch-icon|manifest\.webmanifest|robots\.txt|\/sw\.js|static\.cloudflareinsights\.com|beacon\.min\.js/i
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return
     const loc = msg.location() && msg.location().url || ''
