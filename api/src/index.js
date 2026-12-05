@@ -187,11 +187,30 @@ const checkoutQuote = (lot, amount) => {
 };
 
 
+const walletInsert = (env, { userId, type, amount, orderId, lotId, description, now, id, ifPayout }) => {
+  const tid = id || crypto.randomUUID();
+  if (ifPayout) {
+    return env.DB.prepare(
+      `INSERT INTO wallet_transactions (id, user_id, type, amount, order_id, lot_id, description, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT payout_status FROM orders WHERE id = ?) = ?`
+    ).bind(tid, userId, type, amount, orderId || null, lotId || null, description || null, now, orderId, ifPayout);
+  }
+  return env.DB.prepare(
+    `INSERT INTO wallet_transactions (id, user_id, type, amount, order_id, lot_id, description, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(tid, userId, type, amount, orderId || null, lotId || null, description || null, now);
+};
+
+const pendingBalanceSql = `SELECT COALESCE(SUM(COALESCE(amount,0)+COALESCE(shipping,0)),0) AS n
+     FROM orders WHERE seller_id = ? AND payout_status = 'pending' AND status IN ('pending','shipped','delivered','picked_up')`;
+
 const releaseToSeller = async (env, now, order, extraSets, extraBinds, guardSql) => {
+  const credit = (order.amount || 0) + (order.shipping || 0);
   const batch = await env.DB.batch([
     env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped', 'picked_up') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
-    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind((order.amount || 0) + (order.shipping || 0), order.seller_id, order.id),
+    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind(credit, order.seller_id, order.id),
     env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
+    walletInsert(env, { userId: order.seller_id, type: "sale_credit", amount: credit, orderId: order.id, lotId: order.lot_id, description: "Sale credit", now, ifPayout: "paid" }),
   ]);
   return batch[0].meta.changes > 0;
 };
@@ -207,6 +226,8 @@ const refundBuyer = async (env, now, order) => {
       env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_reversing'").bind(sellerPayout, fresh.seller_id, fresh.id),
       env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_reversing'").bind(total, fresh.buyer_id, fresh.id),
       env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_reversing'").bind(fresh.id),
+      walletInsert(env, { userId: fresh.seller_id, type: "reversal", amount: -sellerPayout, orderId: fresh.id, lotId: fresh.lot_id, description: "Payout reversal", now, ifPayout: "refunded" }),
+      walletInsert(env, { userId: fresh.buyer_id, type: "refund", amount: total, orderId: fresh.id, lotId: fresh.lot_id, description: "Refund", now, ifPayout: "refunded" }),
     ]);
     return batch[0].meta.changes > 0;
   }
@@ -214,6 +235,7 @@ const refundBuyer = async (env, now, order) => {
     env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_due' WHERE id = ? AND payout_status = 'pending' AND status != 'refunded'").bind(now, now, fresh.id),
     env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_due'").bind(total, fresh.buyer_id, fresh.id),
     env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_due'").bind(fresh.id),
+    walletInsert(env, { userId: fresh.buyer_id, type: "refund", amount: total, orderId: fresh.id, lotId: fresh.lot_id, description: "Refund", now, ifPayout: "refunded" }),
   ]);
   return batch[0].meta.changes > 0;
 };
@@ -338,6 +360,46 @@ const remindLateShipments = async (env, now) => {
   } catch (_e) { /* returns/handling columns may not exist yet during rollout */ }
 };
 
+let lastBadgeAt = 0;
+const computeSellerBadges = async (env, now) => {
+  if (now && lastBadgeAt && now - lastBadgeAt < 300) return;
+  lastBadgeAt = now || Math.floor(Date.now() / 1000);
+  await env.DB.prepare(`
+    UPDATE users SET
+      seller_rating_avg = (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer'),
+      seller_rating_count = (SELECT COUNT(*) FROM reviews r WHERE r.reviewee_id = users.id AND r.role = 'buyer')
+  `).run();
+  await env.DB.prepare(`
+    UPDATE users SET badge_top_rated = CASE
+      WHEN COALESCE(seller_rating_count, 0) >= 10 AND COALESCE(seller_rating_avg, 0) >= 4.8 THEN 1 ELSE 0 END
+  `).run();
+  const { results } = await env.DB.prepare(`
+    SELECT seller_id, COALESCE(shipped_at, picked_up_at) - checkout_completed_at AS secs
+    FROM orders
+    WHERE checkout_completed_at IS NOT NULL
+      AND (shipped_at IS NOT NULL OR picked_up_at IS NOT NULL)
+      AND COALESCE(shipped_at, picked_up_at) >= checkout_completed_at
+  `).all();
+  const by = {};
+  for (const r of results || []) {
+    if (!r.seller_id) continue;
+    (by[r.seller_id] ||= []).push(Number(r.secs) || 0);
+  }
+  const qualifies = [];
+  for (const [id, times] of Object.entries(by)) {
+    if (times.length < 5) continue;
+    times.sort((a, b) => a - b);
+    const mid = Math.floor(times.length / 2);
+    const median = times.length % 2 ? times[mid] : (times[mid - 1] + times[mid]) / 2;
+    if (median < 2 * 86400) qualifies.push(id);
+  }
+  await env.DB.prepare("UPDATE users SET badge_fast_shipper = 0").run();
+  if (qualifies.length) {
+    const ph = qualifies.map(() => "?").join(",");
+    await env.DB.prepare(`UPDATE users SET badge_fast_shipper = 1 WHERE id IN (${ph})`).bind(...qualifies).run();
+  }
+};
+
 const runMaintenance = async (env, now) => {
   await closeExpiredAuctions(env, now);
   await autoConfirmDue(env, now);
@@ -345,6 +407,7 @@ const runMaintenance = async (env, now) => {
   await remindLateShipments(env, now);
   await pruneEmailData(env, now).catch(() => {});
   await env.DB.prepare("UPDATE users SET vacation_mode = 0, vacation_until = NULL WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?").bind(now).run();
+  try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ }
 };
 
 const OFFER_TTL = 48 * 3600;
@@ -608,7 +671,7 @@ const relatedLots = async (env, lot, viewer) => {
   if (viewer) similarBinds.push(viewer, viewer);
   similarBinds.push(cat, brand.toLowerCase(), lo, hi, price);
   const { results: similar } = await env.DB.prepare(
-    `SELECT ${LOT_SELECT}
+    `SELECT ${LOT_LIST_SELECT}
      FROM lots l LEFT JOIN users u ON u.id = l.seller_id
      WHERE l.id != ? AND l.status = 'active'
        AND (l.category = ? OR (TRIM(COALESCE(l.brand,'')) != '' AND LOWER(l.brand) = ?) OR (l.current_bid BETWEEN ? AND ?))
@@ -624,7 +687,7 @@ const relatedLots = async (env, lot, viewer) => {
   const moreBinds = [lot.seller_id, lot.id];
   if (viewer) moreBinds.push(viewer, viewer);
   const { results: more } = await env.DB.prepare(
-    `SELECT ${LOT_SELECT}
+    `SELECT ${LOT_LIST_SELECT}
      FROM lots l LEFT JOIN users u ON u.id = l.seller_id
      WHERE l.seller_id = ? AND l.id != ? AND l.status = 'active'
        ${demoSql} ${blockSql}
@@ -804,13 +867,22 @@ const canRelistLot = async (env, lot) => {
 
 const awaySql = (a) => `(${a}.vacation_mode = 1 AND (${a}.vacation_until IS NULL OR ${a}.vacation_until > CAST(strftime('%s','now') AS INTEGER)))`;
 
-const LOT_SELECT = `l.*, u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
+const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo,
           (CASE WHEN ${awaySql("u")} THEN 1 ELSE 0 END) AS seller_away,
           (CASE WHEN ${awaySql("u")} THEN u.vacation_until END) AS seller_away_until,
           u.bundle_tiers AS seller_bundle_tiers,
+          u.seller_rating_avg AS seller_rating_avg,
+          u.seller_rating_count AS seller_rating_count,
+          COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
+          COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
+
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.status, l.views, l.created_at, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.closed_reason,
+          ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
-          (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = l.seller_id AND r.role = 'buyer') AS seller_rating_avg,
-          (SELECT COUNT(*) FROM reviews r WHERE r.reviewee_id = l.seller_id AND r.role = 'buyer') AS seller_rating_count,
+          (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
+
+const LOT_SELECT = `l.*, ${SELLER_SELECT},
+          (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count`;
 
 const REVIEW_WINDOW = 14 * 86400;
@@ -948,7 +1020,7 @@ const listLots = async (env, url, userId = null) => {
     : ", 0 AS favorited";
   const selectBinds = userId ? [userId] : [];
   const { results } = await env.DB.prepare(`
-    SELECT ${LOT_SELECT}${favSelect}
+    SELECT ${LOT_LIST_SELECT}${favSelect}
     FROM lots l LEFT JOIN users u ON u.id = l.seller_id
     WHERE ${listWhere}
     ORDER BY ${sort.sql}
@@ -1084,7 +1156,7 @@ const handleRequest = async (request, env, ctx) => {
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications|offers|saved-searches|returns)/.test(path)) await runMaintenance(env, now);
+    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots|sellers|checkout|notifications|offers|saved-searches|returns|wallet)/.test(path)) await runMaintenance(env, now);
     const suspendedMutations = request.method !== "GET" && request.method !== "OPTIONS"
       && !["/api/login", "/api/register", "/api/logout", "/api/auth/forgot", "/api/auth/reset", "/api/auth/verify", "/api/unsubscribe"].includes(path)
       && !path.startsWith("/api/auth/reset") && !path.startsWith("/api/auth/verify");
@@ -1345,8 +1417,46 @@ const handleRequest = async (request, env, ctx) => {
       if (user) {
         user.email_verified = !!user.email_verified_at; delete user.email_verified_at;
         user.suspended = !!user.suspended_at;
+        const pendingRow = await env.DB.prepare(pendingBalanceSql).bind(user.id).first();
+        user.pending_balance = (pendingRow && pendingRow.n) || 0;
+        user.available_balance = user.balance || 0;
       }
       return json({ user });
+    }
+    if ((path === "/api/wallet" || path === "/api/wallet.csv") && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const user = await env.DB.prepare("SELECT balance FROM users WHERE id = ?").bind(userId).first();
+      const pendingRow = await env.DB.prepare(pendingBalanceSql).bind(userId).first();
+      const { results } = await env.DB.prepare(
+        `SELECT t.*, l.title AS lot_title
+         FROM wallet_transactions t
+         LEFT JOIN lots l ON l.id = t.lot_id
+         WHERE t.user_id = ?
+         ORDER BY t.created_at DESC, t.id DESC
+         LIMIT 200`
+      ).bind(userId).all();
+      const available = (user && user.balance) || 0;
+      const pending = (pendingRow && pendingRow.n) || 0;
+      const asCsv = path.endsWith(".csv") || url.searchParams.get("format") === "csv";
+      const rows = results || [];
+      if (asCsv) {
+        const header = ["date","type","amount_cents","amount","order_id","lot_id","lot_title","description"];
+        const lines = [header.join(",")];
+        const esc = (v) => {
+          const str = v == null ? "" : String(v);
+          return /[",\n]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str;
+        };
+        for (const t of rows) {
+          const when = t.created_at ? new Date(Number(t.created_at) * 1000).toISOString() : "";
+          lines.push([when, t.type, t.amount, ((t.amount || 0) / 100).toFixed(2), t.order_id || "", t.lot_id || "", esc(t.lot_title || ""), esc(t.description || "")].join(","));
+        }
+        return new Response(lines.join("\n") + "\n", {
+          status: 200,
+          headers: { ...cors, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="lot-ly-wallet.csv"', "Cache-Control": "private, no-store" },
+        });
+      }
+      return json({ available, pending, balance: available, transactions: rows }, 200, { "Cache-Control": "private, no-store" });
     }
     if (path === "/api/lots" && request.method === "GET") {
       try {
@@ -1382,7 +1492,17 @@ const handleRequest = async (request, env, ctx) => {
       if (viewer && viewer !== lot.seller_id) {
         try { await recordRecentView(env, viewer, lot.id, now); } catch (_e) { /* table may not exist yet */ }
       }
-      return json({ lot, similar, more_from_seller, show_demo: showDemo(env) });
+      let liker_offer = null;
+      if (viewer) {
+        const off = await env.DB.prepare(
+          `SELECT o.* FROM offers o
+           WHERE o.lot_id = ? AND o.buyer_id = ? AND o.from_role = 'seller' AND o.status = 'pending'
+             AND (o.expires_at IS NULL OR o.expires_at > ?)
+           ORDER BY o.created_at DESC LIMIT 1`
+        ).bind(lot.id, viewer, now).first();
+        if (off) liker_offer = shapeOffer({ ...off, seller_id: lot.seller_id, title: lot.title, list_price: lot.current_bid }, viewer, now);
+      }
+      return json({ lot, similar, more_from_seller, liker_offer, show_demo: showDemo(env) });
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && (request.method === "PUT" || request.method === "PATCH")) {
       try {
@@ -1515,7 +1635,7 @@ const handleRequest = async (request, env, ctx) => {
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       const sellerId = decodeURIComponent(path.split("/")[3]);
-      const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until FROM users WHERE id = ?").bind(sellerId).first();
+      const seller = await env.DB.prepare("SELECT id, name, username, is_demo, created_at, bundle_tiers, bundle_shipping_cents, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated FROM users WHERE id = ?").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
       if (!showDemo(env) && seller.is_demo) return json({ error: "Seller not found" }, 404);
       const viewer = await userIdFromRequest();
@@ -1538,6 +1658,7 @@ const handleRequest = async (request, env, ctx) => {
           seller: {
             id: seller.id, name: seller.name || seller.username || "Seller", username: seller.username,
             is_demo: seller.is_demo, member_since: seller.created_at,
+            badge_fast_shipper: !!seller.badge_fast_shipper, badge_top_rated: !!seller.badge_top_rated,
             away: isAwayRow(seller, now), away_until: isAwayRow(seller, now) ? seller.vacation_until : null,
             bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null,
             ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok), blocked: !!(blockedRow && blockedRow.ok),
@@ -1700,7 +1821,7 @@ const handleRequest = async (request, env, ctx) => {
       if (!userId) return json({ error: "Sign in" }, 401);
       try {
         const { results } = await env.DB.prepare(
-          `SELECT ${LOT_SELECT}, rv.viewed_at
+          `SELECT ${LOT_LIST_SELECT}, rv.viewed_at
            FROM recent_views rv
            JOIN lots l ON l.id = rv.lot_id
            LEFT JOIN users u ON u.id = l.seller_id
@@ -1720,6 +1841,12 @@ const handleRequest = async (request, env, ctx) => {
       for (const id of ids.slice(0, 40)) {
         try { await recordRecentView(env, userId, String(id), now); } catch (_e) {}
       }
+      return json({ ok: true });
+    }
+    if (path === "/api/recent-views" && request.method === "DELETE") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      try { await env.DB.prepare("DELETE FROM recent_views WHERE user_id = ?").bind(userId).run(); } catch (_e) {}
       return json({ ok: true });
     }
     if (path === "/api/recent-searches" && request.method === "GET") {
@@ -1892,6 +2019,66 @@ const handleRequest = async (request, env, ctx) => {
         WHERE b.bidder_id = ? ORDER BY b.created_at DESC
       `).bind(userId).all();
       return json({ lots: results });
+    }
+
+    if (path.match(/^\/api\/lots\/[^/]+\/offer-to-likers$/) && request.method === "POST") {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const lotId = decodeURIComponent(path.split("/")[3]);
+        const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
+        if (!lot) return json({ error: "Listing not found" }, 404);
+        if (lot.seller_id !== userId) return json({ error: "Only the seller can send an offer to likers" }, 403);
+        if (lot.listing_type !== "fixed") return json({ error: "Offers only on fixed price listings" }, 400);
+        if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
+        const body = await request.json().catch(() => ({}));
+        const amount = Math.round(parseFloat(body.amount) * 100);
+        if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter a valid offer amount" }, 400);
+        const price = Number(lot.current_bid) || 0;
+        const maxOffer = Math.floor(price * 0.9);
+        if (amount > maxOffer || amount >= price) return json({ error: "Offer must be at least 10% below the listing price" }, 400);
+        const hours = [24, 48, 72].includes(Number(body.expires_hours)) ? Number(body.expires_hours) : 48;
+        const expires = now + hours * 3600;
+        const last = await env.DB.prepare(
+          "SELECT created_at FROM offers WHERE lot_id = ? AND from_role = 'seller' AND parent_id IS NULL ORDER BY created_at DESC LIMIT 1"
+        ).bind(lot.id).first();
+        if (last && last.created_at && now - last.created_at < 86400) {
+          return json({ error: "You can send an offer to likers once every 24 hours for this listing", retry_at: last.created_at + 86400 }, 429);
+        }
+        const { results: likers } = await env.DB.prepare("SELECT user_id FROM favorites WHERE lot_id = ?").bind(lot.id).all();
+        const ids = [];
+        for (const row of likers || []) {
+          const uid = row.user_id;
+          if (!uid || uid === userId) continue;
+          if (await blockedPair(env, userId, uid)) continue;
+          ids.push(uid);
+        }
+        if (!ids.length) return json({ error: "No one has favorited this listing yet" }, 400);
+        const created = [];
+        for (const buyerId of ids) {
+          const existing = await env.DB.prepare(
+            "SELECT id FROM offers WHERE lot_id = ? AND buyer_id = ? AND status = 'pending' LIMIT 1"
+          ).bind(lot.id, buyerId).first();
+          if (existing) continue;
+          const id = crypto.randomUUID();
+          await env.DB.prepare(
+            `INSERT INTO offers (id, lot_id, buyer_id, amount, status, created_at, chain_id, round, parent_id, from_role, expires_at, updated_at)
+             VALUES (?, ?, ?, ?, 'pending', ?, ?, 1, NULL, 'seller', ?, ?)`
+          ).bind(id, lot.id, buyerId, amount, now, id, expires, now).run();
+          await notify(env, now, {
+            userId: buyerId, actorId: userId, type: "offer_received",
+            title: "Special offer",
+            body: `The seller offered you ${moneyText(amount)} on ${lot.title || "a listing you liked"}.`,
+            link: "/item/" + encodeURIComponent(lot.id),
+            entityType: "offer", entityId: id, eventKey: `offer_received:${id}`,
+          });
+          created.push(id);
+        }
+        if (!created.length) return json({ error: "Every liker already has a pending offer on this listing" }, 409);
+        return json({ status: "offers sent", count: created.length, expires_at: expires, amount });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
     }
     if (path === "/api/offers" && request.method === "POST") {
       try {
@@ -2781,7 +2968,7 @@ const handleRequest = async (request, env, ctx) => {
       if (!userId) return json({ error: "Sign in" }, 401);
       const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
       const { results } = await env.DB.prepare(`
-        SELECT ${LOT_SELECT}, 1 AS favorited
+        SELECT ${LOT_LIST_SELECT}, 1 AS favorited
         FROM favorites f JOIN lots l ON l.id = f.lot_id
         LEFT JOIN users u ON u.id = l.seller_id
         WHERE f.user_id = ? ${demoSql}
@@ -2811,7 +2998,7 @@ const handleRequest = async (request, env, ctx) => {
         if (lot) await env.DB.prepare("INSERT OR IGNORE INTO favorites (user_id, lot_id, created_at) VALUES (?, ?, ?)").bind(userId, lotId, now).run();
       }
       const { results } = await env.DB.prepare(`
-        SELECT ${LOT_SELECT}, 1 AS favorited
+        SELECT ${LOT_LIST_SELECT}, 1 AS favorited
         FROM favorites f JOIN lots l ON l.id = f.lot_id
         LEFT JOIN users u ON u.id = l.seller_id
         WHERE f.user_id = ?
