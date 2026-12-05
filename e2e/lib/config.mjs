@@ -9,7 +9,11 @@ const opt = (name, fallback) => {
 }
 
 export const BASE = String(opt('--base', process.env.E2E_BASE || 'https://lot-ly.com')).replace(/\/$/, '')
-export const API = String(opt('--api', process.env.E2E_API || 'https://lot-ly-api.dean-holdings-fcc.workers.dev')).replace(/\/$/, '')
+// The API is served from the site's own origin (/api/*). The old workers.dev address is locked down.
+export const API = String(opt('--api', process.env.E2E_API || BASE)).replace(/\/$/, '')
+// Optional: the QA key (Worker secret QA_KEY) skips the per-IP rate limits and Turnstile for our own runs. Never printed.
+export const QA_KEY = process.env.LOTLY_QA_KEY || ''
+export const QA_HEADERS = QA_KEY ? { 'X-Lotly-QA': QA_KEY } : {}
 export const ADMIN_TOKEN = process.env.E2E_ADMIN_TOKEN || ''
 export const CHROME = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser']
   .find((p) => { try { return fs.existsSync(p) } catch { return false } })

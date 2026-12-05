@@ -7,4 +7,61 @@ directory = "./frontend/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 html_handling = "none"
-run_worker_first = true
+# Static files (hashed bundles, icons, the service worker) are served by the asset layer, which is free and does not
+# count as a Worker request. The Worker runs for pages (SEO tags), /api/* and everything unknown. Headers for the
+# static files come from frontend/public/_headers.
+run_worker_first = [
+  "/*",
+  "!/assets/*",
+  "!/sw.js",
+  "!/manifest.json",
+  "!/item-boot.js",
+  "!/favicon.svg",
+  "!/favicon-32.png",
+  "!/apple-touch-icon.png",
+  "!/icon-*",
+  "!/og-hearth.jpg",
+]
+
+# The API Worker. /api/* on lot-ly.com is forwarded here, after the guard in src/guard.js. A service binding is not
+# billed as an extra request on Workers Paid.
+[[services]]
+binding = "API"
+service = "lot-ly-api"
+
+# Per-IP rate limits (Workers Rate Limiting binding: no database, no cost). `limit` is per `period` seconds per key,
+# counted per Cloudflare location. The guard fails open if a binding is missing. Keep docs/SECURITY.md in sync.
+[[ratelimits]]
+name = "RL_READ"
+namespace_id = "5101"
+simple = { limit = 300, period = 60 }
+
+[[ratelimits]]
+name = "RL_SEARCH"
+namespace_id = "5102"
+simple = { limit = 45, period = 60 }
+
+[[ratelimits]]
+name = "RL_IMG"
+namespace_id = "5103"
+simple = { limit = 900, period = 60 }
+
+[[ratelimits]]
+name = "RL_SIGNUP"
+namespace_id = "5104"
+simple = { limit = 4, period = 60 }
+
+[[ratelimits]]
+name = "RL_AUTH"
+namespace_id = "5105"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "RL_UPLOAD"
+namespace_id = "5106"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "RL_WRITE"
+namespace_id = "5107"
+simple = { limit = 45, period = 60 }

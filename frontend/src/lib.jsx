@@ -6,7 +6,11 @@ import { memberSinceLabel } from '../../shared/shop.js'
 import { BIDDING_HELP, BUYER_PROTECTION_HELP, FEE_HELP, parseHelpPath } from '../../shared/help.js'
 import { lotPhotoAlt, groupNotifications } from '../../shared/notify-prefs.js'
 
-export const API = 'https://lot-ly-api.dean-holdings-fcc.workers.dev'
+// The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
+export const API = ''
+// Uploaded photos are served straight from R2 on this domain: a static, cached host that never runs a Worker.
+export const IMG_ORIGIN = 'https://img.lot-ly.com'
+const LEGACY_IMG = /^https?:\/\/[^/]*(?:workers\.dev|lot-ly\.com)\/api\/image\/([^?#]+)/i
 export function authHeaders(json) {
   const h = { Authorization: 'Bearer ' + (localStorage.getItem('lotly-token') || '') }
   if (json) h['Content-Type'] = 'application/json'
@@ -146,12 +150,13 @@ export function lotImageSrc(keys, i = 0, opts) {
     return w ? ph.replace(/w=\d+/, 'w=' + w) : ph
   }
   if (/^https?:\/\//i.test(k)) {
+    const legacy = LEGACY_IMG.exec(k)
+    if (legacy) return `${IMG_ORIGIN}/${legacy[1]}`
     const w = opts && opts.w
     if (w && /images\.unsplash\.com/.test(k)) return k.replace(/w=\d+/, 'w=' + w)
     return k
   }
-  const w = opts && opts.w
-  return `${API}/api/image/${encodeURIComponent(k)}` + (w ? ('?w=' + w) : '')
+  return `${IMG_ORIGIN}/${encodeURIComponent(k)}`
 }
 export function lotImageList(keys) {
   return (keys || '').split(',').map(s => s.trim()).filter(Boolean)
@@ -1377,7 +1382,9 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
       } catch { /* keep last */ }
       if (!cancelled) {
         const ends = ((liveLot && liveLot.ends_at) || lot.ends_at || 0) * 1000
-        const delay = ends && ends - Date.now() < 5 * 60 * 1000 ? 5000 : 15000
+        // Each poll is a Worker request: fast only when it matters (the last minute), slow otherwise.
+        const left = ends ? ends - Date.now() : Infinity
+        const delay = left < 60 * 1000 ? 5000 : left < 5 * 60 * 1000 ? 10000 : 20000
         timer = setTimeout(tick, delay)
       }
     }

@@ -6,7 +6,7 @@ import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSection
 import { PAGE_META, isInfoRoute } from './page-meta.js'
 import { helpStaticMeta } from '../../shared/help.js'
 import {
-  API, authHeaders, getToken, apiFetch, apiJson, sessionListeners, clearStoredSession,
+  API, usePublicConfig, authHeaders, getToken, apiFetch, apiJson, sessionListeners, clearStoredSession,
   navItemActive, CATS, lotImageSrc, lotImageList,
   LIMIT, DEFAULT_FILTERS, ACCOUNT_SECTIONS, ACCOUNT_LABELS,
   LotGrid, LotCard, LotRail, SearchBox,
@@ -39,6 +39,7 @@ const OfferChainCard = lazy(() => import('./AccountKit.jsx').then((m) => ({ defa
 const SavedSearchesPage = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SavedSearchesPage })))
 const SellerSettings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerSettings })))
 import { FeedOnboardingSheet, FeedPrefsPage } from './FeedOnboarding.jsx'
+import TurnstileBox from './Turnstile.jsx'
 const ClaimModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimModal })))
 const ClaimList = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimList })))
 const ClaimDetail = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ClaimDetail })))
@@ -188,6 +189,12 @@ export default function App() {
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [authName, setAuthName] = useState('')
+  const [tsToken, setTsTokenState] = useState('')
+  const tsRef = useRef('')
+  const setTsToken = (v) => { tsRef.current = v; setTsTokenState(v) }
+  const [tsNonce, setTsNonce] = useState(0)
+  const publicCfg = usePublicConfig({ defer: true })
+  const tsKey = (publicCfg && publicCfg.turnstile_site_key) || ''
   const [authError, setAuthError] = useState('')
 
   const itemBgRef = useRef(null)
@@ -448,17 +455,19 @@ export default function App() {
   }
 
   const loadNotifs = (append = false) => {
-    if (!getToken()) return
+    if (!getToken()) return Promise.resolve('')
     const page = append ? notifPage + 1 : 1
     if (append) setNotifLoadingMore(true)
-    apiJson('/api/notifications?limit=20&page=' + page).then(d => {
-      if (!d.notifications) return
+    // Resolves to a short signature (newest id + unread count) so the background poll can tell whether anything changed.
+    return apiJson('/api/notifications?limit=20&page=' + page).then(d => {
+      if (!d.notifications) return ''
       setUnreadNotifs(d.unread_count || 0)
       setNotifItems(prev => append ? [...prev, ...d.notifications] : d.notifications)
       setNotifPage(page)
       setNotifHasMore(!!d.has_more)
       setNotifLoaded(true)
-    }).catch(() => {}).finally(() => setNotifLoadingMore(false))
+      return (d.notifications[0] ? d.notifications[0].id : '') + ':' + (d.unread_count || 0)
+    }).catch(() => '').finally(() => setNotifLoadingMore(false))
   }
 
   const openNotification = async (n) => {
@@ -483,9 +492,18 @@ export default function App() {
     if (!user) return
     loadConvs()
     loadClaims()
-    loadNotifs()
+    let lastSig = ''
+    loadNotifs().then(s => { lastSig = s })
     if (user.is_admin) loadAdminClaims()
-    const id = setInterval(() => { if (!document.hidden) { loadConvs(); loadClaims(); loadNotifs() } }, 60000)
+    // Background refresh costs a Worker request each, so it is one cheap request every 2 minutes (only while the tab is
+    // visible). Conversations and claims reload when the notification signature changes, and every 10 minutes regardless.
+    let tick = 0
+    const id = setInterval(async () => {
+      if (document.hidden) return
+      tick++
+      const s = await loadNotifs()
+      if (s !== lastSig || tick % 5 === 0) { lastSig = s; loadConvs(); loadClaims() }
+    }, 120000)
     return () => clearInterval(id)
   }, [user && user.id])
 
@@ -959,7 +977,10 @@ export default function App() {
     if (!authEmail.trim()) { setAuthError('Enter your email'); return }
     setForgotBusy(true)
     try {
-      await apiFetch('/api/auth/forgot', { method: 'POST', auth: false, json: true, body: JSON.stringify({ email: authEmail.trim() }) })
+      const fr = await apiFetch('/api/auth/forgot', { method: 'POST', auth: false, json: true, body: JSON.stringify({ email: authEmail.trim(), ...(tsKey ? { turnstile_token: tsRef.current } : {}) }) })
+      if (tsKey) { setTsToken(''); setTsNonce(n => n + 1) }
+      const fd = await fr.json().catch(() => ({}))
+      if (fd && fd.turnstile) { setAuthError(fd.error || 'Please complete the security check and try again.'); setForgotBusy(false); return }
       setForgotSent(true)
     } catch { setAuthError('Network error. Try again.') }
     setForgotBusy(false)
@@ -967,13 +988,16 @@ export default function App() {
 
   const doAuth = async () => {
     setAuthError('')
+    // Give the invisible check a moment to hand over its token; the API decides whether one is required.
+    if (authMode === 'register' && tsKey) for (let i = 0; i < 15 && !tsRef.current; i++) await new Promise(r => setTimeout(r, 200))
     const endpoint = authMode === 'login' ? '/api/login' : '/api/register'
     const body = authMode === 'login' 
       ? { email: authEmail, password: authPassword }
-      : { email: authEmail, password: authPassword, name: authName }
+      : { email: authEmail, password: authPassword, name: authName, ...(tsKey ? { turnstile_token: tsRef.current } : {}) }
     if (authMode === 'register' && authPassword.length < 8) { setAuthError('Password must be at least 8 characters.'); return }
     const res = await apiFetch(endpoint, { method: 'POST', auth: false, json: true, body: JSON.stringify(body) })
     const data = await res.json()
+    if (authMode === 'register' && tsKey) { setTsToken(''); setTsNonce(n => n + 1) }
     if (data.error) { setAuthError(data.error); return }
     localStorage.setItem('lotly-token', data.token)
     setUser(data.user)
@@ -1696,6 +1720,7 @@ export default function App() {
             )}
             <input type="email" placeholder="Email" aria-label="Email" value={authEmail} aria-invalid={!!authError} aria-describedby={authError ? 'auth-error' : undefined} onChange={e => setAuthEmail(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
             {authMode !== 'forgot' && <input type="password" placeholder="Password" aria-label="Password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: authMode === 'login' ? 6 : 16, fontSize: 15 }} />}
+            {(authMode === 'register' || authMode === 'forgot') && tsKey && <TurnstileBox siteKey={tsKey} onToken={setTsToken} resetKey={tsNonce} />}
             {authMode === 'login' && <div style={{ textAlign: 'right', marginBottom: 14 }}><button type="button" onClick={() => { setAuthError(''); setForgotSent(false); setAuthMode('forgot') }} style={{ background: 'none', border: 'none', fontSize: 13, color: '#5C4A3A', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>Forgot password?</button></div>}
             {authMode === 'forgot' && forgotSent && <div style={{ background: '#e6f6ea', color: '#1a7a36', borderRadius: 10, padding: '10px 12px', fontSize: 13, marginBottom: 12 }}>If that email has a Lot-ly account, a reset link is on its way. It expires in 1 hour.</div>}
             {authError && <div id="auth-error" role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 12 }}>{authError}</div>}

@@ -28,7 +28,7 @@ function arg(name, fallback) {
 }
 
 const SITE = (arg('--base', process.env.SMOKE_BASE || 'https://lot-ly.com')).replace(/\/$/, '')
-const API = (arg('--api', process.env.SMOKE_API || 'https://lot-ly-api.dean-holdings-fcc.workers.dev')).replace(/\/$/, '')
+const API = (arg('--api', process.env.SMOKE_API || SITE)).replace(/\/$/, '')
 const CHROME = process.env.CHROME_PATH || process.env.CHROMIUM_PATH || [
   '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable',
@@ -72,7 +72,7 @@ async function loadPlaywright() {
 }
 
 async function fetchJson(url) {
-  const res = await fetch(url, { headers: { Accept: 'application/json' }, redirect: 'follow' })
+  const res = await fetch(url, { headers: { Accept: 'application/json', ...(process.env.LOTLY_QA_KEY ? { 'X-Lotly-QA': process.env.LOTLY_QA_KEY } : {}) }, redirect: 'follow' })
   const text = await res.text()
   let body
   try { body = JSON.parse(text) } catch { body = text }

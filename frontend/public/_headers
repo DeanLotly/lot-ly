@@ -1,0 +1,34 @@
+# Headers for static files served without running the Worker (see run_worker_first in wrangler.toml).
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+  Cross-Origin-Resource-Policy: same-origin
+
+/sw.js
+  Cache-Control: no-cache, no-store, must-revalidate
+  Service-Worker-Allowed: /
+  X-Content-Type-Options: nosniff
+
+/manifest.json
+  Cache-Control: no-cache, no-store, must-revalidate
+  X-Content-Type-Options: nosniff
+
+/item-boot.js
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff
+
+/icon-*
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+
+/favicon*
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+
+/og-hearth.jpg
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff

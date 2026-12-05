@@ -8,11 +8,11 @@ import { writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 
-const API = (process.env.E2E_API || 'https://lot-ly-api.dean-holdings-fcc.workers.dev').replace(/\/$/, '')
+const API = (process.env.E2E_API || 'https://lot-ly.com').replace(/\/$/, '')
 const run = Date.now().toString(36)
 const email = `qa-e2e-admin-${run}@lot-ly.test`
 const password = 'Qa1!' + randomBytes(9).toString('hex')
-const r = await fetch(API + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, name: 'E2E Admin' }) })
+const r = await fetch(API + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(process.env.LOTLY_QA_KEY ? { 'X-Lotly-QA': process.env.LOTLY_QA_KEY } : {}) }, body: JSON.stringify({ email, password, name: 'E2E Admin' }) })
 const d = await r.json()
 if (!d.token) throw new Error('register failed: ' + JSON.stringify(d).slice(0, 200))
 const sql = `UPDATE users SET is_admin = 1 WHERE id = '${d.user.id}' AND email = '${email}';`

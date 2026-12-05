@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API, apiFetch, authHeaders } from './lib.jsx'
+import { IMG_ORIGIN, apiFetch, authHeaders } from './lib.jsx'
 import { SUPPORT_STATUSES, SUPPORT_TOPICS } from '../../shared/help.js'
 
 const statusLabel = (s) => ({
@@ -113,7 +113,7 @@ function TicketThread({ ticket, onReload, isStaff, onGo }) {
   const [status, setStatus] = useState(ticket.status)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const photo = (key) => key ? (String(key).startsWith('http') ? key : `${API}/api/image/${encodeURIComponent(key)}?w=800`) : null
+  const photo = (key) => key ? (String(key).startsWith('http') ? key : `${IMG_ORIGIN}/${encodeURIComponent(key)}`) : null
 
   const send = async (e) => {
     e.preventDefault()

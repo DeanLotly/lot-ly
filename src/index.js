@@ -4,9 +4,17 @@ import {
   robotsTxt, priceAmount, isUnavailableLot, unavailableCopy, parseSeoPath,
 } from "../shared/seo.js";
 import { helpSitemapPaths, helpStaticMeta } from "../shared/help.js";
+import { guardApi, boundedBody, classify, isProbePath, tooLargeResponse } from "./guard.js";
 
 const API = "https://lot-ly-api.dean-holdings-fcc.workers.dev";
 const PROD = "https://lot-ly.com";
+const IMG_ORIGIN = "https://img.lot-ly.com"; // uploaded photos: R2 public domain, served without running a Worker
+
+// The API Worker is reached through the API service binding (no extra billed request, and it works when the public
+// workers.dev URL of the API is switched off). Without the binding (local dev) fall back to the public URL.
+const apiFetch = (env, pathAndQuery, init = {}) => (env && env.API && typeof env.API.fetch === "function"
+  ? env.API.fetch(new Request(PROD + pathAndQuery, init))
+  : fetch(API + pathAndQuery, init));
 const DEFAULT_IMAGE = "https://images.unsplash.com/photo-1618220179428-22790b461013?auto=format&fit=crop&w=1200&q=80";
 const DEFAULT_DESC = "Buy and sell secondhand clothes, home goods, electronics and more on Lot-ly.";
 
@@ -25,7 +33,7 @@ const firstImage = (keys, width = 1200) => {
     if (width && /images\.unsplash\.com/.test(k)) return k.replace(/w=\d+/, "w=" + width);
     return k;
   }
-  return `${API}/api/image/${encodeURIComponent(k)}?w=${width}`;
+  return `${IMG_ORIGIN}/${encodeURIComponent(k)}`;
 };
 
 const money = (cents) => `$${priceAmount(cents)}`;
@@ -64,7 +72,7 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",
-  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lot-ly-api.dean-holdings-fcc.workers.dev https://images.unsplash.com https://images.pexels.com; connect-src 'self' https://lot-ly-api.dean-holdings-fcc.workers.dev; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://img.lot-ly.com https://lot-ly-api.dean-holdings-fcc.workers.dev https://images.unsplash.com https://images.pexels.com; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "Cross-Origin-Opener-Policy": "same-origin",
 };
@@ -130,14 +138,14 @@ const htmlHeaders = (extra = {}) => ({
   ...extra,
 });
 
-const fetchApiCached = async (apiUrl, ctx, origin) => {
-  const keyUrl = `${origin}/.ogcache?u=${encodeURIComponent(apiUrl)}`;
+const fetchApiCached = async (env, apiPath, ctx, origin) => {
+  const keyUrl = `${origin}/.ogcache?u=${encodeURIComponent(apiPath)}`;
   const key = new Request(keyUrl, { method: "GET" });
   try {
     const hit = await caches.default.match(key);
     if (hit) return hit;
   } catch { /* cache optional */ }
-  const r = await fetch(apiUrl, { headers: { "User-Agent": "Lot-ly-OG/1" } });
+  const r = await apiFetch(env, apiPath, { headers: { "User-Agent": "Lot-ly-OG/1" } });
   if (r.ok && ctx && ctx.waitUntil) {
     try {
       const copy = r.clone();
@@ -152,13 +160,13 @@ const fetchApiCached = async (apiUrl, ctx, origin) => {
 const redirectTo = (location) =>
   withSecurity(new Response(null, { status: 301, headers: { Location: location, "cache-control": "public, max-age=60", "X-Lotly-Cache": "canonical-redirect" } }));
 
-const sitemapXml = async (origin) => {
+const sitemapXml = async (env, origin) => {
   let lots = [];
   let sellers = [];
   let categories = CATEGORY_PAGES.map((c) => ({ path: `/c/${c.slug}` }));
   let fromApi = false;
   try {
-    const r = await fetch(`${API}/api/sitemap`, { headers: { "User-Agent": "Lot-ly-Sitemap/1" } });
+    const r = await apiFetch(env, "/api/sitemap", { headers: { "User-Agent": "Lot-ly-Sitemap/1" } });
     if (r.ok) {
       fromApi = true;
       const data = await r.json();
@@ -199,6 +207,25 @@ const handle = async (request, env, ctx) => {
   const origin = originOf(url);
   const self = origin;
 
+  // Scanner probes (/.env, /wp-login.php, *.php ...) get a tiny 404: no asset lookup, no API, no database.
+  if (isProbePath(path)) return withSecurity(new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } }));
+
+  // The API lives behind this Worker (same origin, so the zone's WAF and rate-limit rules see it). The guard checks
+  // method, URL length, user agent, body size and per-IP rate before anything reaches the API Worker or D1.
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+    const blocked = await guardApi(request, env, url);
+    if (blocked) return blocked;
+    const { cap } = classify(request.method, url.pathname);
+    let forward = request;
+    if (cap && request.body && request.headers.get("content-length") === null) {
+      const b = await boundedBody(request, cap);
+      if (b.tooLarge) return tooLargeResponse();
+      forward = new Request(request, { body: b.body });
+    }
+    if (env.API && typeof env.API.fetch === "function") return env.API.fetch(forward);
+    return fetch(new Request(API + url.pathname + url.search, forward));
+  }
+
   if ((path === "/robots.txt") && (request.method === "GET" || request.method === "HEAD")) {
     return withSecurity(new Response(robotsTxt(self), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } }));
   }
@@ -213,7 +240,7 @@ const handle = async (request, env, ctx) => {
         if (age < 10 * 60 * 1000) return withSecurity(new Response(await hit.text(), { headers: { ...headers, "X-Lotly-Cache": "sitemap-hit" } }));
       }
     } catch { /* cache optional */ }
-    const built = await sitemapXml(self);
+    const built = await sitemapXml(env, self);
     if (built.fromApi) {
       try { ctx.waitUntil(caches.default.put(key, new Response(built.xml, { headers: { ...headers, "x-built-at": String(Date.now()), "cache-control": "public, max-age=86400" } }))); } catch { /* ignore */ }
       return withSecurity(new Response(built.xml, { headers }));
@@ -233,7 +260,7 @@ const handle = async (request, env, ctx) => {
       const param = seo.param;
       let status = 200;
       try {
-        const r = await fetchApiCached(`${API}/api/lots/${encodeURIComponent(param)}`, ctx, self);
+        const r = await fetchApiCached(env, `/api/lots/${encodeURIComponent(param)}`, ctx, self);
         if (r.ok) {
           const data = await r.json();
           const lot = data.lot || data;
@@ -287,7 +314,7 @@ const handle = async (request, env, ctx) => {
       const id = seo.id;
       let status = 200;
       try {
-        const r = await fetchApiCached(`${API}/api/sellers/${encodeURIComponent(id)}`, ctx, self);
+        const r = await fetchApiCached(env, `/api/sellers/${encodeURIComponent(id)}`, ctx, self);
         if (r.ok) {
           const data = await r.json();
           const s = data.seller || data;

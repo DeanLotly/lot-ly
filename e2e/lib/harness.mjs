@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { BASE, CHROME, NOISE, VIEWPORTS, MOBILE_UA, ARTIFACTS, QUICK, ONLY, PROJECTS, RETRIES, VERBOSE, RUN } from './config.mjs'
+import { BASE, API, QA_KEY, CHROME, NOISE, VIEWPORTS, MOBILE_UA, ARTIFACTS, QUICK, ONLY, PROJECTS, RETRIES, VERBOSE, RUN } from './config.mjs'
 import { seedUser } from './api.mjs'
 
 const require = createRequire(import.meta.url)
@@ -95,6 +95,10 @@ async function attemptOnce(browser, project, t, attempt = 0) {
       userAgent: mobile ? MOBILE_UA : undefined, serviceWorkers: t.opts.sw ? 'allow' : 'block',
       permissions: ['clipboard-read', 'clipboard-write'],
     })
+    if (QA_KEY) {
+      const apiOrigin = new URL(API).origin
+      await ctx.route((u) => u.origin === apiOrigin && u.pathname.startsWith('/api/'), (route) => route.continue({ headers: { ...route.request().headers(), 'x-lotly-qa': QA_KEY } }))
+    }
     await installProbes(ctx)
     await ctx.addInitScript(() => { try { localStorage.setItem('lotly-pwa-hint-dismissed', '1') } catch {} })
     if (token) await ctx.addInitScript((tk) => { try { localStorage.setItem('lotly-token', tk) } catch {} }, token)

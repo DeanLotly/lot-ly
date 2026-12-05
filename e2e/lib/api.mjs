@@ -1,11 +1,11 @@
 // API helpers used for seeding, assertions and teardown. Browser flows drive the UI; these only set the stage.
-import { API, ADMIN_TOKEN, RUN } from './config.mjs'
+import { API, ADMIN_TOKEN, RUN, QA_HEADERS } from './config.mjs'
 import { makePng } from './png.mjs'
 
 export const PASSWORD = 'QaE2e-pass-' + RUN + '!'
 
 export async function call(path, { method = 'GET', token, json, form, headers = {} } = {}) {
-  const h = { ...headers }
+  const h = { ...QA_HEADERS, ...headers }
   if (token) h.Authorization = 'Bearer ' + token
   let body
   if (json !== undefined) { h['Content-Type'] = 'application/json'; body = JSON.stringify(json) } else if (form) body = form

@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core'
 
 const SITE = (process.env.LOTLY_BASE || 'https://lot-ly.com').replace(/\/$/, '')
-const API = (process.env.LOTLY_API || 'https://lot-ly-api.dean-holdings-fcc.workers.dev').replace(/\/$/, '')
+const API = (process.env.LOTLY_API || 'https://lot-ly.com').replace(/\/$/, '')
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome'
 const UA = 'Mozilla/5.0 Lot-ly-e2e'
 

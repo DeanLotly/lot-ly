@@ -15,7 +15,7 @@ const walk = (dir, prefix = '') => {
 }
 
 const files = walk(dist).filter((p) => {
-  if (p === '/sw.js') return false
+  if (p === '/sw.js' || p === '/_headers' || p === '/_redirects') return false
   // Don't precache the huge OG image; icons + shell are enough.
   if (p === '/og-hearth.jpg' || p === '/og-hearth.png') return false
   return true

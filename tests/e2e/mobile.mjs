@@ -3,7 +3,7 @@ import fs from 'fs'
 import path from 'path'
 
 const SITE = (process.env.LOTLY_BASE || 'https://lot-ly.com').replace(/\/$/, '')
-const API = (process.env.LOTLY_API || 'https://lot-ly-api.dean-holdings-fcc.workers.dev').replace(/\/$/, '')
+const API = (process.env.LOTLY_API || 'https://lot-ly.com').replace(/\/$/, '')
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome'
 const OUT = process.env.SHOT_DIR || path.join(process.cwd(), 'shots')
 const TOKEN = process.env.LOTLY_TOKEN || ''

@@ -5,7 +5,7 @@ import NotificationPrefs from './NotificationPrefs.jsx'
 import { lotPhotoAlt } from '../../shared/notify-prefs.js'
 import AdminOverview from './AdminOverview.jsx'
 import {
-  API, authHeaders, getToken, apiFetch, apiJson,
+  API, IMG_ORIGIN, authHeaders, getToken, apiFetch, apiJson,
   StarRating, RatingLabel, CATS, PLACEHOLDERS, lotImageSrc, lotImageList,
   MAX_PHOTOS, parseTiers, tierPct, tierText, fmtAway, AwayNotice,
   LIMIT, useMedia, useLockBody, useFocusTrap, LotGrid, LotCard,
@@ -1472,9 +1472,9 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
       try {
         await load()
         await loadThreadOffers()
-        delay = 8000
+        delay = 15000
       } catch {
-        delay = Math.min(Math.max(delay, 8000) * 2, 30000)
+        delay = Math.min(Math.max(delay, 15000) * 2, 30000)
         setError((err) => err || 'Could not load messages')
       } finally {
         inFlight = false
@@ -1482,7 +1482,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
       }
     }
     tick(true)
-    const onVis = () => { if (!document.hidden) { delay = 8000; clearTimeout(timer); tick(true) } }
+    const onVis = () => { if (!document.hidden) { delay = 15000; clearTimeout(timer); tick(true) } }
     document.addEventListener('visibilitychange', onVis)
     return () => { cancelled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis) }
   }, [convId])
@@ -2197,7 +2197,7 @@ export function ClaimModal({ order, onClose, onDone }) {
         const form = new FormData()
         form.append('file', file)
         const up = await (await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })).json()
-        if (up.key) urls.push(`${API}/api/image/${up.key}`)
+        if (up.key) urls.push(`${IMG_ORIGIN}/${up.key}`)
       }
       const res = await apiFetch('/api/claims', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: order.id, reason, description, photo_urls: urls }) })
       const d = await res.json()
@@ -2269,7 +2269,7 @@ export function ClaimDetail({ claimId, onBack, onChanged, admin }) {
       if (d.error) setError(d.error); else { setError(''); setData(d) }
     } catch { setError('Could not load claim') }
   }
-  useEffect(() => { setData(null); load(); const id = setInterval(() => { if (!document.hidden) load() }, 20000); return () => clearInterval(id) }, [claimId])
+  useEffect(() => { setData(null); load(); const id = setInterval(() => { if (!document.hidden) load() }, 30000); return () => clearInterval(id) }, [claimId])
   const post = async (path, body) => {
     setBusy(true); setError('')
     try {

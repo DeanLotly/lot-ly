@@ -57,7 +57,7 @@ test('register and onboarding', { quick: true, quickMobile: true }, async (t) =>
   await vintage.click()
   await click(page, 'Save preferences')
   await page.waitForFunction(async (tk) => {
-    const r = await fetch('https://lot-ly-api.dean-holdings-fcc.workers.dev/api/me/feed-prefs', { headers: { Authorization: 'Bearer ' + tk } })
+    const r = await fetch('/api/me/feed-prefs', { headers: { Authorization: 'Bearer ' + tk } })
     const d = await r.json(); return !(d.prefs.categories || []).includes('vintage')
   }, token, { timeout: 15000 })
 })
