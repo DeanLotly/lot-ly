@@ -137,6 +137,8 @@ export function CreateModal({ onClose, onCreate, lot }) {
   const [minOffer, setMinOffer] = useState(lot && lot.min_offer_cents ? String(lot.min_offer_cents / 100) : '')
   const [photos, setPhotos] = useState(() => lot ? lotImageList(lot.image_keys).map((k, i) => ({ id: 'k' + i + k, key: k, url: lotImageSrc(k) })) : [])
   const [uploading, setUploading] = useState(false)
+  const [offerAmt, setOfferAmt] = useState('')
+  const [offerOpen, setOfferOpen] = useState(false)
   const submit = async (e, opts = {}) => {
     if (e && e.preventDefault) e.preventDefault()
     setUploading(true)
@@ -909,36 +911,87 @@ export function NotificationsPage({ items, loaded, hasMore, loadingMore, onOpen,
   )
 }
 
-export function ConversationList({ convs, loaded, onOpen }) {
-  if (loaded && convs.length === 0) return <div style={{ color: '#888', fontSize: 14, padding: '8px 2px' }}>No messages yet. Open a listing and tap "Message seller" to start a conversation.</div>
+export function ConversationList({ convs, loaded, onOpen, showingArchived, onToggleView, onArchive }) {
   return (
     <div>
-      {convs.map(c => (
-        <div key={c.id} onClick={() => onOpen(c.id)} style={{ display: 'flex', gap: 12, alignItems: 'center', background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
-          <img src={lotThumb(c.lot_image_keys)} alt="" style={{ width: 52, height: 52, borderRadius: 8, objectFit: 'cover', flexShrink: 0, background: '#f0ebe6' }} loading="lazy" decoding="async" />
+      <div className="conv-tabs">
+        <button type="button" className={!showingArchived ? 'is-active' : ''} onClick={() => onToggleView && onToggleView(false)}>Inbox</button>
+        <button type="button" className={showingArchived ? 'is-active' : ''} onClick={() => onToggleView && onToggleView(true)}>Archived</button>
+      </div>
+      {loaded && convs.length === 0 ? (
+        <div style={{ color: '#5C4A3A', fontSize: 14, padding: '8px 2px' }}>
+          {showingArchived ? 'No archived conversations.' : 'No messages yet. Open a listing and tap “Message seller” to start a conversation.'}
+        </div>
+      ) : convs.map(c => (
+        <div key={c.id} className="conv-row" onClick={() => onOpen(c.id)}>
+          <img src={lotThumb(c.lot_image_keys)} alt="" style={{ width: 52, height: 52, borderRadius: 8, objectFit: 'cover', flexShrink: 0, background: '#E8D5C2' }} loading="lazy" decoding="async" />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ fontSize: 14, fontWeight: c.unread ? 700 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.other_name}</div>
-              <div style={{ fontSize: 11, color: '#999', flexShrink: 0 }}>{timeAgo(c.last_at)}</div>
+              <div style={{ fontSize: 11, color: '#8A7460', flexShrink: 0 }}>{timeAgo(c.last_at)}</div>
             </div>
-            <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title || 'General'}</div>
-            <div style={{ fontSize: 13, color: c.unread ? '#111' : '#777', fontWeight: c.unread ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_kind === 'system' ? '' : (c.last_from_me ? 'You: ' : '')}{c.last_body}</div>
+            <div style={{ fontSize: 12, color: '#5C4A3A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title || 'General'}</div>
+            <div style={{ fontSize: 13, color: c.unread ? '#22180F' : '#5C4A3A', fontWeight: c.unread ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_kind === 'system' ? '' : (c.last_from_me ? 'You: ' : '')}{c.last_body}</div>
           </div>
-          {c.unread > 0 && <div style={{ background: '#c00', color: '#fff', borderRadius: 10, minWidth: 20, height: 20, padding: '0 6px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>{c.unread}</div>}
+          {c.unread > 0 && <div className="conv-unread">{c.unread}</div>}
+          {onArchive ? (
+            <button type="button" onClick={(e) => { e.stopPropagation(); onArchive(c.id, !showingArchived) }} style={{ background: 'none', border: 'none', color: '#5C4A3A', fontSize: 12, fontWeight: 700, cursor: 'pointer', padding: 6 }}>
+              {showingArchived ? 'Unarchive' : 'Archive'}
+            </button>
+          ) : null}
         </div>
       ))}
     </div>
   )
 }
 
-export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer }) {
+function OfferBubble({ offer, body, mine, user, onRespond }) {
+  const [counter, setCounter] = useState('')
+  const [showCounter, setShowCounter] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const act = async (action, amount) => {
+    if (busy || !onRespond || !offer) return
+    setBusy(true)
+    try { await onRespond(offer.id, action, amount) } finally { setBusy(false); setShowCounter(false); setCounter('') }
+  }
+  const pending = !!(offer && offer.status === 'pending')
+  const showActions = pending && user && onRespond && (offer.can_accept || offer.can_decline || offer.can_counter)
+  return (
+    <div className="msg-offer">
+      <div className="msg-offer-label">Offer</div>
+      <div className="msg-offer-amt">{offer ? money(offer.amount) : ''}</div>
+      <div className="msg-offer-status">
+        {offer ? (offer.status === 'pending' && offer.expires_at ? 'Pending · ' + offerTimeLeft(offer.expires_at) : (offer.status || '').replace(/^./, (c) => c.toUpperCase())) : 'Offer'}
+        {body ? <div style={{ marginTop: 4 }}>{body}</div> : null}
+      </div>
+      {showActions ? (
+        <div className="msg-offer-actions">
+          <button type="button" className="is-accept" disabled={busy} onClick={() => act('accepted')}>Accept</button>
+          <button type="button" disabled={busy} onClick={() => act('declined')}>Decline</button>
+          {offer.can_counter ? <button type="button" disabled={busy} onClick={() => setShowCounter(v => !v)}>Counter</button> : null}
+          {showCounter ? (
+            <>
+              <input type="number" step="0.01" min="0" placeholder="Counter amount" value={counter} onChange={e => setCounter(e.target.value)} />
+              <button type="button" className="is-accept" disabled={busy || !counter} onClick={() => act('counter', counter)}>Send counter</button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer, onBuy, onMakeOffer, onViewOrder, onReport, onBlock, onOpenLot }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [threadOffers, setThreadOffers] = useState([])
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const endRef = useRef(null)
   const lastCount = useRef(0)
+  const fileRef = useRef(null)
   const base = '/api/conversations/' + encodeURIComponent(convId)
   const convDot = String(convId || '').indexOf('.')
   const threadLotId = convDot > 0 && convId.slice(0, convDot) !== 'none' ? convId.slice(0, convDot) : null
@@ -954,26 +1007,48 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer 
   }
 
   const load = async () => {
-    try {
-      const res = await apiFetch(base + '/messages', { headers: authHeaders() })
-      const d = await res.json()
-      if (d.error) { setError(d.error); return }
-      setError('')
-      setData(d)
-      if (d.messages.some(m => !m.mine && !m.read_at)) {
-        apiFetch(base + '/read', { method: 'POST', headers: authHeaders() }).then(() => onChanged && onChanged()).catch(() => {})
-      }
-    } catch { setError('Could not load messages') }
+    const res = await apiFetch(base + '/messages', { headers: authHeaders() })
+    const d = await res.json()
+    if (d.error) { setError(d.error); throw new Error(d.error) }
+    setError('')
+    setData(d)
+    if ((d.messages || []).some(m => !m.mine && !m.read_at)) {
+      apiFetch(base + '/read', { method: 'POST', headers: authHeaders() }).then(() => onChanged && onChanged()).catch(() => {})
+    }
   }
 
   useEffect(() => {
     setData(null)
     setThreadOffers([])
     lastCount.current = 0
-    load()
-    loadThreadOffers()
-    const id = setInterval(() => { load(); loadThreadOffers() }, 8000)
-    return () => clearInterval(id)
+    setMenuOpen(false)
+    let cancelled = false
+    let timer = 0
+    let delay = 5000
+    let inFlight = false
+    const tick = async (immediate) => {
+      if (cancelled || inFlight) return
+      if (document.hidden && !immediate) {
+        timer = setTimeout(() => tick(false), delay)
+        return
+      }
+      inFlight = true
+      try {
+        await load()
+        await loadThreadOffers()
+        delay = 5000
+      } catch {
+        delay = Math.min(Math.max(delay, 5000) * 2, 30000)
+        setError((err) => err || 'Could not load messages')
+      } finally {
+        inFlight = false
+        if (!cancelled) timer = setTimeout(() => tick(false), delay)
+      }
+    }
+    tick(true)
+    const onVis = () => { if (!document.hidden) { delay = 5000; clearTimeout(timer); tick(true) } }
+    document.addEventListener('visibilitychange', onVis)
+    return () => { cancelled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis) }
   }, [convId])
 
   useEffect(() => {
@@ -983,16 +1058,16 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer 
     }
   }, [data])
 
-  const send = async () => {
-    const body = text.trim()
-    if (!body || sending) return
+  const send = async (preset, imageKey) => {
+    const body = (preset != null ? preset : text).trim()
+    if ((!body && !imageKey) || sending) return
     setSending(true)
     try {
-      const res = await apiFetch(base + '/messages', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ body }) })
+      const res = await apiFetch(base + '/messages', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ body, image_key: imageKey || undefined }) })
       const d = await res.json()
       if (d.error) setError(d.error)
       else {
-        setText('')
+        if (preset == null) setText('')
         setData(prev => prev ? { ...prev, messages: [...prev.messages, d.message] } : prev)
         onChanged && onChanged()
       }
@@ -1000,9 +1075,39 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer 
     setSending(false)
   }
 
+  const attachPhoto = async (file) => {
+    if (!file || uploading) return
+    setUploading(true)
+    setError('')
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const up = await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })
+      const d = await up.json()
+      if (d.error || !d.key) { setError(d.error || 'Could not upload photo'); return }
+      await send(text, d.key)
+    } catch { setError('Could not upload photo') }
+    finally { setUploading(false) }
+  }
+
+  const archive = async (archived) => {
+    setMenuOpen(false)
+    const action = archived ? 'archive' : 'unarchive'
+    const res = await apiFetch(base + '/' + action, { method: 'POST', headers: authHeaders(true), body: '{}' })
+    const d = await res.json().catch(() => ({}))
+    if (d.error) { setError(d.error); return }
+    setData(prev => prev ? { ...prev, conversation: { ...prev.conversation, archived } } : prev)
+    onChanged && onChanged()
+  }
+
   const conv = data && data.conversation
   const msgs = data ? data.messages : []
   const lastMineIdx = msgs.map(m => m.mine).lastIndexOf(true)
+  const lot = conv && conv.lot
+  const order = conv && conv.order
+  const isSeller = conv && conv.role === 'seller'
+  const activeLot = lot && lot.status === 'active'
+  const offerById = (id) => threadOffers.find(o => o.id === id)
   let lastDay = ''
   const wrapRef = useRef(null)
   const [paneH, setPaneH] = useState(320)
@@ -1012,7 +1117,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer 
       const vh = vv ? vv.height : window.innerHeight
       const top = wrapRef.current ? wrapRef.current.getBoundingClientRect().top : 180
       const nav = 64
-      setPaneH(Math.max(220, Math.floor(vh - top - nav)))
+      setPaneH(Math.max(260, Math.floor(vh - top - nav)))
     }
     upd()
     window.addEventListener('resize', upd)
@@ -1024,32 +1129,78 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer 
       window.visualViewport && window.visualViewport.removeEventListener('scroll', upd)
     }
   }, [convId, msgs.length])
+
+  const statusLabel = lot ? (lot.status === 'active' ? 'Active' : lot.status === 'sold' ? 'Sold' : (lot.status || '').replace(/^./, c => c.toUpperCase())) : ''
+  const canBuy = !!(lot && !isSeller && lot.listing_type === 'fixed' && lot.status === 'active' && !order)
+  const canOffer = canBuy
+  const canViewOrder = !!order
+
   return (
-    <div ref={wrapRef} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, overflow: 'hidden', display: 'flex', flexDirection: 'column', height: paneH }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderBottom: '1px solid #eee', flexShrink: 0 }}>
-        <button onClick={onBack} aria-label="Back to messages" style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', padding: 0, minWidth: 44, minHeight: 44 }}>‹</button>
-        {conv && conv.lot && <img src={lotThumb(conv.lot.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover' }} loading="lazy" decoding="async" />}
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600 }}>{conv ? conv.other_name : 'Loading...'}</div>
-          {conv && conv.lot && <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conv.lot.title} · ${(conv.lot.current_bid / 100).toFixed(2)}</div>}
+    <div ref={wrapRef} className="msg-shell" style={{ height: paneH }}>
+      <div className="msg-head">
+        <button type="button" className="msg-icon" onClick={onBack} aria-label="Back to messages">‹</button>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="msg-head-name">{conv ? conv.other_name : 'Loading…'}</div>
+        </div>
+        <div className="msg-menu">
+          <button type="button" className="msg-icon" aria-label="Conversation menu" onClick={() => setMenuOpen(v => !v)}>⋯</button>
+          {menuOpen ? (
+            <div className="msg-menu-list">
+              <button type="button" onClick={() => archive(!conv?.archived)}>{conv && conv.archived ? 'Unarchive' : 'Archive'}</button>
+              {onBlock && conv ? <button type="button" onClick={() => { setMenuOpen(false); onBlock({ id: conv.other_id, name: conv.other_name }) }}>Block</button> : null}
+              {onReport && conv ? <button type="button" onClick={() => { setMenuOpen(false); onReport({ type: 'user', user: { id: conv.other_id, name: conv.other_name } }) }}>Report user</button> : null}
+              {onReport && lot ? <button type="button" onClick={() => { setMenuOpen(false); onReport({ type: 'listing', lot }) }}>Report listing</button> : null}
+            </div>
+          ) : null}
         </div>
       </div>
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, background: '#faf9f7', WebkitOverflowScrolling: 'touch' }}>
-        {data && msgs.length === 0 && <div style={{ textAlign: 'center', color: '#999', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
+      {lot ? (
+        <div className="msg-item-card">
+          <img src={lotThumb(lot.image_keys)} alt="" onClick={() => onOpenLot && onOpenLot(lot.id)} style={{ cursor: onOpenLot ? 'pointer' : 'default' }} />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="msg-item-title">{lot.title}</div>
+            <div className="msg-item-meta"><b>{money(lot.current_bid)}</b> · {statusLabel}</div>
+            <div className="msg-item-actions">
+              {canBuy && onBuy ? <button type="button" className="is-primary" onClick={() => onBuy(lot)}>Buy</button> : null}
+              {canOffer && onMakeOffer ? <button type="button" onClick={() => setOfferOpen(v => !v)}>Make offer</button> : null}
+              {canViewOrder && onViewOrder ? <button type="button" onClick={() => onViewOrder(order)}>View order</button> : null}
+              {offerOpen && canOffer ? (
+                <span style={{ display: 'flex', gap: 6, alignItems: 'center', width: '100%' }}>
+                  <input type="number" step="0.01" min="0" placeholder="Your offer" value={offerAmt} onChange={e => setOfferAmt(e.target.value)} style={{ flex: 1, minWidth: 0, padding: '6px 8px', borderRadius: 8, border: '1px solid #D7C0A6', fontSize: 13 }} />
+                  <button type="button" className="is-primary" onClick={() => { if (!offerAmt) return; onMakeOffer(lot, offerAmt); setOfferOpen(false); setOfferAmt('') }}>Send</button>
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+      <div className="msg-stream">
+        {data && msgs.length === 0 && <div style={{ textAlign: 'center', color: '#8A7460', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
         {msgs.map((m, i) => {
           const day = new Date(m.created_at * 1000).toDateString()
           const showDay = day !== lastDay
           lastDay = day
+          const photo = m.image_key ? lotImageSrc(m.image_key, 0, { w: 800 }) : null
           return (
             <div key={m.id}>
-              {showDay && <div style={{ textAlign: 'center', fontSize: 11, color: '#aaa', margin: '8px 0' }}>{new Date(m.created_at * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</div>}
+              {showDay && <div className="msg-day">{new Date(m.created_at * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</div>}
               {m.kind === 'system' ? (
-                <div style={{ textAlign: 'center', margin: '10px 16px', fontSize: 12, color: '#666', background: '#eef3ee', borderRadius: 10, padding: '8px 10px', lineHeight: 1.45 }}>{m.body}</div>
+                <div className="msg-system">{m.body}</div>
+              ) : m.kind === 'offer' ? (
+                <div className={'msg-row ' + (m.mine ? 'is-mine' : 'is-theirs')}>
+                  <div>
+                    <OfferBubble offer={offerById(m.offer_id)} body={m.body} mine={m.mine} user={user} onRespond={onRespondOffer ? async (id, action, amount) => { await onRespondOffer(id, action, amount); loadThreadOffers(); load().catch(() => {}) } : null} />
+                    <div className="msg-time">{new Date(m.created_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}{m.mine && i === lastMineIdx && m.read_at ? ' · Seen' : ''}</div>
+                  </div>
+                </div>
               ) : (
-              <div style={{ display: 'flex', justifyContent: m.mine ? 'flex-end' : 'flex-start', marginBottom: 6 }}>
+              <div className={'msg-row ' + (m.mine ? 'is-mine' : 'is-theirs')}>
                 <div style={{ maxWidth: '78%' }}>
-                  <div style={{ background: m.mine ? '#111' : '#fff', color: m.mine ? '#fff' : '#111', border: m.mine ? 'none' : '1px solid #eee', borderRadius: 16, padding: '8px 12px', fontSize: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.body}</div>
-                  <div style={{ fontSize: 10, color: '#aaa', marginTop: 2, textAlign: m.mine ? 'right' : 'left' }}>
+                  <div className="msg-bubble">
+                    {photo ? <img src={photo} alt="" /> : null}
+                    {m.body}
+                  </div>
+                  <div className="msg-time">
                     {new Date(m.created_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                     {m.kind === 'auto' ? ' · Automatic reply' : ''}{m.mine && i === lastMineIdx && m.read_at ? ' · Seen' : ''}
                   </div>
@@ -1061,19 +1212,23 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer 
         })}
         <div ref={endRef} />
       </div>
-      {error && <div style={{ color: '#c00', fontSize: 12, padding: '6px 12px' }}>{error}</div>}
-      {threadLotId && user && onRespondOffer ? groupOfferChains(threadOffers.filter(o => o.buyer_id === threadOtherId || (o.buyer_id === user.id && o.seller_id === threadOtherId))).map(chain => (
-        <div key={(chain[0] && (chain[0].chain_id || chain[0].id))} style={{ padding: '8px 10px 0' }}>
-          <OfferChainCard chain={chain} user={user} onRespond={async (id, action, amount) => { await onRespondOffer(id, action, amount); loadThreadOffers() }} />
+      {error && <div style={{ color: '#8B3410', fontSize: 12, padding: '6px 12px' }}>{error}</div>}
+      {activeLot ? (
+        <div className="msg-quick">
+          {!isSeller ? <button type="button" onClick={() => send('Still available?')}>Still available?</button> : null}
+          {isSeller ? <button type="button" onClick={() => send('Yes, still available')}>Yes, still available</button> : null}
         </div>
-      )) : null}
-      <div style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid #eee', flexShrink: 0 }}>
-        <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={1} maxLength={2000} placeholder="Write a message..." style={{ flex: 1, resize: 'none', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, fontFamily: 'inherit', minHeight: 44 }} />
-        <button onClick={send} disabled={sending || !text.trim()} style={{ padding: '0 18px', minHeight: 44, minWidth: 64, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer', opacity: sending || !text.trim() ? 0.5 : 1 }}>Send</button>
+      ) : null}
+      <div className="msg-composer">
+        <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) attachPhoto(f) }} />
+        <button type="button" className="msg-attach" aria-label="Attach a photo" disabled={uploading || sending} onClick={() => fileRef.current && fileRef.current.click()}>📷</button>
+        <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={1} maxLength={2000} placeholder="Write a message..." />
+        <button type="button" className="msg-send" onClick={() => send()} disabled={sending || uploading || !text.trim()}>Send</button>
       </div>
     </div>
   )
 }
+
 
 export const WALLET_TYPE_LABEL = { sale_credit: 'Sale credit', refund: 'Refund', reversal: 'Payout reversal', payout: 'Payout', fee: 'Fee' }
 export function WalletPage({ wallet, onReload, onOpenOrder }) {

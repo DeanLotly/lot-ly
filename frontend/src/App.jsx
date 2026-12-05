@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
+import { InstallHint, registerServiceWorker, reloadWithWaitingWorker } from './pwa.jsx'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
 import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSections, EmptyState, AwningStripe, useHearthCounts, usePastTiles } from './HearthHome.jsx'
@@ -46,6 +47,9 @@ export default function App() {
   const [convs, setConvs] = useState([])
   const [convsLoaded, setConvsLoaded] = useState(false)
   const [unreadTotal, setUnreadTotal] = useState(0)
+  const [showingArchived, setShowingArchived] = useState(false)
+  const showingArchivedRef = useRef(false)
+  const [swUpdate, setSwUpdate] = useState(null)
   const [claims, setClaims] = useState([])
   const [claimsLoaded, setClaimsLoaded] = useState(false)
   const [openClaimId, setOpenClaimId] = useState(null)
@@ -251,10 +255,22 @@ export default function App() {
     if (accountSection === 'wallet' || accountSection === 'overview') loadWallet()
   }, [accountSection, user && user.id])
 
-  const loadConvs = () => {
-    if (!getToken()) return
-    apiFetch('/api/conversations')
-      .then(r => r.json()).then(d => { if (d.conversations) { setConvs(d.conversations); setUnreadTotal(d.unread_total || 0); setConvsLoaded(true) } }).catch(() => {})
+  const loadConvs = (opts) => {
+    if (!getToken()) { setConvs([]); setUnreadTotal(0); setConvsLoaded(true); return }
+    const archived = opts && 'archived' in opts ? !!opts.archived : showingArchivedRef.current
+    apiFetch('/api/conversations' + (archived ? '?archived=1' : ''))
+      .then(r => r.json()).then(d => { if (d.conversations) { setConvs(d.conversations); if (typeof d.unread_total === 'number') setUnreadTotal(d.unread_total); setConvsLoaded(true) } }).catch(() => {})
+  }
+  const setInboxView = (archived) => {
+    showingArchivedRef.current = !!archived
+    setShowingArchived(!!archived)
+    setConvsLoaded(false)
+    loadConvs({ archived: !!archived })
+  }
+  const toggleArchive = async (convId, archived) => {
+    const action = archived ? 'archive' : 'unarchive'
+    await apiFetch('/api/conversations/' + encodeURIComponent(convId) + '/' + action, { method: 'POST', headers: authHeaders(true), body: '{}' })
+    loadConvs()
   }
 
   const loadNotifs = (append = false) => {
@@ -819,7 +835,7 @@ export default function App() {
     loadLots({ append: false })
   }
 
-  const placeOffer = async (lotId, amount) => {
+  const placeOffer = async (lotId, amount, opts) => {
     if (!amount) return
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
@@ -827,7 +843,7 @@ export default function App() {
     const data = await res.json()
     setToast(data.error || 'Offer sent')
     setTimeout(() => setToast(''), 2000)
-    if (!data.error) { closeLot(); loadOffers() }
+    if (!data.error) { if (!opts || !opts.stay) closeLot(); loadOffers() }
   }
 
   const placeBid = async (lotId, amount) => {
@@ -850,6 +866,11 @@ export default function App() {
     ? packMasonry(browseLots, colCount, { width, gutter })
     : Array.from({ length: colCount }, () => [])
 
+
+  useEffect(() => {
+    return registerServiceWorker({ onUpdate: (reg) => setSwUpdate(reg) })
+  }, [])
+
   return (
     <div className="app-root">
       <header className="site-header bleed bleed-dark" style={{ color: '#fff', padding: '16px 0 0' }}>
@@ -870,6 +891,10 @@ export default function App() {
             )}
             {user ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <button type="button" className="nav-msg-btn" aria-label="Messages" onClick={() => go('/account/messages')}>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8A2.5 2.5 0 0 1 17.5 17H8l-4 3.5V6.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>
+                  {unreadTotal > 0 && <span className="nav-msg-badge">{unreadTotal > 99 ? '99+' : unreadTotal}</span>}
+                </button>
                 <NotificationBell unread={unreadNotifs} items={notifItems} loaded={notifLoaded} open={notifOpen} onToggle={setNotifOpen} onOpen={openNotification} onSeeAll={() => { setNotifOpen(false); go('/account/notifications') }} onMarkAll={markAllNotifs} />
                 {!narrow && <span style={{ fontSize: 14, color: '#ccc', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name || user.email}</span>}
                 <button className="btn-ghost" onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
@@ -1023,8 +1048,8 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'messages' && (
           <div style={{ marginBottom: 16 }}>
             {route.convId
-              ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} />
-              : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} />}
+              ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} onBuy={(lot) => openCheckout({ lotId: lot.id })} onMakeOffer={(lot, amount) => placeOffer(lot.id, amount, { stay: true })} onViewOrder={() => go('/account/orders')} onReport={openReport} onBlock={toggleBlock} onOpenLot={(id) => openLot(id)} />
+              : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} showingArchived={showingArchived} onToggleView={setInboxView} onArchive={toggleArchive} />}
           </div>
         )}
         {tab === 'account' && user && accountSection === 'listings' && (
@@ -1280,6 +1305,13 @@ export default function App() {
       )}
       <LotDetail lot={selected} onShopBundle={shopBundle} onClose={closeLot} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={relistLot} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
+      {swUpdate && (
+        <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
+          <span>New version available, reload</span>
+          <button type="button" onClick={() => reloadWithWaitingWorker(swUpdate)} style={{ background: '#E08A4C', color: '#2A1C12', border: 'none', borderRadius: 8, fontWeight: 700, padding: '8px 12px', cursor: 'pointer' }}>Reload</button>
+        </div>
+      )}
+      <InstallHint />
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
           <div className="auth-modal" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
