@@ -234,10 +234,9 @@ export default function App() {
     fetch(API + '/api/lots?status=ended').then(r => r.json()).then(d => setEnded(d.lots || [])).catch(() => {})
     const token = localStorage.getItem('lotly-token')
     if (token) {
-      fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } })
-        .then(r => r.json()).then(d => setStats(d)).catch(() => {})
       fetch(API + '/api/my-bids', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMyBids(d.lots || [])).catch(() => {})
+      fetch(API + '/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
       fetch(API + '/api/messages', { headers: { Authorization: 'Bearer ' + token } })
         .then(r => r.json()).then(d => setMessages(d.messages || [])).catch(() => {})
       fetch(API + '/api/orders', { headers: { Authorization: 'Bearer ' + token } })
@@ -382,8 +381,27 @@ export default function App() {
             <div style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #eee' }}>
               <div style={{ fontSize: 13, color: '#888' }}>Balance</div>
               <div style={{ fontSize: 28, fontWeight: 700 }}>${((user.balance || 0) / 100).toFixed(2)}</div>
-              {stats && <div style={{ fontSize: 12, color: '#888', marginTop: 8 }}>{stats.sold} sold · {stats.active} active · ${((stats.total || 0) / 100).toFixed(2)} total</div>}
             </div>
+            {stats && accountSection === 'overview' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Sales</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.sales || 0}</div>
+                </div>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Active</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.active || 0}</div>
+                </div>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Revenue</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>${((stats.revenue || 0) / 100).toFixed(0)}</div>
+                </div>
+                <div style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid #eee' }}>
+                  <div style={{ fontSize: 11, color: '#888' }}>Offers</div>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{stats.pendingOffers || 0}</div>
+                </div>
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
               {['overview', 'bids', 'offers', 'messages', 'favorites'].map(s => (
                 <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}</div>
