@@ -1,5 +1,9 @@
+import { usePublicConfig } from './lib.jsx'
+
 export function SiteFooter({ onGo }) {
   const go = (path) => (e) => { e.preventDefault(); onGo(path) }
+  const cfg = usePublicConfig()
+  const cardMode = !!(cfg && cfg.stripe_enabled)
   const link = (href, label) => (
     <a href={href} onClick={go(href)}>{label}</a>
   )
@@ -37,7 +41,7 @@ export function SiteFooter({ onGo }) {
             {link('/privacy', 'Privacy')}
           </div>
         </div>
-        <div className="footer-note">Lot-ly is a secondhand marketplace. Checkout today records orders on a ledger; card payments are not charged yet.</div>
+        <div className="footer-note">Lot-ly is a secondhand marketplace. {cardMode ? 'Card payments are processed securely by Stripe.' : 'Checkout today records orders on a ledger; card payments are not charged yet.'}</div>
       </footer>
     </div>
   )

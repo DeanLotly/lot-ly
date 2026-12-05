@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { INFO_ROUTES, isInfoRoute, PAGE_META } from './page-meta.js'
-import { apiFetch, authHeaders } from './lib.jsx'
+import { apiFetch, authHeaders, usePublicConfig } from './lib.jsx'
 import { ContactSupportForm } from './SupportInbox.jsx'
 import {
   HELP_ARTICLES, HELP_CATEGORIES, articlesInCategory, helpArticle, helpArticlePath,
-  helpCategory, helpCategoryPath, parseHelpPath, searchHelp,
+  helpBody, helpCategory, helpCategoryPath, parseHelpPath, searchHelp,
 } from '../../shared/help.js'
 
 export { INFO_ROUTES, isInfoRoute, PAGE_META }
@@ -49,7 +49,9 @@ export function HelpPages({ page, path, onGo, user }) {
 
 function HelpSearch({ go, autoFocus }) {
   const [q, setQ] = useState('')
-  const results = useMemo(() => searchHelp(q), [q])
+  const cfg = usePublicConfig()
+  const cardMode = !!(cfg && cfg.stripe_enabled)
+  const results = useMemo(() => searchHelp(q, { cardPayments: cardMode }), [q, cardMode])
   return (
     <div>
       <label style={{ fontSize: 13, fontWeight: 600 }}>Search help
@@ -150,6 +152,8 @@ function Helpful({ slug }) {
 function HelpArticle({ article, alias, go, onGo, user }) {
   const cat = helpCategory(article.category)
   const related = HELP_ARTICLES.filter((a) => a.category === article.category && a.slug !== article.slug)
+  const cfg = usePublicConfig()
+  const cardMode = !!(cfg && cfg.stripe_enabled)
   useEffect(() => { window.scrollTo(0, 0) }, [article.slug])
   return (
     <article style={wrap}>
@@ -162,7 +166,7 @@ function HelpArticle({ article, alias, go, onGo, user }) {
       </div>
       <h1 style={h1}>{article.title}</h1>
       <p style={{ ...p, color: '#555' }}>{article.description}</p>
-      <Blocks blocks={article.body} go={go} />
+      <Blocks blocks={helpBody(article, cardMode)} go={go} />
       {related.length ? (
         <>
           <h2 style={h2}>Related</h2>
@@ -182,12 +186,14 @@ function HelpArticle({ article, alias, go, onGo, user }) {
 }
 
 function Terms({ go }) {
+  const cfg = usePublicConfig()
+  const cardMode = !!(cfg && cfg.stripe_enabled)
   return (
     <article style={wrap}>
       <h1 style={h1}>Terms of use</h1>
       <div style={draft}><b>DRAFT — for Levi to review.</b> This page is a placeholder so the site can link to terms. It is not a finished legal agreement and is not legal advice. Do not treat it as binding until it has been reviewed and replaced.</div>
       <p style={p}>Lot-ly is a secondhand marketplace where people list, buy, and sell goods. By using the site you agree to use it honestly, not to list prohibited or counterfeit items, and not to harass other people.</p>
-      <p style={p}>Listings, offers, orders, messages, claims and reviews are provided as the product currently works, including Buyer Protection as described on this site. Checkout records an order on a ledger; card payments and withdrawals are not offered yet.</p>
+      <p style={p}>Listings, offers, orders, messages, claims and reviews are provided as the product currently works, including Buyer Protection as described on this site. {cardMode ? 'Card payments are processed by Stripe, and seller payouts are sent through Stripe Connect.' : 'Checkout records an order on a ledger; card payments and withdrawals are not offered yet.'}</p>
       <p style={p}>Demo listings are samples and are not for sale. Lot-ly may hide, relabel, or remove content, and may change features as the product develops.</p>
       <p style={muted}>Last updated as a draft on 4 December 2026. Please replace this text with reviewed terms before presenting it as official. <a href="/help" onClick={go('/help')} style={{ color: '#555' }}>Help</a></p>
     </article>

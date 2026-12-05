@@ -46,6 +46,27 @@ export async function apiJson(path, opts) {
   const res = await apiFetch(path, opts)
   try { return await res.json() } catch { return { error: 'Bad response' } }
 }
+// Public flags from /api/config (stripe_enabled, usps_enabled, ...). Cached for the page and for the tab (sessionStorage)
+// so copy that depends on a flag does not flip after first paint for returning visitors.
+let publicConfigPromise = null
+export function fetchPublicConfig() {
+  if (!publicConfigPromise) {
+    publicConfigPromise = apiFetch('/api/config').then(r => r.json()).then(c => {
+      try { sessionStorage.setItem('lotly_cfg', JSON.stringify(c)) } catch { /* private mode */ }
+      return c
+    }).catch(() => { publicConfigPromise = null; return {} })
+  }
+  return publicConfigPromise
+}
+export function usePublicConfig() {
+  const [cfg, setCfg] = useState(() => { try { return JSON.parse(sessionStorage.getItem('lotly_cfg') || 'null') } catch { return null } })
+  useEffect(() => {
+    let on = true
+    fetchPublicConfig().then(c => { if (on) setCfg(prev => (prev && JSON.stringify(prev) === JSON.stringify(c)) ? prev : c) })
+    return () => { on = false }
+  }, [])
+  return cfg
+}
 export function navItemActive(item, routeName) {
   if (item === 'Home') return routeName === 'home' || routeName === 'search' || routeName === 'category'
   if (item === 'Following') return routeName === 'following'
@@ -476,6 +497,7 @@ export function parsePath(pathname, search) {
   if (path === '/reset-password') return { name: 'reset-password', token: new URLSearchParams(search || '').get('token') || '' }
   if (path === '/verify-email') return { name: 'verify-email', token: new URLSearchParams(search || '').get('token') || '' }
   if (path === '/unsubscribe') { const q = new URLSearchParams(search || ''); return { name: 'unsubscribe', u: q.get('u') || '', t: q.get('t') || 'all', s: q.get('s') || '' } }
+  if (path === '/payouts/return' || path === '/payouts/refresh') return { name: 'payouts', kind: path.split('/')[2] }
   if (path === '/terms' || path === '/privacy') return { name: path.slice(1) }
   const help = parseHelpPath(path)
   if (help) return help
