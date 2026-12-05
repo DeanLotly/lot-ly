@@ -122,7 +122,11 @@ export const publicizeLot = (lot, viewerId) => {
   } else {
     out.reserve_met = null;
   }
-  if (!isSeller) delete out.reserve_price;
+  if (!isSeller) {
+    delete out.reserve_price;
+    delete out.auto_relist_max;
+    delete out.auto_relist_count;
+  }
   const leader = out.leading_bidder_id || null;
   delete out.leading_bidder_id;
   if (isAuction && viewerId && viewerId !== out.seller_id && (out.my_max || out.my_bid || leader === viewerId)) {
