@@ -229,6 +229,16 @@ function memoryAuction() {
             lot.auction_rev = rev + 1
             return { meta: { changes: 1 } }
           }
+          if (/RAISE\(ABORT/.test(s)) {
+            const [id, expectRev, currentBid, leader, ends] = args
+            const lot = lots.get(id)
+            if (lot && Number(lot.auction_rev) === Number(expectRev) && lot.current_bid === currentBid && lot.leading_bidder_id === leader && lot.ends_at === ends) {
+              return { row: 1, meta: { changes: 0 } }
+            }
+            const e = new Error('bid conflict')
+            e.message = 'bid conflict'
+            throw e
+          }
           throw new Error('unexpected sql ' + s)
         })
       },
@@ -247,8 +257,6 @@ function memoryAuction() {
         try {
           const out = []
           for (const st of stmts) out.push(await st.run())
-          const last = out[out.length - 1]
-          if (last && last.meta && last.meta.changes === 0) restore()
           batchLog.push(out)
           return out
         } catch (e) {

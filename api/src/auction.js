@@ -239,6 +239,7 @@ export const placeProxyBid = async (env, { lot, bidderId, maxAmount, now, notify
       ).bind(bidId, lotId, settled.leaderId, settled.currentBid, now, kind));
     }
     const rev = Number(fresh.auction_rev) || 0;
+    const updateIndex = stmts.length;
     stmts.push(env.DB.prepare(
       `UPDATE lots SET current_bid = ?, leading_bidder_id = ?, ends_at = ?, extension_seconds = ?,
         original_ends_at = COALESCE(original_ends_at, ?), auction_rev = auction_rev + 1
@@ -249,6 +250,12 @@ export const placeProxyBid = async (env, { lot, bidderId, maxAmount, now, notify
       originalEnds,
       lotId, now, rev, previousPrice, fresh.ends_at
     ));
+    // D1 batch commits a 0-change UPDATE. Abort so the max/bid writes roll back.
+    stmts.push(env.DB.prepare(
+      `SELECT CASE WHEN EXISTS (
+         SELECT 1 FROM lots WHERE id = ? AND COALESCE(auction_rev, 0) = ? AND current_bid = ? AND leading_bidder_id = ? AND ends_at = ?
+       ) THEN 1 ELSE RAISE(ABORT, 'bid conflict') END`
+    ).bind(lotId, rev + 1, settled.currentBid, settled.leaderId, newEnds));
 
     let results;
     try {
@@ -257,7 +264,7 @@ export const placeProxyBid = async (env, { lot, bidderId, maxAmount, now, notify
       lastError = e && e.message ? e.message : "Could not place bid";
       continue;
     }
-    const lotUpdate = results && results[results.length - 1];
+    const lotUpdate = results && results[updateIndex];
     const changed = lotUpdate && lotUpdate.meta && lotUpdate.meta.changes;
     if (!changed) {
       lastError = "Bid conflict";
@@ -315,6 +322,14 @@ export const notifyAuctionBidEffects = async (env, now, rec, notifyFn) => {
       body: `You're the high bidder on ${title} at ${price}.`,
       link, entityType: "lot", entityId: lot.id,
       eventKey: `auction_winning:${lot.id}:${rec.bidderId}:${now}`,
+    });
+  } else if (rec.bidderId) {
+    await notifyFn(env, now, {
+      userId: rec.bidderId, actorId: rec.outbidId || null, type: "auction_outbid",
+      title: "You've been outbid",
+      body: `You're not the high bidder on ${title}. The current bid is ${price}.`,
+      link, entityType: "lot", entityId: lot.id,
+      eventKey: `auction_outbid:${lot.id}:${rec.bidderId}:${now}`,
     });
   }
 };
