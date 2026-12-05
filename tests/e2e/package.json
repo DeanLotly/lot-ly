@@ -5,7 +5,8 @@
   "scripts": {
     "seo": "node seo.mjs",
     "mobile": "node mobile.mjs",
-    "test": "node seo.mjs && node mobile.mjs"
+    "test": "node seo.mjs && node mobile.mjs",
+    "email-pages": "node email-pages.mjs"
   },
   "dependencies": {
     "playwright-core": "^1.49.0"

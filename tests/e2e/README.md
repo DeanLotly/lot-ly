@@ -29,6 +29,9 @@ No passwords, API tokens, or Cloudflare credentials belong here. To capture sign
 # robots.txt, sitemap.xml, canonical tags, meta, help pages
 npm run seo
 
+# reset-password / verify-email / unsubscribe pages and the forgot-password modal (no accounts created, no email sent)
+npm run email-pages
+
 # 375×812 and 414×896 screenshots + overflow / tap-target audit
 npm run mobile
 
