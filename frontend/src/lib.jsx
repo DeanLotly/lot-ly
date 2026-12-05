@@ -2045,7 +2045,7 @@ export function StatTile({ label, value, sub, onClick, accent }) {
     <div onClick={onClick} style={{ background: '#fff', borderRadius: 10, padding: 12, border: '1px solid ' + (accent || '#eee'), cursor: onClick ? 'pointer' : 'default' }}>
       <div style={{ fontSize: 11, color: '#6b6b6b' }}>{label}</div>
       <div style={{ fontSize: 20, fontWeight: 700 }}>{value}</div>
-      {sub ? <div style={{ fontSize: 11, color: '#999', marginTop: 2 }}>{sub}</div> : null}
+      {sub ? <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 2 }}>{sub}</div> : null}
     </div>
   )
 }

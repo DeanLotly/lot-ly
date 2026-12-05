@@ -2024,10 +2024,10 @@ export function SalesChart({ daily }) {
             </g>
           )
         })}
-        <text x="0" y={H + 11} fontSize="8" fill="#aaa">{daily[0].date.slice(5)}</text>
-        <text x={W} y={H + 11} fontSize="8" fill="#aaa" textAnchor="end">{daily[daily.length - 1].date.slice(5)} (UTC)</text>
+        <text x="0" y={H + 11} fontSize="8" fill="#6b6b6b">{daily[0].date.slice(5)}</text>
+        <text x={W} y={H + 11} fontSize="8" fill="#6b6b6b" textAnchor="end">{daily[daily.length - 1].date.slice(5)} (UTC)</text>
       </svg>
-      {total === 0 && <div style={{ fontSize: 12, color: '#999', textAlign: 'center', marginTop: 4 }}>No sales in the last 30 days yet</div>}
+      {total === 0 && <div style={{ fontSize: 12, color: '#6b6b6b', textAlign: 'center', marginTop: 4 }}>No sales in the last 30 days yet</div>}
     </div>
   )
 }
@@ -2260,7 +2260,7 @@ export function SalesBreakdown({ reloadKey }) {
             </thead>
             <tbody>
               {rows.map(r => (
-                <tr key={r.key} data-source={r.key} style={{ borderTop: '1px solid #f3f3f3', color: r.count ? '#2A1C12' : '#8a7a6a' }}>
+                <tr key={r.key} data-source={r.key} style={{ borderTop: '1px solid #f3f3f3', color: r.count ? '#2A1C12' : '#6b5d50' }}>
                   <th scope="row" style={{ textAlign: 'left', fontWeight: 500, padding: '7px 0' }}>
                     {r.label}
                     <div aria-hidden="true" style={{ height: 4, borderRadius: 2, background: '#f3ece3', marginTop: 4, maxWidth: 180 }}><div style={{ height: 4, borderRadius: 2, background: '#1C4A32', width: (r.total ? Math.max(4, Math.round((r.total / maxTotal) * 100)) : 0) + '%' }} /></div>
@@ -2278,7 +2278,7 @@ export function SalesBreakdown({ reloadKey }) {
               </tr>
             </tfoot>
           </table>
-          {data.count === 0 ? <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 6 }}>No sales in the last {rangeLabel} yet.</div> : <div style={{ fontSize: 11, color: '#8a7a6a', marginTop: 6 }}>Item prices, before fees. Refunded orders are left out.</div>}
+          {data.count === 0 ? <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 6 }}>No sales in the last {rangeLabel} yet.</div> : <div style={{ fontSize: 11, color: '#6b5d50', marginTop: 6 }}>Item prices, before fees. Refunded orders are left out.</div>}
         </div>
       ) : null}
     </section>
@@ -2291,6 +2291,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
   const link = { padding: '10px 14px', background: '#fff', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
   return (
     <div style={{ marginBottom: 16 }}>
+      <h1 className="sr-only">Seller dashboard</h1>
       {(stats.to_ship > 0 || stats.pendingOffers > 0 || stats.claims_to_respond > 0) && (
         <div style={{ background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 12, padding: 12, marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Needs your attention</div>
@@ -2334,7 +2335,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
       )}
       <div style={{ background: '#fff', borderRadius: 12, padding: 14, border: '1px solid #eee', marginBottom: 12 }}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Top listings</div>
-        {(stats.top_listings || []).length === 0 && <div style={{ fontSize: 13, color: '#999' }}>List something to see how it performs.</div>}
+        {(stats.top_listings || []).length === 0 && <div style={{ fontSize: 13, color: '#6b6b6b' }}>List something to see how it performs.</div>}
         {(stats.top_listings || []).map(t => (
           <div key={t.id} onClick={() => onOpenLot(t.id)} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3', cursor: 'pointer' }}>
             <img src={lotThumb(t.image_keys)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
@@ -2344,7 +2345,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 13, fontWeight: 600 }}>{money(t.sold_amount != null ? t.sold_amount : t.price)}</div>
-              <div style={{ fontSize: 11, color: t.status === 'sold' ? '#2a7' : '#6b6b6b', textTransform: 'capitalize' }}>{t.status}</div>
+              <div style={{ fontSize: 11, color: t.status === 'sold' ? '#1C7A50' : '#6b6b6b', textTransform: 'capitalize' }}>{t.status}</div>
             </div>
           </div>
         ))}
