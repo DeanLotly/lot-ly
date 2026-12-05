@@ -10,7 +10,7 @@
   3. `orders.payout_status` -> `paid`
   A repeated or raced confirm matches nothing in step 1, so steps 2-3 do nothing: no double credit.
 - No backfill was needed: no seller had been credited before this change (the `balance` column did not exist in production until migration 0001, and there were no orders).
-- Not implemented yet: withdrawals/real payouts, refunds, and releasing/refunding funds when a buyer-protection claim is open. A claim flow should block or reverse the `due -> paid` step.
+- Not implemented yet: withdrawals/real payouts, and relisting an item after a refund (the lot stays `sold`).
 
 ## /api/stats (seller dashboard)
 All derived from `orders` (seller side) plus `lots`/`offers`:
@@ -23,3 +23,23 @@ All derived from `orders` (seller side) plus `lots`/`offers`:
 - `daily`: 30 UTC day buckets (oldest first, zero-filled) of order count and revenue.
 - `top_listings`: top 5 by views + 5x offers + 5x bids (+100 if sold).
 - Legacy keys `sold` and `total` are kept (`= sales`, `= revenue`).
+
+## Buyer Protection claims (migration 0005)
+The buyer-paid fee ("Buyer Protection fee", 5% + $0.70) is shown on listings. The seller is only paid after the buyer confirms receipt (or auto-confirm), and a claim holds that payout.
+
+**Opening a claim** (`POST /api/claims`, buyer only): order must be `shipped`, or `delivered` less than 2 days ago (`CLAIM_WINDOW`). Rejected for `pending`, `confirmed` and `refunded` orders. Reasons: `not_received`, `not_as_described`, `damaged`, `counterfeit`, `other`; description (>= 5 chars) required; up to 5 photo URLs (http/https). One active claim per order (partial unique index), max 3 claims per order. Accepts `order_id` (or `lot_id` for the first UI).
+
+**Claim states**: `open` -> seller `refund` (-> `resolved_refund`), `offer_return` (-> `return_offered`) or `dispute` (-> `disputed`); buyer `accept_return` (-> `return_accepted`), `withdraw` (-> `withdrawn`); either side `escalate` (-> `escalated`); admin `resolve` an `escalated` claim with outcome `refund` or `release`. The seller can still `refund` at any active state, including `escalated`. Active states: open, return_offered, return_accepted, disputed, escalated. Everything goes through `POST /api/claims/:id/action` (`{action, note}`) or `/resolve` (`{outcome, note}`); `GET /api/claims/:id` returns the allowed `actions` for the viewer. Messages: `POST /api/claims/:id/messages` (participants, and admins, while active). System events are recorded in the same thread.
+
+**Money**
+- While a claim is active: `confirm` returns 409, and the confirm / auto-confirm / release SQL itself has `NOT EXISTS (active claim)`, so a claim opened concurrently with a confirm can't be bypassed (tested: exactly one wins).
+- **Refund** (`refundBuyer`, seller `refund` or admin `refund`): one D1 batch: order `shipped|delivered -> refunded` with `payout_status 'pending' -> 'refund_due'`; buyer `balance += orders.total` (item + fee) only if `refund_due`; `payout_status -> 'refunded'`. The seller is never credited. Replays and parallel requests match nothing in step 1 (tested with 4 parallel refunds: credited once).
+- **Release to seller** (admin `release`): same pattern as confirm (`pending -> due -> paid`), order becomes `confirmed`. Credits the seller once; `delivered_at` is back-filled if the order hadn't been marked delivered.
+- If the order can't be moved (already confirmed/refunded), the claim status change is rolled back to its previous state and 409 is returned.
+- Claims can't be opened after confirm, after refund, or after the window; withdrawing a claim un-blocks confirm.
+
+**Auto-confirm** (`autoConfirmDue`, lazy): on any request to `/api/orders*`, `/api/claims*`, `/api/stats`, `/api/admin*`, delivered orders older than 2 days (`delivered_at + 2d <= now`) with no active claim are confirmed and the seller credited (max 25 per request). There is no cron trigger; if you need it to run while nobody is using the API, add a Worker cron that calls the same function.
+
+**Admin**: a user with `users.is_admin = 1`, or whose id is listed in the `ADMIN_USER_IDS` env var (comma separated). Grant with e.g. `wrangler d1 execute lot-ly-db --remote --command "UPDATE users SET is_admin = 1 WHERE email = '...'"`. `GET /api/admin/claims?status=escalated` is the review queue; `/api/me` returns `is_admin`, and admins get an "admin" tab in Account. No admin exists by default.
+
+**Stats**: refunded orders are excluded from `sales`, `revenue`, pending/completed payouts and the chart; `refunded`, `claims_to_respond` (open claims against the seller) and `claims_active` were added.

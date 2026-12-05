@@ -24,12 +24,57 @@ export default {
     const ORDER_SELECT = `
       SELECT o.*, l.title, l.image_keys, l.brand, l.condition,
         bu.name AS buyer_name, bu.username AS buyer_username,
-        su.name AS seller_name, su.username AS seller_username
+        su.name AS seller_name, su.username AS seller_username,
+        (SELECT c.id FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_id,
+        (SELECT c.status FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_status,
+        (SELECT COUNT(*) FROM claims c WHERE c.order_id = o.id) AS claim_count
       FROM orders o
       JOIN lots l ON l.id = o.lot_id
       LEFT JOIN users bu ON bu.id = o.buyer_id
       LEFT JOIN users su ON su.id = o.seller_id`;
-    const withRole = (o, userId) => ({ ...o, role: o.seller_id === userId ? "seller" : "buyer" });
+    const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
+    const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
+    const CLAIM_REASONS = ["not_received", "not_as_described", "damaged", "counterfeit", "other"];
+    const withRole = (o, userId) => {
+      const role = o.seller_id === userId ? "seller" : "buyer";
+      const deadline = o.delivered_at ? o.delivered_at + CLAIM_WINDOW : null;
+      const claimActive = ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(o.claim_status);
+      const windowOpen = o.status === "shipped" || (o.status === "delivered" && now < deadline);
+      return { ...o, role, claim_deadline: o.status === "delivered" ? deadline : null, claim_active: claimActive,
+        can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3 };
+    };
+    const isAdmin = async (userId) => {
+      if ((env.ADMIN_USER_IDS || "").split(",").map((x) => x.trim()).filter(Boolean).includes(userId)) return true;
+      const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
+      return !!(u && u.is_admin);
+    };
+    // Release held funds to the seller exactly once (transactional batch). Used by buyer confirm, auto-confirm and admin "release".
+    // guardSql is an extra condition on the order row for the first statement.
+    const releaseToSeller = async (order, extraSets, extraBinds, guardSql) => {
+      const batch = await env.DB.batch([
+        env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
+        env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind(order.amount, order.seller_id, order.id),
+        env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
+      ]);
+      return batch[0].meta.changes > 0;
+    };
+    // Refund the buyer's full total exactly once; the seller is never credited.
+    const refundBuyer = async (order) => {
+      const batch = await env.DB.batch([
+        env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_due' WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending'").bind(now, now, order.id),
+        env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_due'").bind(order.total, order.buyer_id, order.id),
+        env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_due'").bind(order.id),
+      ]);
+      return batch[0].meta.changes > 0;
+    };
+    // Lazily auto-confirm delivered orders whose claim window has passed with no active claim.
+    const autoConfirmDue = async () => {
+      const { results } = await env.DB.prepare(`SELECT id, seller_id, amount FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
+      for (const o of results) {
+        await releaseToSeller(o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
+      }
+    };
+    if (/^\/api\/(orders|claims|stats|admin)/.test(path)) await autoConfirmDue();
     await env.DB.prepare(`UPDATE lots SET status = 'ended' WHERE status = 'active' AND ends_at < ?`).bind(now).run();
     if (path === "/api/register" && request.method === "POST") {
       try {
@@ -55,7 +100,7 @@ export default {
         if (!user) return json({ error: "Invalid email or password" }, 401);
         const token = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").bind(token, user.id, now + 86400 * 30).run();
-        return json({ token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance } });
+        return json({ token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin } });
       } catch (e) {
         return json({ error: e.message }, 400);
       }
@@ -65,7 +110,7 @@ export default {
       if (!token) return json({ error: "No token" }, 401);
       const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
       if (!session) return json({ error: "Invalid session" }, 401);
-      const user = await env.DB.prepare("SELECT id, email, name, balance FROM users WHERE id = ?").bind(session.user_id).first();
+      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin FROM users WHERE id = ?").bind(session.user_id).first();
       return json({ user });
     }
     if (path === "/api/lots" && request.method === "GET") {
@@ -301,6 +346,181 @@ export default {
         }
       }
     }
+    {
+      // ---- Buyer protection claims ----
+      const claimActions = (c, role) => {
+        const a = [];
+        const st = c.status;
+        if (role === "buyer") {
+          if (["open", "return_offered", "return_accepted", "disputed"].includes(st)) a.push("withdraw", "escalate");
+          if (st === "return_offered") a.push("accept_return");
+        } else if (role === "seller") {
+          if (["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(st)) a.push("refund");
+          if (["open", "disputed"].includes(st)) a.push("offer_return");
+          if (["open", "return_offered"].includes(st)) a.push("dispute");
+          if (["open", "return_offered", "return_accepted", "disputed"].includes(st)) a.push("escalate");
+        } else if (role === "admin" && st === "escalated") a.push("resolve");
+        return a;
+      };
+      const CLAIM_SELECT = `
+        SELECT c.*, l.title AS lot_title, l.image_keys AS lot_image_keys,
+          o.status AS order_status, o.amount AS order_amount, o.fee AS order_fee, o.total AS order_total, o.delivered_at AS order_delivered_at,
+          bu.name AS buyer_name, su.name AS seller_name
+        FROM claims c
+        JOIN orders o ON o.id = c.order_id
+        JOIN lots l ON l.id = c.lot_id
+        LEFT JOIN users bu ON bu.id = c.buyer_id
+        LEFT JOIN users su ON su.id = c.seller_id`;
+      const shapeClaim = (c, role) => ({
+        ...c, photo_urls: (() => { try { return JSON.parse(c.photo_urls || "[]"); } catch { return []; } })(),
+        role, actions: claimActions(c, role),
+        needs_action: (role === "seller" && c.status === "open") || (role === "buyer" && c.status === "return_offered") || (role === "admin" && c.status === "escalated"),
+      });
+      const addClaimMsg = (claimId, userId, role, kind, body) =>
+        env.DB.prepare("INSERT INTO claim_messages (id, claim_id, user_id, role, kind, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), claimId, userId, role, kind, body.slice(0, 2000), now);
+      const roleIn = async (c, userId) => (c.seller_id === userId ? "seller" : c.buyer_id === userId ? "buyer" : (await isAdmin(userId)) ? "admin" : null);
+
+      if (path === "/api/admin/claims" && request.method === "GET") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        if (!(await isAdmin(userId))) return json({ error: "Admins only" }, 403);
+        const st = url.searchParams.get("status") || "escalated";
+        const { results } = await env.DB.prepare(`${CLAIM_SELECT} WHERE c.status = ? ORDER BY c.escalated_at ASC, c.created_at ASC LIMIT 100`).bind(st).all();
+        return json({ claims: results.map((c) => shapeClaim(c, "admin")) });
+      }
+
+      const cm = path.match(/^\/api\/claims(?:\/([^/]+)(?:\/(messages|action|resolve))?)?$/);
+      if (cm) {
+        try {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          const [, claimId, sub] = cm;
+
+          // list / create
+          if (!claimId) {
+            if (request.method === "GET") {
+              const { results } = await env.DB.prepare(`${CLAIM_SELECT} WHERE c.buyer_id = ? OR c.seller_id = ? ORDER BY c.updated_at DESC LIMIT 100`).bind(userId, userId).all();
+              return json({ claims: results.map((c) => shapeClaim(c, c.seller_id === userId ? "seller" : "buyer")) });
+            }
+            if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+            const body = await request.json();
+            let order = null;
+            if (body.order_id) order = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(body.order_id).first();
+            else if (body.lot_id) order = await env.DB.prepare("SELECT * FROM orders WHERE lot_id = ?").bind(body.lot_id).first();
+            if (!order) return json({ error: "Order not found" }, 404);
+            if (order.buyer_id !== userId) return json({ error: "Only the buyer can open a claim" }, 403);
+            const reason = body.reason;
+            if (!CLAIM_REASONS.includes(reason)) return json({ error: "Choose a valid reason: " + CLAIM_REASONS.join(", ") }, 400);
+            const description = typeof body.description === "string" ? body.description.trim().slice(0, 2000) : "";
+            if (description.length < 5) return json({ error: "Please describe the problem (at least 5 characters)" }, 400);
+            let photos = Array.isArray(body.photo_urls) ? body.photo_urls : [];
+            photos = photos.filter((u) => typeof u === "string" && /^https?:\/\//.test(u.trim()) && u.length <= 500).map((u) => u.trim()).slice(0, 5);
+            if (order.status === "confirmed") return json({ error: "This order is already confirmed, so a claim can't be opened" }, 409);
+            if (order.status === "refunded") return json({ error: "This order was already refunded" }, 409);
+            if (order.status === "pending") return json({ error: "The order hasn't shipped yet" }, 409);
+            if (order.status === "delivered" && now >= order.delivered_at + CLAIM_WINDOW) return json({ error: "The 2-day claim window after delivery has closed" }, 409);
+            const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM claims WHERE order_id = ?").bind(order.id).first();
+            if (count.n >= 3) return json({ error: "Too many claims were opened on this order" }, 409);
+            const id = crypto.randomUUID();
+            let ins;
+            try {
+              ins = await env.DB.prepare(`INSERT INTO claims (id, order_id, lot_id, buyer_id, seller_id, reason, description, photo_urls, status, created_at, updated_at)
+                SELECT ?, o.id, o.lot_id, o.buyer_id, o.seller_id, ?, ?, ?, 'open', ?, ? FROM orders o WHERE o.id = ? AND o.status IN ('shipped', 'delivered') AND o.buyer_id = ?`)
+                .bind(id, reason, description, JSON.stringify(photos), now, now, order.id, userId).run();
+            } catch (e) {
+              if (String(e.message).includes("UNIQUE")) return json({ error: "A claim is already open on this order" }, 409);
+              throw e;
+            }
+            if (!ins.meta.changes) return json({ error: "Order changed, refresh and try again" }, 409);
+            await env.DB.batch([
+              addClaimMsg(id, userId, "system", "event", `Claim opened: ${reason.replace(/_/g, " ")}. Payout is on hold until it's resolved.`),
+              addClaimMsg(id, userId, "buyer", "message", description),
+            ]);
+            const c = await env.DB.prepare(`${CLAIM_SELECT} WHERE c.id = ?`).bind(id).first();
+            return json({ claim: shapeClaim(c, "buyer") }, 201);
+          }
+
+          const claim = await env.DB.prepare(`${CLAIM_SELECT} WHERE c.id = ?`).bind(claimId).first();
+          if (!claim) return json({ error: "Claim not found" }, 404);
+          const role = await roleIn(claim, userId);
+          if (!role) return json({ error: "Not your claim" }, 403);
+          const isActive = ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(claim.status);
+
+          if (!sub) {
+            if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+            const { results } = await env.DB.prepare("SELECT id, user_id, role, kind, body, created_at FROM claim_messages WHERE claim_id = ? ORDER BY created_at ASC, rowid ASC LIMIT 500").bind(claimId).all();
+            return json({ claim: shapeClaim(claim, role), messages: results.map((m) => ({ ...m, mine: m.user_id === userId && m.role !== "system" })) });
+          }
+          if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+          if (sub === "messages") {
+            if (!isActive) return json({ error: "This claim is closed" }, 409);
+            const body = await request.json();
+            const text = typeof body.body === "string" ? body.body.trim().slice(0, 2000) : "";
+            if (!text) return json({ error: "Message can't be empty" }, 400);
+            await addClaimMsg(claimId, userId, role, "message", text).run();
+            await env.DB.prepare("UPDATE claims SET updated_at = ? WHERE id = ?").bind(now, claimId).run();
+            return json({ status: "sent" });
+          }
+
+          const body = await request.json().catch(() => ({}));
+          const note = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
+          const withNote = (t) => (note ? `${t} Note: ${note}` : t);
+          const orderRow = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(claim.order_id).first();
+          const setStatus = async (to, allowedFrom, text, extra = "") => {
+            const r = await env.DB.prepare(`UPDATE claims SET status = ?, updated_at = ?${extra} WHERE id = ? AND status IN (${allowedFrom.map(() => "?").join(",")})`).bind(to, now, ...(extra.includes("escalated_at") ? [now] : []), claimId, ...allowedFrom).run();
+            if (!r.meta.changes) return false;
+            await addClaimMsg(claimId, userId, "system", "event", withNote(text)).run();
+            return true;
+          };
+          const conflict = () => json({ error: "The claim was updated by someone else, refresh and try again" }, 409);
+          let ok;
+
+          if (sub === "action") {
+            const action = body.action;
+            if (!claimActions(claim, role).includes(action)) return json({ error: `You can't do "${action}" while the claim is ${claim.status}` }, role === "admin" ? 403 : 409);
+            if (action === "withdraw") ok = await setStatus("withdrawn", ["open", "return_offered", "return_accepted", "disputed"], "The buyer withdrew the claim. Payout is no longer on hold.", ", resolved_at = " + now);
+            else if (action === "accept_return") ok = await setStatus("return_accepted", ["return_offered"], "The buyer accepted the return offer. The seller can refund once the item is back.");
+            else if (action === "offer_return") ok = await setStatus("return_offered", ["open", "disputed"], "The seller offered a return: send the item back and you'll be refunded.");
+            else if (action === "dispute") ok = await setStatus("disputed", ["open", "return_offered"], "The seller disputed the claim.");
+            else if (action === "escalate") ok = await setStatus("escalated", ["open", "return_offered", "return_accepted", "disputed"], `${role === "buyer" ? "The buyer" : "The seller"} escalated the claim to Lot-ly review.`, ", escalated_at = ?");
+            else if (action === "refund") {
+              const closed = await env.DB.prepare(`UPDATE claims SET status = 'resolved_refund', resolution = 'refund', resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ? AND status IN ${ACTIVE_CLAIM}`).bind(userId, now, now, claimId).run();
+              if (!closed.meta.changes) return conflict();
+              const refunded = await refundBuyer(orderRow);
+              if (!refunded) {
+                // order is no longer refundable (e.g. already confirmed/refunded): don't leave a resolved claim claiming a refund
+                await env.DB.prepare("UPDATE claims SET status = ?, resolution = NULL, resolved_by = NULL, resolved_at = NULL WHERE id = ?").bind(claim.status, claimId).run();
+                return json({ error: "Order can no longer be refunded" }, 409);
+              }
+              await addClaimMsg(claimId, userId, "system", "event", withNote(`The seller accepted a full refund of $${(orderRow.total / 100).toFixed(2)}.`)).run();
+              ok = true;
+            }
+            if (!ok) return conflict();
+          } else if (sub === "resolve") {
+            if (role !== "admin") return json({ error: "Admins only" }, 403);
+            const outcome = body.outcome;
+            if (outcome !== "refund" && outcome !== "release") return json({ error: 'outcome must be "refund" or "release"' }, 400);
+            if (claim.status !== "escalated") return json({ error: "Only escalated claims can be resolved by review" }, 409);
+            const closed = await env.DB.prepare(`UPDATE claims SET status = ?, resolution = ?, resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ? AND status = 'escalated'`).bind(outcome === "refund" ? "resolved_refund" : "resolved_release", outcome, userId, now, now, claimId).run();
+            if (!closed.meta.changes) return conflict();
+            const moved = outcome === "refund"
+              ? await refundBuyer(orderRow)
+              : await releaseToSeller(orderRow, ", delivered_at = COALESCE(delivered_at, ?)", [now], "");
+            if (!moved) {
+              await env.DB.prepare("UPDATE claims SET status = 'escalated', resolution = NULL, resolved_by = NULL, resolved_at = NULL WHERE id = ?").bind(claimId).run();
+              return json({ error: "Order can no longer be moved (already confirmed or refunded)" }, 409);
+            }
+            await addClaimMsg(claimId, userId, "system", "event", withNote(outcome === "refund" ? `Lot-ly review: refund issued to the buyer ($${(orderRow.total / 100).toFixed(2)}).` : "Lot-ly review: funds released to the seller.")).run();
+          } else return json({ error: "Not found" }, 404);
+
+          const fresh = await env.DB.prepare(`${CLAIM_SELECT} WHERE c.id = ?`).bind(claimId).first();
+          return json({ claim: shapeClaim(fresh, role) });
+        } catch (e) {
+          return json({ error: e.message }, 400);
+        }
+      }
+    }
     if (path === "/api/orders" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ orders: [] });
@@ -342,15 +562,10 @@ export default {
           } else {
             if (!isBuyer) return json({ error: "Only the buyer can confirm receipt" }, 403);
             if (order.status !== "delivered") return json({ error: `Cannot confirm an order that is ${order.status}` }, 409);
-            // Release the held funds to the seller exactly once. The batch runs as one transaction:
-            // 1) flip delivered -> confirmed and mark the payout due, 2) credit the seller only if the payout is due,
-            // 3) mark the payout paid. A repeated/raced confirm matches nothing in step 1, so steps 2-3 are no-ops.
-            const batch = await env.DB.batch([
-              env.DB.prepare("UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due' WHERE id = ? AND status = 'delivered'").bind(now, now, order.id),
-              env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind(order.amount, order.seller_id, order.id),
-              env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
-            ]);
-            result = batch[0];
+            if (["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(order.claim_status)) return json({ error: "A buyer protection claim is open on this order. Resolve or withdraw it before confirming." }, 409);
+            // Release the held funds to the seller exactly once (atomic; blocked by an active claim even if one is opened concurrently).
+            const ok = await releaseToSeller(order, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
+            result = { meta: { changes: ok ? 1 : 0 } };
           }
           if (!result.meta.changes) return json({ error: "Order was updated by someone else, refresh and try again" }, 409);
           const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
@@ -365,12 +580,13 @@ export default {
       if (!userId) return json({ error: "Sign in" }, 401);
       const day = 86400;
       const since = now - 29 * day;
-      const [ord, lotsAgg, offerAgg, daily, top, user] = await Promise.all([
-        env.DB.prepare(`SELECT COUNT(*) AS sales,
-            COALESCE(SUM(amount), 0) AS revenue,
+      const [ord, lotsAgg, offerAgg, daily, top, user, claimAgg] = await Promise.all([
+        env.DB.prepare(`SELECT SUM(CASE WHEN status != 'refunded' THEN 1 ELSE 0 END) AS sales,
+            COALESCE(SUM(CASE WHEN status != 'refunded' THEN amount END), 0) AS revenue,
             COALESCE(SUM(CASE WHEN status = 'confirmed' THEN amount END), 0) AS payout_completed,
-            COALESCE(SUM(CASE WHEN status != 'confirmed' THEN amount END), 0) AS payout_pending,
-            COALESCE(SUM(fee), 0) AS buyer_fees,
+            COALESCE(SUM(CASE WHEN status IN ('pending', 'shipped', 'delivered') THEN amount END), 0) AS payout_pending,
+            COALESCE(SUM(CASE WHEN status != 'refunded' THEN fee END), 0) AS buyer_fees,
+            SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) AS refunded,
             SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS to_ship,
             SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) AS in_transit,
             SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS awaiting_confirmation,
@@ -383,15 +599,16 @@ export default {
             COALESCE(SUM(views), 0) AS views_total
           FROM lots WHERE seller_id = ?`).bind(userId).first(),
         env.DB.prepare("SELECT COUNT(*) AS n FROM offers o JOIN lots l ON l.id = o.lot_id WHERE l.seller_id = ? AND o.status = 'pending'").bind(userId).first(),
-        env.DB.prepare("SELECT strftime('%Y-%m-%d', created_at, 'unixepoch') AS d, COUNT(*) AS sales, SUM(amount) AS revenue FROM orders WHERE seller_id = ? AND created_at >= ? GROUP BY d").bind(userId, since).all(),
+        env.DB.prepare("SELECT strftime('%Y-%m-%d', created_at, 'unixepoch') AS d, COUNT(*) AS sales, SUM(amount) AS revenue FROM orders WHERE seller_id = ? AND status != 'refunded' AND created_at >= ? GROUP BY d").bind(userId, since).all(),
         env.DB.prepare(`SELECT l.id, l.title, l.image_keys, l.status, l.current_bid AS price, l.views,
             (SELECT COUNT(*) FROM bids b WHERE b.lot_id = l.id) AS bids,
             (SELECT COUNT(*) FROM offers o WHERE o.lot_id = l.id) AS offers,
-            (SELECT amount FROM orders o WHERE o.lot_id = l.id) AS sold_amount
+            (SELECT amount FROM orders o WHERE o.lot_id = l.id AND o.status != 'refunded') AS sold_amount
           FROM lots l WHERE l.seller_id = ?
           ORDER BY (l.views + 5 * (SELECT COUNT(*) FROM offers o WHERE o.lot_id = l.id) + 5 * (SELECT COUNT(*) FROM bids b WHERE b.lot_id = l.id) + CASE WHEN l.status = 'sold' THEN 100 ELSE 0 END) DESC, l.created_at DESC
           LIMIT 5`).bind(userId).all(),
         env.DB.prepare("SELECT balance FROM users WHERE id = ?").bind(userId).first(),
+        env.DB.prepare(`SELECT SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS to_respond, SUM(CASE WHEN status IN ${ACTIVE_CLAIM} THEN 1 ELSE 0 END) AS active FROM claims WHERE seller_id = ?`).bind(userId).first(),
       ]);
       // 30 daily buckets (UTC), oldest first, zero-filled
       const byDay = Object.fromEntries(daily.results.map((r) => [r.d, r]));
@@ -401,7 +618,8 @@ export default {
         series.push({ date: d, sales: byDay[d]?.sales || 0, revenue: byDay[d]?.revenue || 0 });
       }
       return json({
-        sales: ord.sales, revenue: ord.revenue,
+        sales: ord.sales || 0, revenue: ord.revenue, refunded: ord.refunded || 0,
+        claims_to_respond: claimAgg.to_respond || 0, claims_active: claimAgg.active || 0,
         payout_completed: ord.payout_completed, payout_pending: ord.payout_pending, buyer_fees: ord.buyer_fees,
         balance: user?.balance || 0,
         to_ship: ord.to_ship || 0, in_transit: ord.in_transit || 0, awaiting_confirmation: ord.awaiting_confirmation || 0, completed: ord.completed || 0,
@@ -410,7 +628,7 @@ export default {
         views_total: lotsAgg.views_total || 0,
         daily: series, top_listings: top.results,
         // legacy keys (previous /api/stats shape)
-        sold: ord.sales, total: ord.revenue,
+        sold: ord.sales || 0, total: ord.revenue,
       });
     }
     if (path === "/api/offers/respond" && request.method === "POST") {

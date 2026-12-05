@@ -70,10 +70,15 @@ function LotDetail({ lot, onClose, onBid, onOffer, onPurchase, onMessage, watche
             <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={lot.ends_at} /></div>
           </div>
           {lot.listing_type === 'fixed' && (
-            <div style={{ fontSize: 13, color: '#888', marginBottom: 12 }}>
-              Buyer pays: item + 5% fee + $0.70 · Prepaid shipping label included
+            <div style={{ fontSize: 13, color: '#666', marginBottom: 12, padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10 }}>
+              <div style={{ fontWeight: 700, color: '#1b6b45', marginBottom: 4 }}>🛡 Buyer Protection</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Item</span><span>{money(lot.current_bid)}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee (5% + $0.70)</span><span>{money(Math.round(lot.current_bid * 0.05) + 70)}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#111', borderTop: '1px solid #cfe9db', marginTop: 4, paddingTop: 4 }}><span>You pay</span><span>{money(lot.current_bid + Math.round(lot.current_bid * 0.05) + 70)}</span></div>
+              <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>Prepaid shipping label included. The seller is only paid once you confirm your item arrived. If it doesn't arrive, or isn't as described, open a claim within 2 days of delivery for a full refund.</div>
             </div>
           )}
+          {lot.listing_type !== 'fixed' && <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 10 }}>🛡 Buyer Protection applies to every order</div>}
           <div style={{ display: 'flex', gap: 10 }}>
             <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, padding: '16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />
             <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14, marginBottom: 10 }}>Message seller</button>
@@ -215,12 +220,14 @@ function fmtDate(ts) {
   return new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-function OrderCard({ order, onAction, onClaim }) {
+function OrderCard({ order, onAction, onClaim, onViewClaim }) {
   const [carrier, setCarrier] = useState('')
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState(false)
   const isSeller = order.role === 'seller'
-  const current = ORDER_STEPS.findIndex(s => s.key === order.status)
+  const refunded = order.status === 'refunded'
+  const current = refunded ? 2 : ORDER_STEPS.findIndex(s => s.key === order.status)
+  const steps = refunded ? [...ORDER_STEPS.slice(0, 3), { key: 'refunded', label: 'Refunded', at: 'refunded_at' }] : ORDER_STEPS
   const other = isSeller ? order.buyer_name || 'Buyer' : order.seller_name || 'Seller'
   const act = async (action, body) => {
     setBusy(true)
@@ -239,15 +246,15 @@ function OrderCard({ order, onAction, onClaim }) {
         {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : ''}
       </div>
       <div style={{ marginBottom: 12 }}>
-        {ORDER_STEPS.map((step, i) => {
-          const done = i <= current
+        {steps.map((step, i) => {
+          const done = i <= current || (refunded && i === 3) || (step.key === 'delivered' && !!order.delivered_at)
           return (
             <div key={step.key} style={{ display: 'flex', gap: 10, alignItems: 'stretch' }}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 16 }}>
                 <div style={{ width: 12, height: 12, borderRadius: '50%', marginTop: 3, background: done ? '#2a7' : '#fff', border: '2px solid ' + (done ? '#2a7' : '#ccc'), boxSizing: 'border-box' }} />
-                {i < ORDER_STEPS.length - 1 && <div style={{ flex: 1, width: 2, background: i < current ? '#2a7' : '#e5e5e5', minHeight: 14 }} />}
+                {i < steps.length - 1 && <div style={{ flex: 1, width: 2, background: i < current ? '#2a7' : '#e5e5e5', minHeight: 14 }} />}
               </div>
-              <div style={{ paddingBottom: 8, fontSize: 13, color: done ? '#111' : '#aaa', fontWeight: i === current ? 600 : 400 }}>
+              <div style={{ paddingBottom: 8, fontSize: 13, color: done ? '#111' : '#aaa', fontWeight: i === current || (refunded && i === 3) ? 600 : 400 }}>
                 {step.label}
                 {done && order[step.at] ? <span style={{ color: '#888', fontWeight: 400 }}> · {fmtDate(order[step.at])}</span> : null}
                 {step.key === 'shipped' && done && (order.carrier || order.tracking_number) && (
@@ -270,14 +277,20 @@ function OrderCard({ order, onAction, onClaim }) {
       {order.status === 'shipped' && (
         <button disabled={busy} onClick={() => act('deliver')} style={btn}>Mark as delivered</button>
       )}
-      {!isSeller && order.status === 'delivered' && (
+      {!isSeller && order.status === 'delivered' && !order.claim_active && (
         <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I received it</button>
       )}
       {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the seller to ship.</div>}
       {isSeller && order.status === 'delivered' && <div style={{ fontSize: 12, color: '#888' }}>Waiting for the buyer to confirm receipt.</div>}
       {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
-      {!isSeller && order.status !== 'pending' && onClaim && (
-        <button onClick={() => onClaim(order.lot_id)} style={{ marginTop: 8, padding: '6px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>Open claim</button>
+      {order.claim_id && (
+        <div onClick={() => onViewClaim && onViewClaim(order.claim_id)} style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 12, cursor: 'pointer', background: order.claim_active ? '#fff8e6' : '#f5f5f5', border: '1px solid ' + (order.claim_active ? '#f0d58a' : '#e5e5e5') }}>
+          🛡 Claim: <b>{CLAIM_STATUS_LABEL[order.claim_status] || order.claim_status}</b>{order.claim_active ? ' · payout on hold' : ''} · View →
+        </div>
+      )}
+      {refunded && <div style={{ fontSize: 12, color: '#c00', fontWeight: 600, marginTop: 6 }}>{isSeller ? 'Order refunded to the buyer' : `Refunded ${money(order.total)} to your balance`}</div>}
+      {!isSeller && order.can_claim && onClaim && (
+        <button onClick={() => onClaim(order)} style={{ marginTop: 8, padding: '6px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>🛡 Open a claim{order.claim_deadline ? ` (until ${fmtDate(order.claim_deadline)})` : ''}</button>
       )}
     </div>
   )
@@ -473,10 +486,11 @@ function SellerDashboard({ stats, onNav, onSell, onOpenLot }) {
   const link = { padding: '10px 14px', background: '#fff', border: '1px solid #ddd', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
   return (
     <div style={{ marginBottom: 16 }}>
-      {(stats.to_ship > 0 || stats.pendingOffers > 0) && (
+      {(stats.to_ship > 0 || stats.pendingOffers > 0 || stats.claims_to_respond > 0) && (
         <div style={{ background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 12, padding: 12, marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Needs your attention</div>
           {stats.to_ship > 0 && <div onClick={() => onNav('orders', 'selling')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>📦 {stats.to_ship} {stats.to_ship === 1 ? 'order' : 'orders'} to ship →</div>}
+          {stats.claims_to_respond > 0 && <div onClick={() => onNav('claims')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>🛡 {stats.claims_to_respond} buyer {stats.claims_to_respond === 1 ? 'claim needs' : 'claims need'} your response →</div>}
           {stats.pendingOffers > 0 && <div onClick={() => onNav('offers')} style={{ fontSize: 13, cursor: 'pointer' }}>💬 {stats.pendingOffers} pending {stats.pendingOffers === 1 ? 'offer' : 'offers'} →</div>}
         </div>
       )}
@@ -522,6 +536,187 @@ function SellerDashboard({ stats, onNav, onSell, onOpenLot }) {
   )
 }
 
+const CLAIM_REASONS = [
+  ['not_received', "Item didn't arrive"],
+  ['not_as_described', 'Not as described'],
+  ['damaged', 'Arrived damaged'],
+  ['counterfeit', 'Counterfeit / not authentic'],
+  ['other', 'Something else'],
+]
+const CLAIM_STATUS_LABEL = {
+  open: 'Awaiting seller', return_offered: 'Return offered', return_accepted: 'Return accepted', disputed: 'Disputed by seller',
+  escalated: 'In Lot-ly review', resolved_refund: 'Refunded', resolved_release: 'Closed, seller paid', withdrawn: 'Withdrawn',
+}
+const CLAIM_ACTION_LABEL = {
+  refund: 'Accept & refund buyer', offer_return: 'Offer a return', dispute: 'Dispute claim', withdraw: 'Withdraw claim',
+  accept_return: 'Accept return offer', escalate: 'Escalate to Lot-ly review',
+}
+
+function ClaimModal({ order, onClose, onDone }) {
+  const [reason, setReason] = useState('not_received')
+  const [description, setDescription] = useState('')
+  const [files, setFiles] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async () => {
+    setError('')
+    if (description.trim().length < 5) { setError('Please describe the problem'); return }
+    setBusy(true)
+    try {
+      const urls = []
+      for (const file of files.slice(0, 5)) {
+        const form = new FormData()
+        form.append('file', file)
+        const up = await (await fetch(API + '/api/upload', { method: 'POST', body: form })).json()
+        if (up.key) urls.push(`${API}/api/image/${up.key}`)
+      }
+      const res = await fetch(API + '/api/claims', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ order_id: order.id, reason, description, photo_urls: urls }) })
+      const d = await res.json()
+      if (d.error) setError(d.error)
+      else onDone(d.claim)
+    } catch { setError('Could not open the claim') }
+    setBusy(false)
+  }
+  const field = { width: '100%', padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14, boxSizing: 'border-box', fontFamily: 'inherit' }
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 20, maxWidth: 440, width: '100%', maxHeight: '90vh', overflow: 'auto', padding: 22 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>🛡 Open a Buyer Protection claim</div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
+        </div>
+        <div style={{ fontSize: 13, color: '#666', marginBottom: 14 }}>{order.title} · {money(order.total)}. The seller's payout is held while the claim is open. If it's resolved in your favor you get a full refund ({money(order.total)}) to your balance.</div>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <select value={reason} onChange={e => setReason(e.target.value)} style={field}>
+            {CLAIM_REASONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <textarea value={description} onChange={e => setDescription(e.target.value)} rows={4} maxLength={2000} placeholder="What went wrong?" style={{ ...field, resize: 'vertical' }} />
+          <label style={{ display: 'block', padding: '12px 14px', border: '1px dashed #ccc', borderRadius: 10, textAlign: 'center', cursor: 'pointer', fontSize: 13, color: '#666' }}>
+            {files.length ? `${files.length} photo${files.length > 1 ? 's' : ''} selected` : 'Add photos (optional, up to 5)'}
+            <input type="file" accept="image/*" multiple onChange={e => setFiles([...e.target.files].slice(0, 5))} style={{ display: 'none' }} />
+          </label>
+          {error && <div style={{ color: '#c00', fontSize: 13 }}>{error}</div>}
+          <button onClick={submit} disabled={busy} style={{ padding: 14, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>{busy ? 'Submitting...' : 'Submit claim'}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ClaimBadge({ status }) {
+  const active = ['open', 'return_offered', 'return_accepted', 'disputed', 'escalated'].includes(status)
+  const bad = status === 'resolved_refund'
+  return <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 10, background: active ? '#fff3cd' : bad ? '#fde8e8' : '#eee', color: active ? '#8a6100' : bad ? '#a00' : '#555' }}>{CLAIM_STATUS_LABEL[status] || status}</span>
+}
+
+function ClaimList({ claims, loaded, onOpen }) {
+  if (loaded && claims.length === 0) return <div style={{ color: '#888', fontSize: 14 }}>No claims. If an order goes wrong, open a claim from its order card within 2 days of delivery.</div>
+  return (
+    <div>
+      {claims.map(c => (
+        <div key={c.id} onClick={() => onOpen(c.id)} style={{ background: '#fff', borderRadius: 12, padding: 12, marginBottom: 8, border: '1px solid ' + (c.needs_action ? '#f0d58a' : '#eee'), cursor: 'pointer' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+            <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title}</div>
+            <ClaimBadge status={c.status} />
+          </div>
+          <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{c.role === 'seller' ? `Claim by ${c.buyer_name || 'buyer'}` : `Your claim vs ${c.seller_name || 'seller'}`} · {String(c.reason).replace(/_/g, ' ')} · {timeAgo(c.updated_at)}</div>
+          {c.needs_action && <div style={{ fontSize: 12, color: '#8a6100', fontWeight: 600, marginTop: 4 }}>Needs your response →</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ClaimDetail({ claimId, onBack, onChanged, admin }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [text, setText] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const base = API + '/api/claims/' + claimId
+  const load = async () => {
+    try {
+      const d = await (await fetch(base, { headers: authHeaders() })).json()
+      if (d.error) setError(d.error); else { setError(''); setData(d) }
+    } catch { setError('Could not load claim') }
+  }
+  useEffect(() => { setData(null); load(); const id = setInterval(load, 10000); return () => clearInterval(id) }, [claimId])
+  const post = async (path, body) => {
+    setBusy(true); setError('')
+    try {
+      const d = await (await fetch(base + path, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })).json()
+      if (d.error) setError(d.error)
+    } catch { setError('Request failed') }
+    setBusy(false)
+    await load()
+    onChanged && onChanged()
+  }
+  const c = data && data.claim
+  const msgs = data ? data.messages : []
+  const btn = (bg, fg) => ({ padding: '10px 14px', background: bg, color: fg, border: bg === '#fff' ? '1px solid #ddd' : 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' })
+  const closed = c && !['open', 'return_offered', 'return_accepted', 'disputed', 'escalated'].includes(c.status)
+  return (
+    <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, overflow: 'hidden' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderBottom: '1px solid #eee' }}>
+        <button onClick={onBack} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', padding: '0 6px' }}>‹</button>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c ? c.lot_title : 'Loading...'}</div>
+          {c && <div style={{ fontSize: 12, color: '#888' }}>{String(c.reason).replace(/_/g, ' ')} · {money(c.order_total)} · {c.buyer_name || 'Buyer'} vs {c.seller_name || 'Seller'}</div>}
+        </div>
+        {c && <ClaimBadge status={c.status} />}
+      </div>
+      {c && (
+        <div style={{ padding: 12, fontSize: 13, background: '#faf9f7', borderBottom: '1px solid #eee' }}>
+          {(c.status === 'resolved_refund' || c.status === 'resolved_release' || c.status === 'withdrawn') ? (
+            <div>{c.status === 'resolved_refund' ? `Resolved: buyer refunded ${money(c.order_total)}.` : c.status === 'resolved_release' ? 'Resolved: funds released to the seller.' : 'The buyer withdrew this claim.'}</div>
+          ) : <div>Payout is on hold until this claim is resolved. {c.status === 'escalated' ? 'Lot-ly will review and make a final decision.' : ''}</div>}
+          {c.photo_urls.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              {c.photo_urls.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 8 }} /></a>)}
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ maxHeight: 320, overflowY: 'auto', padding: 12 }}>
+        {msgs.map(m => m.kind === 'event' ? (
+          <div key={m.id} style={{ textAlign: 'center', fontSize: 11, color: '#999', margin: '8px 0' }}>{m.body} · {fmtDate(m.created_at)}</div>
+        ) : (
+          <div key={m.id} style={{ display: 'flex', justifyContent: m.mine ? 'flex-end' : 'flex-start', marginBottom: 6 }}>
+            <div style={{ maxWidth: '80%' }}>
+              <div style={{ fontSize: 10, color: '#aaa', textAlign: m.mine ? 'right' : 'left', textTransform: 'capitalize' }}>{m.role}</div>
+              <div style={{ background: m.mine ? '#111' : '#f3f3f3', color: m.mine ? '#fff' : '#111', borderRadius: 14, padding: '8px 12px', fontSize: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.body}</div>
+              <div style={{ fontSize: 10, color: '#aaa', textAlign: m.mine ? 'right' : 'left' }}>{fmtDate(m.created_at)}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      {error && <div style={{ color: '#c00', fontSize: 12, padding: '0 12px 8px' }}>{error}</div>}
+      {c && c.actions.length > 0 && (
+        <div style={{ padding: 12, borderTop: '1px solid #eee' }}>
+          <input value={note} onChange={e => setNote(e.target.value)} placeholder="Optional note with your action" style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 13, marginBottom: 8 }} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {c.actions.filter(a => a !== 'resolve').map(a => (
+              <button key={a} disabled={busy} onClick={() => { if (a === 'refund' && !confirm(`Refund the buyer ${money(c.order_total)}? This can't be undone.`)) return; post('/action', { action: a, note }); setNote('') }} style={a === 'refund' ? btn('#c00', '#fff') : a === 'withdraw' || a === 'escalate' || a === 'dispute' ? btn('#fff', '#111') : btn('#111', '#fff')}>{CLAIM_ACTION_LABEL[a]}</button>
+            ))}
+            {c.actions.includes('resolve') && (
+              <>
+                <button disabled={busy} onClick={() => { if (confirm(`Refund buyer ${money(c.order_total)}? Seller gets nothing.`)) { post('/resolve', { outcome: 'refund', note }); setNote('') } }} style={btn('#c00', '#fff')}>Refund buyer</button>
+                <button disabled={busy} onClick={() => { if (confirm(`Release ${money(c.order_amount)} to the seller?`)) { post('/resolve', { outcome: 'release', note }); setNote('') } }} style={btn('#2a7', '#fff')}>Release to seller</button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {c && !closed && (
+        <div style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid #eee' }}>
+          <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim()) { post('/messages', { body: text }); setText('') } } }} rows={1} maxLength={2000} placeholder="Write a message..." style={{ flex: 1, resize: 'none', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 14, fontFamily: 'inherit' }} />
+          <button onClick={() => { if (text.trim()) { post('/messages', { body: text }); setText('') } }} disabled={busy || !text.trim()} style={{ padding: '0 18px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, opacity: busy || !text.trim() ? 0.5 : 1 }}>Send</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
@@ -533,6 +728,11 @@ export default function App() {
   const [convsLoaded, setConvsLoaded] = useState(false)
   const [unreadTotal, setUnreadTotal] = useState(0)
   const [openConv, setOpenConv] = useState(null)
+  const [claims, setClaims] = useState([])
+  const [claimsLoaded, setClaimsLoaded] = useState(false)
+  const [openClaimId, setOpenClaimId] = useState(null)
+  const [claimOrder, setClaimOrder] = useState(null)
+  const [adminClaims, setAdminClaims] = useState([])
   const [stats, setStats] = useState(null)
   const [selected, setSelected] = useState(null)
   const [cat, setCat] = useState('All')
@@ -574,9 +774,11 @@ export default function App() {
   useEffect(() => {
     if (!user) return
     loadConvs()
-    const id = setInterval(loadConvs, 30000)
+    loadClaims()
+    if (user.is_admin) loadAdminClaims()
+    const id = setInterval(() => { loadConvs(); loadClaims() }, 30000)
     return () => clearInterval(id)
-  }, [user])
+  }, [user && user.id])
 
   const loadOrders = () => {
     const token = localStorage.getItem('lotly-token')
@@ -655,15 +857,21 @@ export default function App() {
     })
   }
 
-  const openClaim = async (lotId) => {
-    const token = localStorage.getItem('lotly-token')
-    if (!token) return
-    const reason = prompt('Reason for claim:')
-    if (!reason) return
-    await fetch(API + '/api/claims', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ lot_id: lotId, reason }) })
-    setToast('Claim opened')
-    setTimeout(() => setToast(''), 2000)
+  const openClaim = (order) => {
+    if (!localStorage.getItem('lotly-token')) { setShowAuth(true); return }
+    setClaimOrder(order)
   }
+
+  const loadClaims = () => {
+    if (!localStorage.getItem('lotly-token')) return
+    fetch(API + '/api/claims', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.claims) { setClaims(d.claims); setClaimsLoaded(true) } }).catch(() => {})
+  }
+
+  const loadAdminClaims = () => {
+    fetch(API + '/api/admin/claims', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.claims) setAdminClaims(d.claims) }).catch(() => {})
+  }
+
+  const claimsChanged = () => { loadClaims(); loadOrders(); if (user && user.is_admin) loadAdminClaims() }
 
   const respondOffer = async (offerId, action) => {
     const token = localStorage.getItem('lotly-token')
@@ -782,8 +990,8 @@ export default function App() {
               </div>
             )}
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
-              {['overview', 'dashboard', 'orders', 'bids', 'offers', 'messages', 'favorites'].map(s => (
-                <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}</div>
+              {['overview', 'dashboard', 'orders', 'claims', 'bids', 'offers', 'messages', 'favorites', ...(user.is_admin ? ['admin'] : [])].map(s => (
+                <div key={s} onClick={() => setAccountSection(s)} style={{ padding: '8px 14px', borderRadius: 20, background: accountSection === s ? '#111' : '#fff', color: accountSection === s ? '#fff' : '#333', fontSize: 13, fontWeight: 500, cursor: 'pointer', border: '1px solid #eee', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>{s}{s === 'claims' && claims.filter(c => c.needs_action).length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{claims.filter(c => c.needs_action).length}</span> : null}{s === 'admin' && adminClaims.length > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{adminClaims.length}</span> : null}{s === 'messages' && unreadTotal > 0 ? <span style={{ marginLeft: 6, background: '#c00', color: '#fff', borderRadius: 8, padding: '1px 6px', fontSize: 11 }}>{unreadTotal}</span> : null}</div>
               ))}
             </div>
           </div>
@@ -815,6 +1023,22 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'dashboard' && (
           <SellerDashboard stats={stats} onNav={(sec, view) => { if (view) setOrderView(view); setAccountSection(sec) }} onSell={() => setShowCreate(true)} onOpenLot={(id) => { const l = lots.find(x => x.id === id); if (l) setSelected(l); else { setToast('Listing is no longer active'); setTimeout(() => setToast(''), 2000) } }} />
         )}
+        {tab === 'account' && user && accountSection === 'claims' && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 8 }}>🛡 Buyer Protection: claims hold the seller's payout until resolved.</div>
+            {openClaimId
+              ? <ClaimDetail claimId={openClaimId} onBack={() => { setOpenClaimId(null); claimsChanged() }} onChanged={claimsChanged} />
+              : <ClaimList claims={claims} loaded={claimsLoaded} onOpen={setOpenClaimId} />}
+          </div>
+        )}
+        {tab === 'account' && user && user.is_admin && accountSection === 'admin' && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Claims in Lot-ly review</div>
+            {openClaimId
+              ? <ClaimDetail claimId={openClaimId} admin onBack={() => { setOpenClaimId(null); claimsChanged() }} onChanged={claimsChanged} />
+              : (adminClaims.length === 0 ? <div style={{ color: '#888', fontSize: 14 }}>No escalated claims</div> : <ClaimList claims={adminClaims} loaded onOpen={setOpenClaimId} />)}
+          </div>
+        )}
         {tab === 'account' && user && accountSection === 'orders' && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
@@ -828,7 +1052,7 @@ export default function App() {
               <div style={{ color: '#888', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
             )}
             {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).map(o => (
-              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} />
+              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); setAccountSection('claims') }} />
             ))}
           </div>
         )}
@@ -921,6 +1145,7 @@ export default function App() {
         ))}
       </div>
 
+      {claimOrder && <ClaimModal order={claimOrder} onClose={() => setClaimOrder(null)} onDone={(c) => { setClaimOrder(null); setToast('Claim opened. The seller has been notified.'); setTimeout(() => setToast(''), 2500); setOpenClaimId(c.id); setAccountSection('claims'); claimsChanged() }} />}
       <LotDetail lot={selected} onClose={() => setSelected(null)} onBid={placeBid} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} />
       {toast && <div style={{ position: 'fixed', bottom: 100, left: '50%', transform: 'translateX(-50%)', background: '#111', color: '#fff', padding: '12px 20px', borderRadius: 12 }}>{toast}</div>}
       {showAuth && (
