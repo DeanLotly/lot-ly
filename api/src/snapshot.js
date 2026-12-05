@@ -48,9 +48,56 @@ const memSet = (key, entry) => {
   if (mem.size >= MEM_MAX) mem.delete(mem.keys().next().value);
   mem.set(key, entry);
 };
-export const _resetSnapshotMemory = () => { mem.clear(); lastWrite.clear(); };
+export const _resetSnapshotMemory = () => { mem.clear(); lastWrite.clear(); versionState.known = null; versionState.checkedAt = 0; versionState.pending = null; };
 /** Drop the in-isolate public-read cache (called after any successful write so reads on this isolate are current). */
-export const clearPublicMemory = () => { mem.clear(); };
+export const clearPublicMemory = () => { mem.clear(); versionState.checkedAt = 0; };
+
+// Cross-isolate invalidation (Feature 46). Each isolate keeps its own copy of hot public reads, so a write handled by one
+// isolate used to leave the others serving the old copy for up to the TTL. Now every public write bumps one tiny row
+// (`cache_version`) and an isolate compares it before reusing its copies. The comparison is one primary-key read, made at
+// most once per VERSION_CHECK_MS per isolate and only when a cacheable anonymous read arrives, so an idle isolate costs
+// nothing and a busy one costs at most ~1 row read per few seconds (a miss it saves is a multi-row query).
+export const VERSION_CHECK_MS = 4000;
+const versionState = { known: null, checkedAt: 0, pending: null };
+
+/** Compare this isolate's cache with the shared version; drops the cache when it moved. Never throws. */
+export const syncCacheVersion = async (env, now = Date.now()) => {
+  if (!env || !env.DB) return false;
+  if (versionState.pending) return versionState.pending;
+  if (versionState.checkedAt && now - versionState.checkedAt < VERSION_CHECK_MS) return false;
+  versionState.checkedAt = now;
+  versionState.pending = (async () => {
+    try {
+      const row = await env.DB.prepare("SELECT v FROM cache_version WHERE id = 1").first();
+      if (!row) return false;
+      const v = Number(row.v);
+      const moved = versionState.known !== null && v !== versionState.known;
+      versionState.known = v;
+      if (moved) mem.clear();
+      return moved;
+    } catch (_e) {
+      return false; // the version row is a refinement: if it can't be read, the TTL still bounds staleness
+    } finally { versionState.pending = null; }
+  })();
+  return versionState.pending;
+};
+
+/** Tell every isolate that public data changed. One one-row write; drops this isolate's copies right away. */
+export const bumpCacheVersion = async (env) => {
+  mem.clear();
+  versionState.checkedAt = 0;
+  if (!env || !env.DB) return false;
+  try {
+    const r = await env.DB.prepare("UPDATE cache_version SET v = v + 1 WHERE id = 1 RETURNING v").all();
+    const row = r && r.results && r.results[0];
+    if (row && row.v != null) versionState.known = Number(row.v); // our own bump is not news to this isolate
+    return true;
+  } catch (_e) { return false; }
+};
+
+/** Writes that only change one person's private data and never what an anonymous visitor sees. */
+export const PRIVATE_WRITE_RE = /^\/api\/(login|logout|logout-all|register|auth\/|messages|recent-|notifications|push|events|track|upload|reports|blocks|favorites|saved-|alerts|addresses|admin\/email-test|stripe\/connect)/;
+export const isPublicWrite = (method, path) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && !PRIVATE_WRITE_RE.test(path || "");
 
 const jsonResponse = (text, status, headers) => new Response(text, { status, headers: { "Content-Type": "application/json", ...headers } });
 
@@ -73,6 +120,7 @@ const markStale = (text, savedAt) => {
 export const servePublic = async ({ env, ctx, url, cors = {}, ttl, produce, cacheable = true, anon = true, bypass = false, now = Date.now() }) => {
   const key = snapshotKey(url);
   if (cacheable && anon && ttl > 0 && !bypass) {
+    await syncCacheVersion(env, now);
     const hit = memGet(key, ttl, now);
     if (hit) return jsonResponse(hit.body, hit.status, { ...cors, "Cache-Control": "public, max-age=15", "X-Lotly-Cache": "mem" });
   }

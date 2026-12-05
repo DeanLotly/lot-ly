@@ -5,9 +5,13 @@
 // the seller's choice (vacation_hide). Messages still work and get an automatic note.
 //
 // Ending: a seller can turn it off, or the cron does it on the return date. Either way followers get a "back" notice.
+// Feature 46 adds a seller-editable auto-reply (sent once per conversation per stint, see `autoReplyOnce`) and pauses the
+// handling-time clock of unshipped orders while the seller is away (`accrueAwayPause`), so a holiday never makes an order late.
 // The notice goes out in small batches so a shop with many followers never runs the cron out of subrequests:
 // `vacation_back_for` marks a stint that still owes its notice and `vacation_back_cursor` remembers where the last batch stopped.
 import { shopPath } from "../../shared/seo.js";
+import { renderAutoReply, templateOf, REPLY_TEMPLATE_MAX } from "../../shared/auto-reply.js";
+import { scanMessage } from "./trust.js";
 
 export const BACK_BATCH = 150;            // followers told per seller per cron run
 export const BACK_SELLERS_PER_RUN = 3;
@@ -42,14 +46,18 @@ export const vacationTransition = (cur, body, now) => {
   return out;
 };
 
-/** Cron: turn off every vacation whose return date has passed and queue the "back" notice. One UPDATE, no reads. */
+/** Cron: turn off every vacation whose return date has passed and queue the "back" notice. One UPDATE, then one pause update per seller. */
 export const endDueVacations = async (env, now) => {
   const r = await env.DB.prepare(
     `UPDATE users SET vacation_mode = 0, vacation_until = NULL,
        vacation_back_for = COALESCE(vacation_started_at, ?), vacation_back_cursor = NULL, vacation_started_at = NULL
-     WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?`
-  ).bind(now, now).run();
-  return (r && r.meta && r.meta.changes) || 0;
+     WHERE vacation_mode = 1 AND vacation_until IS NOT NULL AND vacation_until <= ?
+     RETURNING id, vacation_back_for`
+  ).bind(now, now).all();
+  const ended = (r && r.results) || [];
+  // The stint's start was just moved to vacation_back_for; bank the away time on each seller's open orders.
+  for (const u of ended) { try { await accrueAwayPause(env, u.id, u.vacation_back_for, now); } catch (_e) { /* retried by nothing: a missed pause only means a slightly early late-flag */ } }
+  return ended.length;
 };
 
 /** Cron: tell followers a seller is back, one batch at a time. Returns how many notices were written. */
@@ -93,4 +101,81 @@ export const sweepVacations = async (env, now, deps) => {
   const ended = await endDueVacations(env, now);
   const notified = await announceBack(env, now, deps);
   return { ended, notified };
+};
+
+
+// ---- Feature 46 (a): auto-reply template ----
+
+/** Validate the seller's template. Returns { value } (null clears it) or { error, code }. */
+export const cleanReplyTemplate = (raw) => {
+  const text = String(raw == null ? "" : raw).replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  if (!text) return { value: null };
+  if (text.length > REPLY_TEMPLATE_MAX) return { error: `Keep the auto-reply under ${REPLY_TEMPLATE_MAX} characters`, code: "too_long" };
+  const scan = scanMessage(text);
+  if (scan.flagged) {
+    return { error: "The auto-reply goes out in your name to every buyer who writes, so please leave out phone numbers, email addresses, links and payment or chat apps.", code: "contact_info" };
+  }
+  return { value: text };
+};
+
+/** Start of the conversation window the "once" rule looks at: this stint, or 30 days for a stint with no start on record. */
+export const replyWindowStart = (u, now) => Number(u && u.vacation_started_at) || now - 30 * 86400;
+
+/**
+ * Send the auto-reply to this buyer if the seller is away, has not switched it off, and has not already sent one in this
+ * conversation (same buyer and listing) during the current stint. Returns the body sent, or null. Best effort.
+ */
+export const autoReplyOnce = async (env, now, { senderId, recipientId, lotId }) => {
+  try {
+    if (!recipientId || recipientId === senderId) return null;
+    const u = await env.DB.prepare(
+      "SELECT name, vacation_mode, vacation_until, vacation_message, vacation_reply, vacation_reply_off, vacation_started_at FROM users WHERE id = ?"
+    ).bind(recipientId).first();
+    if (!isAwayNow(u, now) || Number(u.vacation_reply_off) === 1) return null;
+    const already = await env.DB.prepare(
+      "SELECT 1 AS ok FROM messages WHERE kind = 'auto' AND from_user = ? AND to_user = ? AND COALESCE(lot_id, '') = ? AND created_at >= ? LIMIT 1"
+    ).bind(recipientId, senderId, lotId || "", replyWindowStart(u, now)).first();
+    if (already) return null;
+    const template = templateOf(u);
+    let buyer = "";
+    if (!template || /\{buyer\}/i.test(template)) {
+      const b = await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(senderId).first();
+      buyer = (b && b.name) || "";
+    }
+    const body = renderAutoReply(template, { buyer, shop: u.name, until: u.vacation_until });
+    await env.DB.prepare("INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, 'auto')")
+      .bind(crypto.randomUUID(), lotId || null, recipientId, senderId, body, now).run();
+    return body;
+  } catch (_e) { return null; }
+};
+
+// ---- Feature 46 (a): the handling-time pause ----
+// An unshipped order's clock stops while its seller is away. The time is added to orders.handling_paused_seconds when the
+// vacation ends (or the order ships during it), and shipByOf() (shared/cancel.js) adds it to the ship-by date. While the
+// seller is still away, the same function adds the time so far, so the order never shows as late.
+
+const OPEN_ORDER_SQL = `status = 'pending' AND cancelled_at IS NULL AND shipped_at IS NULL AND checkout_completed_at IS NOT NULL
+  AND COALESCE(shipping_type, '') != 'pickup'`;
+
+/** Add the away time so far to this seller's open orders; `since` is when the vacation began. Returns rows changed. */
+export const accrueAwayPause = async (env, sellerId, since, now) => {
+  const start = Number(since) || 0;
+  if (!sellerId || !start || now <= start) return 0;
+  const r = await env.DB.prepare(
+    `UPDATE orders SET handling_paused_seconds = COALESCE(handling_paused_seconds, 0) + (?1 - MAX(checkout_completed_at, ?2))
+     WHERE seller_id = ?3 AND ${OPEN_ORDER_SQL} AND ?1 > MAX(checkout_completed_at, ?2)`
+  ).bind(now, start, sellerId).run();
+  return (r && r.meta && r.meta.changes) || 0;
+};
+
+/** One order just shipped while its seller is away: bank the away time it spent waiting, so shipping speed ignores the trip. */
+export const accrueShipPause = async (env, orderId, now) => {
+  const r = await env.DB.prepare(
+    `UPDATE orders SET handling_paused_seconds = COALESCE(handling_paused_seconds, 0) + (?1 - MAX(checkout_completed_at, (SELECT u.vacation_started_at FROM users u WHERE u.id = orders.seller_id)))
+     WHERE id = ?2 AND checkout_completed_at IS NOT NULL
+       AND (SELECT u.vacation_mode FROM users u WHERE u.id = orders.seller_id) = 1
+       AND (SELECT u.vacation_started_at FROM users u WHERE u.id = orders.seller_id) IS NOT NULL
+       AND ?1 > MAX(checkout_completed_at, (SELECT u.vacation_started_at FROM users u WHERE u.id = orders.seller_id))`
+  ).bind(now, orderId).run();
+  return (r && r.meta && r.meta.changes) || 0;
 };

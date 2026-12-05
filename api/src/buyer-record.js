@@ -12,7 +12,7 @@ export const buyerRecords = async (env, buyerIds) => {
   if (!ids.length) return out;
   const ph = ids.map(() => "?").join(",");
   const [users, bought, struck] = await Promise.all([
-    env.DB.prepare(`SELECT id, created_at FROM users WHERE id IN (${ph})`).bind(...ids).all(),
+    env.DB.prepare(`SELECT id, created_at, email_verified_at FROM users WHERE id IN (${ph})`).bind(...ids).all(),
     env.DB.prepare(`SELECT buyer_id, COUNT(*) AS n FROM orders WHERE buyer_id IN (${ph}) AND status IN ('delivered', 'picked_up', 'confirmed') GROUP BY buyer_id`).bind(...ids).all(),
     env.DB.prepare(`SELECT buyer_id, COUNT(*) AS n FROM buyer_strikes WHERE buyer_id IN (${ph}) GROUP BY buyer_id`).bind(...ids).all().catch(() => ({ results: [] })),
   ]);
@@ -21,6 +21,7 @@ export const buyerRecords = async (env, buyerIds) => {
   for (const u of users.results || []) {
     const rec = { completed_purchases: purchases.get(u.id) || 0, member_since: Number(u.created_at) || null };
     if (!strikes.get(u.id)) rec.no_unpaid = true;   // only ever present when true
+    if (!u.email_verified_at) rec.email_unverified = true; // Feature 46: only present when true; their offers wait for you instead of auto-accepting
     out.set(u.id, rec);
   }
   return out;

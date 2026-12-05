@@ -79,9 +79,11 @@ export const autoCancelStale = async (env, now, deps) => {
     SELECT o.*, l.title, l.handling_days
     FROM orders o JOIN lots l ON l.id = o.lot_id
     WHERE o.status = 'pending' AND o.cancelled_at IS NULL AND COALESCE(o.shipping_type, '') != 'pickup'
-      AND o.checkout_completed_at IS NOT NULL AND o.checkout_completed_at <= ?
+      AND o.checkout_completed_at IS NOT NULL AND o.checkout_completed_at <= ?1
+      -- Feature 46: a seller who is away has the clock stopped, so nothing of theirs cancels itself meanwhile.
+      AND NOT EXISTS (SELECT 1 FROM users su WHERE su.id = o.seller_id AND su.vacation_mode = 1 AND (su.vacation_until IS NULL OR su.vacation_until > ?2))
     ORDER BY o.checkout_completed_at LIMIT 25
-  `).bind(now - Math.min(horizon, (1 + AUTO_CANCEL_EXTRA_DAYS) * 86400)).all();
+  `).bind(now - Math.min(horizon, (1 + AUTO_CANCEL_EXTRA_DAYS) * 86400), now).all();
   let cancelled = 0;
   for (const o of results || []) {
     const at = autoCancelAtOf(o);
