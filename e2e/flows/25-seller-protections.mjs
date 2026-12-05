@@ -88,7 +88,7 @@ test('unpaid orders: strikes after 3 days, seller cancel after a day, 2 strikes 
   const w = word(t, 'scnd')
   const sh = shots()
   const lot1 = await auction(seller, `E2E ${w} vase`)
-  ok((await bid(winner, lot1, 50)).ok); ok((await bid(runner, lot1, 30)).ok); ok((await bid(third, lot1, 20)).ok)
+  ok((await bid(third, lot1, 20)).ok); ok((await bid(runner, lot1, 30)).ok); ok((await bid(winner, lot1, 50)).ok) // lowest first: a bid under the current price is refused
   let r = await age({ lot_id: lot1 })
   ok(r.ok, 'aged the auction: ' + JSON.stringify(r.data))
   const o1 = await until(() => orderFor(winner, lot1), (o) => !!o, { what: 'the winner has an order' })
