@@ -260,6 +260,10 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 
 export function useFocusTrap(active, ref, { onEscape, restore = true } = {}) {
   const prev = useRef(null)
+  // Callers pass a fresh onEscape arrow on every render. Reading it through a ref keeps the effect below from re-running
+  // on each keystroke, which used to yank focus back to the first field of the dialog (the signup Email-to-Name jump).
+  const escRef = useRef(onEscape)
+  escRef.current = onEscape
   useEffect(() => {
     if (!active) return
     prev.current = document.activeElement
@@ -278,7 +282,7 @@ export function useFocusTrap(active, ref, { onEscape, restore = true } = {}) {
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        if (onEscape) { e.preventDefault(); onEscape() }
+        if (escRef.current) { e.preventDefault(); escRef.current() }
         return
       }
       if (e.key !== 'Tab') return
@@ -295,7 +299,7 @@ export function useFocusTrap(active, ref, { onEscape, restore = true } = {}) {
         try { prev.current.focus() } catch {}
       }
     }
-  }, [active, onEscape, restore])
+  }, [active, restore])
 }
 
 export const CARD_ASPECT_MIN = 3 / 4
