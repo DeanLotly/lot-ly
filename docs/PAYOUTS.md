@@ -10,7 +10,9 @@
   3. `orders.payout_status` -> `paid`
   A repeated or raced confirm matches nothing in step 1, so steps 2-3 do nothing: no double credit.
 - No backfill was needed: no seller had been credited before this change (the `balance` column did not exist in production until migration 0001, and there were no orders).
-- Not implemented yet: withdrawals/real payouts, and relisting an item after a refund (the lot stays `sold`).
+- Not implemented yet: withdrawals / real payouts.
+- **Auction close:** when an auction's `ends_at` has passed, the highest bid at or above reserve (if any) creates a pending order (`source = 'auction'`, same 5% + $0.70 fee). The lot becomes `sold`. No bid, or a high bid below reserve, sets `status = 'ended'` and `closed_reason` to `no_bids` or `reserve_not_met`. Close is idempotent (deterministic `ord_au_<lot_id>` / `msg_au_<lot_id>` plus the unique `orders.lot_id` index) and is run lazily on reads of `/api/lots`, `/api/orders`, `/api/claims`, `/api/stats`, `/api/admin`, `/api/my-bids`, `/api/my-lots`, and by a Worker cron every 10 minutes. Winner and seller get a `kind=system` message in their listing thread.
+- **Relist:** the seller can `POST /api/lots/:id/relist` on an ended-unsold or refunded listing. That creates a **new** active lot (fresh id, bids and views reset, optional new price / type / end time) and sets `lots.relisted_to` / `relisted_from`. The original row stays `ended` or `sold` so orders and claims keep a stable `lot_id`. Already-relisted or still-open sold lots return 409.
 
 ## /api/stats (seller dashboard)
 All derived from `orders` (seller side) plus `lots`/`offers`:
@@ -38,7 +40,7 @@ The buyer-paid fee ("Buyer Protection fee", 5% + $0.70) is shown on listings. Th
 - If the order can't be moved (already confirmed/refunded), the claim status change is rolled back to its previous state and 409 is returned.
 - Claims can't be opened after confirm, after refund, or after the window; withdrawing a claim un-blocks confirm.
 
-**Auto-confirm** (`autoConfirmDue`, lazy): on any request to `/api/orders*`, `/api/claims*`, `/api/stats`, `/api/admin*`, delivered orders older than 2 days (`delivered_at + 2d <= now`) with no active claim are confirmed and the seller credited (max 25 per request). There is no cron trigger; if you need it to run while nobody is using the API, add a Worker cron that calls the same function.
+**Auto-confirm** (`autoConfirmDue`): delivered orders older than 2 days (`delivered_at + 2d <= now`) with no active claim are confirmed and the seller credited (max 25 per run). It runs in the same `runMaintenance` pass as auction close: lazily on the read paths listed above, and on the Worker's `*/10 * * * *` cron so it still happens while the site is idle.
 
 **Admin**: a user with `users.is_admin = 1`, or whose id is listed in the `ADMIN_USER_IDS` env var (comma separated). Grant with e.g. `wrangler d1 execute lot-ly-db --remote --command "UPDATE users SET is_admin = 1 WHERE email = '...'"`. `GET /api/admin/claims?status=escalated` is the review queue; `/api/me` returns `is_admin`, and admins get an "admin" tab in Account. No admin exists by default.
 

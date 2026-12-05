@@ -1,4 +1,122 @@
+const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
+const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
+const CLOSE_LIMIT = 25;
+
+const orderFee = (itemPrice) => Math.round(itemPrice * 0.05) + 70;
+const moneyText = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
+const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message ? e.message : e));
+
+const createOrder = async (env, now, { lot, buyerId, amount, source, id }) => {
+  const orderId = id || crypto.randomUUID();
+  const fee = orderFee(amount);
+  await env.DB.prepare(
+    "INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, total, source, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
+  ).bind(orderId, lot.id, buyerId, lot.seller_id, amount, fee, amount + fee, source, now, now).run();
+  return { id: orderId, amount, fee, total: amount + fee };
+};
+
+const releaseToSeller = async (env, now, order, extraSets, extraBinds, guardSql) => {
+  const batch = await env.DB.batch([
+    env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
+    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind(order.amount, order.seller_id, order.id),
+    env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
+  ]);
+  return batch[0].meta.changes > 0;
+};
+
+const refundBuyer = async (env, now, order) => {
+  const batch = await env.DB.batch([
+    env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_due' WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending'").bind(now, now, order.id),
+    env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_due'").bind(order.total, order.buyer_id, order.id),
+    env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_due'").bind(order.id),
+  ]);
+  return batch[0].meta.changes > 0;
+};
+
+const autoConfirmDue = async (env, now) => {
+  const { results } = await env.DB.prepare(`SELECT id, seller_id, amount FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
+  for (const o of results) {
+    await releaseToSeller(env, now, o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
+  }
+};
+
+const highestBid = async (env, lotId) => {
+  return env.DB.prepare(
+    "SELECT bidder_id, amount FROM bids WHERE lot_id = ? AND bidder_id != (SELECT seller_id FROM lots WHERE id = ?) ORDER BY amount DESC, created_at ASC LIMIT 1"
+  ).bind(lotId, lotId).first();
+};
+
+const notifyAuctionWon = async (env, now, lot, bid, order) => {
+  const body = `Auction ended: this listing sold for ${moneyText(bid.amount)}. A pending order was created (Buyer Protection fee ${moneyText(order.fee)}, total ${moneyText(order.total)}). The seller should ship the item; the buyer can track it under Purchases.`;
+  try {
+    await env.DB.prepare(
+      "INSERT INTO messages (id, lot_id, from_user, to_user, body, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, 'system')"
+    ).bind(`msg_au_${lot.id}`, lot.id, lot.seller_id, bid.bidder_id, body, now).run();
+  } catch (e) {
+    if (!isUniqueError(e)) throw e;
+  }
+};
+
+const closeOneAuction = async (env, now, lot) => {
+  const bid = await highestBid(env, lot.id);
+  const reserve = Number(lot.reserve_price) || 0;
+  if (!bid || (reserve > 0 && bid.amount < reserve)) {
+    const reason = !bid ? "no_bids" : "reserve_not_met";
+    await env.DB.prepare(
+      "UPDATE lots SET status = 'ended', closed_reason = COALESCE(closed_reason, ?) WHERE id = ? AND status IN ('active', 'ended') AND listing_type != 'fixed' AND ends_at <= ?"
+    ).bind(reason, lot.id, now).run();
+    return { id: lot.id, outcome: reason };
+  }
+  const orderId = `ord_au_${lot.id}`;
+  let order;
+  try {
+    order = await createOrder(env, now, { lot, buyerId: bid.bidder_id, amount: bid.amount, source: "auction", id: orderId });
+  } catch (e) {
+    if (!isUniqueError(e)) throw e;
+    order = await env.DB.prepare("SELECT * FROM orders WHERE lot_id = ? OR id = ?").bind(lot.id, orderId).first();
+  }
+  await env.DB.prepare(
+    "UPDATE lots SET status = 'sold', closed_reason = 'sold', current_bid = ? WHERE id = ? AND status IN ('active', 'ended')"
+  ).bind(bid.amount, lot.id).run();
+  if (order) await notifyAuctionWon(env, now, lot, bid, order);
+  return { id: lot.id, outcome: "sold", order_id: order && order.id };
+};
+
+const closeExpiredAuctions = async (env, now) => {
+  const { results } = await env.DB.prepare(
+    `SELECT l.* FROM lots l
+     WHERE l.listing_type != 'fixed' AND l.ends_at IS NOT NULL AND l.ends_at <= ?1
+       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.lot_id = l.id)
+       AND (l.status = 'active' OR (l.status = 'ended' AND l.closed_reason IS NULL))
+     LIMIT ${CLOSE_LIMIT}`
+  ).bind(now).all();
+  const out = [];
+  for (const lot of results) out.push(await closeOneAuction(env, now, lot));
+  return out;
+};
+
+const runMaintenance = async (env, now) => {
+  await closeExpiredAuctions(env, now);
+  await autoConfirmDue(env, now);
+};
+
+const canRelistLot = async (env, lot) => {
+  if (!lot) return false;
+  if (lot.relisted_to) return false;
+  if (lot.status === "ended") return true;
+  if (lot.status === "sold") {
+    const order = await env.DB.prepare("SELECT status FROM orders WHERE lot_id = ?").bind(lot.id).first();
+    return !!(order && order.status === "refunded");
+  }
+  return false;
+};
+
+
 export default {
+  async scheduled(_event, env) {
+    const now = Math.floor(Date.now() / 1000);
+    await runMaintenance(env, now);
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -12,15 +130,6 @@ export default {
       const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?").bind(token, now).first();
       return session ? session.user_id : null;
     };
-    const orderFee = (itemPrice) => Math.round(itemPrice * 0.05) + 70;
-    const createOrder = async ({ lot, buyerId, amount, source }) => {
-      const id = crypto.randomUUID();
-      const fee = orderFee(amount);
-      await env.DB.prepare(
-        "INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, total, source, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
-      ).bind(id, lot.id, buyerId, lot.seller_id, amount, fee, amount + fee, source, now, now).run();
-      return { id, amount, fee, total: amount + fee };
-    };
     const ORDER_SELECT = `
       SELECT o.*, l.title, l.image_keys, l.brand, l.condition,
         bu.name AS buyer_name, bu.username AS buyer_username,
@@ -32,8 +141,6 @@ export default {
       JOIN lots l ON l.id = o.lot_id
       LEFT JOIN users bu ON bu.id = o.buyer_id
       LEFT JOIN users su ON su.id = o.seller_id`;
-    const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
-    const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
     const CLAIM_REASONS = ["not_received", "not_as_described", "damaged", "counterfeit", "other"];
     const withRole = (o, userId) => {
       const role = o.seller_id === userId ? "seller" : "buyer";
@@ -48,34 +155,7 @@ export default {
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
-    // Release held funds to the seller exactly once (transactional batch). Used by buyer confirm, auto-confirm and admin "release".
-    // guardSql is an extra condition on the order row for the first statement.
-    const releaseToSeller = async (order, extraSets, extraBinds, guardSql) => {
-      const batch = await env.DB.batch([
-        env.DB.prepare(`UPDATE orders SET status = 'confirmed', confirmed_at = ?, updated_at = ?, payout_status = 'due'${extraSets} WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending' ${guardSql}`).bind(now, now, ...extraBinds, order.id),
-        env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'due'").bind(order.amount, order.seller_id, order.id),
-        env.DB.prepare("UPDATE orders SET payout_status = 'paid' WHERE id = ? AND payout_status = 'due'").bind(order.id),
-      ]);
-      return batch[0].meta.changes > 0;
-    };
-    // Refund the buyer's full total exactly once; the seller is never credited.
-    const refundBuyer = async (order) => {
-      const batch = await env.DB.batch([
-        env.DB.prepare("UPDATE orders SET status = 'refunded', refunded_at = ?, updated_at = ?, payout_status = 'refund_due' WHERE id = ? AND status IN ('delivered', 'shipped') AND payout_status = 'pending'").bind(now, now, order.id),
-        env.DB.prepare("UPDATE users SET balance = COALESCE(balance, 0) + ? WHERE id = ? AND (SELECT payout_status FROM orders WHERE id = ?) = 'refund_due'").bind(order.total, order.buyer_id, order.id),
-        env.DB.prepare("UPDATE orders SET payout_status = 'refunded' WHERE id = ? AND payout_status = 'refund_due'").bind(order.id),
-      ]);
-      return batch[0].meta.changes > 0;
-    };
-    // Lazily auto-confirm delivered orders whose claim window has passed with no active claim.
-    const autoConfirmDue = async () => {
-      const { results } = await env.DB.prepare(`SELECT id, seller_id, amount FROM orders o WHERE status = 'delivered' AND payout_status = 'pending' AND delivered_at <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
-      for (const o of results) {
-        await releaseToSeller(o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
-      }
-    };
-    if (/^\/api\/(orders|claims|stats|admin)/.test(path)) await autoConfirmDue();
-    await env.DB.prepare(`UPDATE lots SET status = 'ended' WHERE status = 'active' AND listing_type != 'fixed' AND ends_at IS NOT NULL AND ends_at < ?`).bind(now).run();
+    if (/^\/api\/(orders|claims|stats|admin|lots|my-bids|my-lots)/.test(path)) await runMaintenance(env, now);
     if (path === "/api/register" && request.method === "POST") {
       try {
         const { email, password, name } = await request.json();
@@ -139,10 +219,65 @@ export default {
         const id = crypto.randomUUID();
         const listingType = body.listing_type || "auction";
         const endsAt = listingType === "fixed" ? (body.ends_at || now + 90 * 86400) : (body.ends_at || now + 86400);
-        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, ends_at, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", listingType, body.starting_bid || 100, body.starting_bid || 100, endsAt, body.image_key || null).run();
+        const reserve = body.reserve_price != null && body.reserve_price !== "" ? Math.max(0, Math.round(Number(body.reserve_price))) : null;
+        await env.DB.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, sellerId, body.title, body.description || "", body.brand || "", body.category || "general", body.condition || "good", body.size || "", body.shipping || "", listingType, body.starting_bid || 100, body.starting_bid || 100, reserve, endsAt, body.image_key || null).run();
         return json({ id, status: "created" });
       } catch (e) {
         return json({ error: e.message }, 400);
+      }
+    }
+    if (path === "/api/my-lots" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const { results } = await env.DB.prepare(`
+        SELECT l.*,
+          (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) AS bid_count,
+          (SELECT o.status FROM orders o WHERE o.lot_id = l.id) AS order_status,
+          (SELECT o.id FROM orders o WHERE o.lot_id = l.id) AS order_id
+        FROM lots l WHERE l.seller_id = ?
+        ORDER BY l.created_at DESC LIMIT 200
+      `).bind(userId).all();
+      const lots = [];
+      for (const l of results) {
+        lots.push({ ...l, can_relist: await canRelistLot(env, l) });
+      }
+      return json({ lots });
+    }
+    {
+      const rm = path.match(/^\/api\/lots\/([^/]+)\/relist$/);
+      if (rm && request.method === "POST") {
+        try {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in to relist" }, 401);
+          const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(rm[1]).first();
+          if (!lot) return json({ error: "Listing not found" }, 404);
+          if (lot.seller_id !== userId) return json({ error: "Only the seller can relist this item" }, 403);
+          if (!(await canRelistLot(env, lot))) {
+            if (lot.relisted_to) return json({ error: "This listing was already relisted", relisted_to: lot.relisted_to }, 409);
+            return json({ error: "Only ended unsold or refunded listings can be relisted" }, 409);
+          }
+          const body = await request.json().catch(() => ({}));
+          const listingType = body.listing_type || lot.listing_type || "auction";
+          const starting = body.starting_bid != null ? Math.max(1, Math.round(Number(body.starting_bid))) : lot.starting_bid;
+          const reserve = body.reserve_price !== undefined
+            ? (body.reserve_price == null || body.reserve_price === "" ? null : Math.max(0, Math.round(Number(body.reserve_price))))
+            : (lot.reserve_price || null);
+          const endsAt = body.ends_at || (listingType === "fixed" ? now + 90 * 86400 : now + 86400);
+          const id = crypto.randomUUID();
+          await env.DB.prepare(
+            `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, reserve_price, ends_at, image_keys, relisted_from, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
+          ).bind(id, lot.seller_id, lot.title, lot.description || "", lot.brand || "", lot.category || "general", lot.condition || "good", lot.size || "", lot.shipping || "", listingType, starting, starting, reserve, endsAt, lot.image_keys || null, lot.id).run();
+          const linked = await env.DB.prepare("UPDATE lots SET relisted_to = ? WHERE id = ? AND relisted_to IS NULL").bind(id, lot.id).run();
+          if (!linked.meta.changes) {
+            await env.DB.prepare("UPDATE lots SET status = 'ended' WHERE id = ? AND status = 'active' AND relisted_from = ?").bind(id, lot.id).run();
+            const again = await env.DB.prepare("SELECT relisted_to FROM lots WHERE id = ?").bind(lot.id).first();
+            return json({ error: "This listing was already relisted", relisted_to: again && again.relisted_to }, 409);
+          }
+          return json({ id, status: "relisted", relisted_from: lot.id });
+        } catch (e) {
+          return json({ error: e.message }, 400);
+        }
       }
     }
     if (path.startsWith("/api/lots/") && path.endsWith("/bids")) {
@@ -234,6 +369,11 @@ export default {
         const lotId = body.lot_id;
         const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
         if (!lot) return json({ error: "Lot not found" }, 404);
+        if (lot.seller_id === bidderId) return json({ error: "You can't bid on your own listing" }, 400);
+        if (lot.ends_at && lot.ends_at <= now) {
+          await closeExpiredAuctions(env, now);
+          return json({ error: "Auction has ended" }, 400);
+        }
         if (lot.status !== "active") return json({ error: "Auction has ended" }, 400);
         if (amount <= lot.current_bid) return json({ error: "Bid must be higher than current bid" }, 400);
         const bidId = crypto.randomUUID();
@@ -299,7 +439,7 @@ export default {
                   SUM(CASE WHEN m.to_user = ?1 AND m.read_at IS NULL THEN 1 ELSE 0 END) OVER (PARTITION BY COALESCE(m.lot_id, ''), CASE WHEN m.from_user = ?1 THEN m.to_user ELSE m.from_user END) AS unread
                 FROM messages m WHERE m.from_user = ?1 OR m.to_user = ?1
               )
-              SELECT c.id AS last_message_id, c.lot_id, c.other_id, c.body AS last_body, c.from_user AS last_from, c.created_at AS last_at, c.unread,
+              SELECT c.id AS last_message_id, c.lot_id, c.other_id, c.body AS last_body, c.from_user AS last_from, c.kind AS last_kind, c.created_at AS last_at, c.unread,
                 l.title AS lot_title, l.image_keys AS lot_image_keys, u.name AS other_name
               FROM c LEFT JOIN lots l ON l.id = c.lot_id LEFT JOIN users u ON u.id = c.other_id
               WHERE c.rn = 1 ORDER BY c.created_at DESC LIMIT 100`).bind(userId).all();
@@ -307,7 +447,7 @@ export default {
               id: `${r.lot_id || "none"}.${r.other_id}`,
               lot_id: r.lot_id, lot_title: r.lot_title, lot_image_keys: r.lot_image_keys,
               other_id: r.other_id, other_name: r.other_name || (r.other_id === "demo" ? "Lot-ly seller" : "User"),
-              last_body: r.last_body, last_from_me: r.last_from === userId, last_at: r.last_at, unread: r.unread || 0,
+              last_body: r.last_body, last_from_me: r.last_from === userId, last_kind: r.last_kind || "user", last_at: r.last_at, unread: r.unread || 0,
             }));
             return json({ conversations, unread_total: conversations.reduce((n, c) => n + c.unread, 0) });
           }
@@ -317,7 +457,7 @@ export default {
           if (!sub || sub === "messages") {
             if (request.method === "GET") {
               const { results } = await env.DB.prepare(`
-                SELECT id, lot_id, from_user, to_user, body, created_at, read_at FROM messages
+                SELECT id, lot_id, from_user, to_user, body, created_at, read_at, kind FROM messages
                 WHERE ((from_user = ?1 AND to_user = ?2) OR (from_user = ?2 AND to_user = ?1)) AND COALESCE(lot_id, '') = ?3
                 ORDER BY created_at ASC, rowid ASC LIMIT 500`).bind(userId, conv.otherId, conv.lotId || "").all();
               const lot = conv.lotId ? await env.DB.prepare("SELECT id, title, image_keys, current_bid, status, seller_id FROM lots WHERE id = ?").bind(conv.lotId).first() : null;
@@ -326,7 +466,7 @@ export default {
               if (!other && results.length === 0 && !(lot && lot.seller_id === conv.otherId)) return json({ error: "User not found" }, 404);
               return json({
                 conversation: { id: `${conv.lotId || "none"}.${conv.otherId}`, lot, other_id: conv.otherId, other_name: other?.name || (conv.otherId === "demo" ? "Lot-ly seller" : "User") },
-                messages: results.map((m) => ({ ...m, mine: m.from_user === userId })),
+                messages: results.map((m) => ({ ...m, kind: m.kind || "user", mine: m.from_user === userId && (m.kind || "user") !== "system" })),
               });
             }
             if (request.method === "POST" && sub === "messages") {
@@ -494,7 +634,7 @@ export default {
             else if (action === "refund") {
               const closed = await env.DB.prepare(`UPDATE claims SET status = 'resolved_refund', resolution = 'refund', resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ? AND status IN ${ACTIVE_CLAIM}`).bind(userId, now, now, claimId).run();
               if (!closed.meta.changes) return conflict();
-              const refunded = await refundBuyer(orderRow);
+              const refunded = await refundBuyer(env, now, orderRow);
               if (!refunded) {
                 // order is no longer refundable (e.g. already confirmed/refunded): don't leave a resolved claim claiming a refund
                 await env.DB.prepare("UPDATE claims SET status = ?, resolution = NULL, resolved_by = NULL, resolved_at = NULL WHERE id = ?").bind(claim.status, claimId).run();
@@ -512,8 +652,8 @@ export default {
             const closed = await env.DB.prepare(`UPDATE claims SET status = ?, resolution = ?, resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ? AND status = 'escalated'`).bind(outcome === "refund" ? "resolved_refund" : "resolved_release", outcome, userId, now, now, claimId).run();
             if (!closed.meta.changes) return conflict();
             const moved = outcome === "refund"
-              ? await refundBuyer(orderRow)
-              : await releaseToSeller(orderRow, ", delivered_at = COALESCE(delivered_at, ?)", [now], "");
+              ? await refundBuyer(env, now, orderRow)
+              : await releaseToSeller(env, now, orderRow, ", delivered_at = COALESCE(delivered_at, ?)", [now], "");
             if (!moved) {
               await env.DB.prepare("UPDATE claims SET status = 'escalated', resolution = NULL, resolved_by = NULL, resolved_at = NULL WHERE id = ?").bind(claimId).run();
               return json({ error: "Order can no longer be moved (already confirmed or refunded)" }, 409);
@@ -571,7 +711,7 @@ export default {
             if (order.status !== "delivered") return json({ error: `Cannot confirm an order that is ${order.status}` }, 409);
             if (["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(order.claim_status)) return json({ error: "A buyer protection claim is open on this order. Resolve or withdraw it before confirming." }, 409);
             // Release the held funds to the seller exactly once (atomic; blocked by an active claim even if one is opened concurrently).
-            const ok = await releaseToSeller(order, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
+            const ok = await releaseToSeller(env, now, order, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
             result = { meta: { changes: ok ? 1 : 0 } };
           }
           if (!result.meta.changes) return json({ error: "Order was updated by someone else, refresh and try again" }, 409);
@@ -602,7 +742,7 @@ export default {
         env.DB.prepare(`SELECT
             SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
             SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold,
-            SUM(CASE WHEN status = 'ended' THEN 1 ELSE 0 END) AS ended,
+            SUM(CASE WHEN status = 'ended' AND relisted_to IS NULL THEN 1 ELSE 0 END) AS ended,
             COALESCE(SUM(views), 0) AS views_total
           FROM lots WHERE seller_id = ?`).bind(userId).first(),
         env.DB.prepare("SELECT COUNT(*) AS n FROM offers o JOIN lots l ON l.id = o.lot_id WHERE l.seller_id = ? AND o.status = 'pending'").bind(userId).first(),
@@ -656,7 +796,7 @@ export default {
         await env.DB.prepare("UPDATE offers SET status = ? WHERE id = ?").bind(body.action, body.offer_id).run();
         if (body.action === "accepted") {
           const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(offer.lot_id).first();
-          const order = await createOrder({ lot, buyerId: offer.buyer_id, amount: offer.amount, source: "offer" });
+          const order = await createOrder(env, now, { lot, buyerId: offer.buyer_id, amount: offer.amount, source: "offer" });
           return json({ status: body.action, order_id: order.id });
         }
         return json({ status: body.action });
@@ -681,7 +821,7 @@ export default {
         const sold = await env.DB.prepare("UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active'").bind(lot.id).run();
         if (!sold.meta.changes) return json({ error: "Lot not available" }, 400);
         // Seller funds are held as pending on the order and only credited to balance when the buyer confirms receipt.
-        const order = await createOrder({ lot, buyerId: session.user_id, amount: itemPrice, source: "purchase" });
+        const order = await createOrder(env, now, { lot, buyerId: session.user_id, amount: itemPrice, source: "purchase" });
         return json({ status: "purchased", itemPrice, fee, total, order_id: order.id });
       } catch (e) {
         return json({ error: e.message }, 400);
