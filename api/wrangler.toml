@@ -11,3 +11,7 @@ migrations_dir = "migrations"
 [[r2_buckets]]
 binding = "IMAGES"
 bucket_name = "lot-ly-images"
+
+# Close expired auctions and auto-confirm delivered orders while the site is idle.
+[triggers]
+crons = ["*/10 * * * *"]
