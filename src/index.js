@@ -35,11 +35,17 @@ const HERO_WIDTH = 800;
 const injectLotBoot = (html, payload, heroUrl) => {
   if (!html || !payload) return html;
   const json = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const title = esc((payload.lot && payload.lot.title) || "");
   const preload = heroUrl
     ? `<link rel="preload" as="image" href="${esc(heroUrl)}" fetchpriority="high" />\n`
     : "";
   const boot = `${preload}<script type="application/json" id="lot-boot">${json}</script>\n`;
-  return html.replace("</head>", `${boot}</head>`);
+  html = html.replace("</head>", `${boot}</head>`);
+  if (heroUrl) {
+    const shell = `<style id="item-boot-photo-css">@media (max-width:899px){#item-boot-photo{position:fixed;top:0;left:0;right:0;height:320px;z-index:301;overflow:hidden;background:#f5f5f5;pointer-events:none}#item-boot-photo img{width:100%;height:100%;object-fit:cover;display:block}}@media (min-width:900px){#item-boot-photo{display:none!important}}</style>\n<div id="item-boot-photo" aria-hidden="true"><img src="${esc(heroUrl)}" alt="${title}" width="800" height="800" fetchpriority="high" decoding="async"/></div>\n`;
+    html = html.replace("</body>", `${shell}</body>`);
+  }
+  return html;
 };
 
 const STATIC_META = {
