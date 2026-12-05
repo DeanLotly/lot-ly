@@ -1064,7 +1064,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
           ) : null}
           {canBundle && !inBundleMode && tab === 'listings' ? <div style={{ marginTop: 10 }}><button type="button" onClick={startBundle} style={{ padding: '10px 16px', minHeight: 44, borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Shop bundle</button></div> : null}
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start', flex: narrow ? '1 1 100%' : '0 0 auto' }}>
+        <div className="shop-header-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start', flex: narrow ? '1 1 100%' : '0 0 auto' }}>
           <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} />
           {!mine ? <button type="button" disabled={busy} onClick={follow} style={{ padding: '10px 14px', minHeight: 44, borderRadius: 10, border: 'none', background: seller.following ? '#eee' : '#111', color: seller.following ? '#111' : '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{seller.following ? 'Following' : 'Follow'}</button> : null}
           {!mine ? <button type="button" onClick={messageShop} style={{ padding: '10px 14px', minHeight: 44, borderRadius: 10, border: '1px solid #111', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Message</button> : null}
@@ -1261,7 +1261,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onOffer, onPurchase, o
     if (!pending) return null
     const desk = width >= 900
     return (
-      <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'center', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }}>
+      <div className="lot-detail-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'flex-start', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }}>
         <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desk ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           <div style={{ display: 'flex', flexDirection: desk ? 'row' : 'column', gap: desk ? 28 : 0, padding: desk ? 24 : 0, minHeight: desk ? 640 : undefined }}>
             <div style={{ flex: desk ? '1 1 48%' : 'none', width: desk ? '48%' : '100%' }}>

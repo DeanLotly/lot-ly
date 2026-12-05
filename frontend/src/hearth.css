@@ -978,3 +978,9 @@
   color: var(--chip-active-fg);
   border-color: var(--chip-active-border);
 }
+
+@media (max-width: 559px) {
+  [data-theme="hearth"] .shop-header-actions {
+    flex: 1 1 100% !important;
+  }
+}
