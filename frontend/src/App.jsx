@@ -770,7 +770,7 @@ export default function App() {
     try {
       const res = await apiFetch('/api/orders/' + orderId + '/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body || {}) })
       const data = await res.json()
-      setToast(data.error || ({ ship: 'Marked as shipped', deliver: 'Marked as delivered', confirm: 'Receipt confirmed', pickup: 'Marked as picked up', label: 'Label request sent' })[action])
+      setToast(data.error || ({ ship: 'Marked as shipped', deliver: 'Marked as delivered', confirm: 'Receipt confirmed', pickup: 'Marked as picked up', label: 'Label request sent', cancel: 'Order cancelled and refunded', 'cancel-request': 'Cancellation request sent', 'cancel-decline': 'Request declined' })[action])
     } catch {
       setToast('Could not update order')
     }
@@ -1585,7 +1585,7 @@ export default function App() {
         )}
         {(tab === 'home') && (
           <div style={{ minHeight: 88 }}>
-          <FilterBar filters={filters} total={lotsLoading && !lots.length ? undefined : lotTotal} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} onSaveSearch={saveSearch} />
+          <FilterBar filters={filters} total={usingForYou ? (feedLoading ? undefined : feedTotal) : (lotsLoading && !lots.length ? undefined : lotTotal)} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} onSaveSearch={saveSearch} />
           </div>
         )}
         {tab === 'home' && (

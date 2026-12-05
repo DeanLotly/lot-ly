@@ -3,6 +3,7 @@ import { CLAIM_HELP } from '../../shared/help.js'
 import { AdminTickets } from './SupportInbox.jsx'
 import NotificationPrefs from './NotificationPrefs.jsx'
 import { lotPhotoAlt } from '../../shared/notify-prefs.js'
+import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
 import {
   API, IMG_ORIGIN, authHeaders, getToken, apiFetch, apiJson,
@@ -874,6 +875,79 @@ export function ReturnPanel({ order, isSeller, onReload }) {
   )
 }
 
+// Feature 37: cancel an unshipped order (buyer: instantly in the grace period or when the seller is late, otherwise a request; seller: any time).
+function CancelPanel({ order, onAction }) {
+  const cs = order.cancel
+  const isSeller = order.role === 'seller'
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  if (order.status !== 'pending' || !cs) return null
+  const btn = { padding: '7px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }
+  const field = { width: '100%', padding: 8, borderRadius: 8, border: '1px solid #d9d2c3', fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', marginTop: 6 }
+  const run = async (action, body) => {
+    setBusy(true); setErr('')
+    await onAction(order.id, action, body)
+    setBusy(false); setOpen(false)
+  }
+  const mode = isSeller ? 'cancel' : cs.can_cancel ? 'cancel' : 'cancel-request'
+  const submit = () => {
+    if (!reason) { setErr('Pick a reason first.'); return }
+    run(mode, { reason, note: note.trim() })
+  }
+  const buyerRequested = isSeller && order.cancel_requested_at && !order.cancel_request_declined_at
+  return (
+    <div style={{ marginTop: 8 }}>
+      {buyerRequested && (
+        <div role="status" style={{ padding: '10px 12px', background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 10, fontSize: 13, marginBottom: 8 }}>
+          <div style={{ fontWeight: 700 }}>The buyer asked to cancel this order</div>
+          <div style={{ color: '#5C4A3A', marginTop: 2 }}>Reason: {cancelReasonLabel(order.cancel_request_reason)}{order.cancel_request_note ? ` — “${order.cancel_request_note}”` : ''}</div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+            <button type="button" disabled={busy} onClick={() => run('cancel', { reason: 'buyer_requested' })} style={{ ...btn, background: '#1b6b45', color: '#fff', border: '1px solid #1b6b45', fontWeight: 600 }}>Approve and refund {money(order.total)}</button>
+            <button type="button" disabled={busy} onClick={() => run('cancel-decline', {})} style={btn}>Decline</button>
+          </div>
+        </div>
+      )}
+      {!isSeller && cs.requested && <div role="status" style={{ fontSize: 12, color: '#7a3b16', background: '#f8efe4', border: '1px solid #e6d4be', borderRadius: 8, padding: '8px 10px' }}>You asked the seller to cancel ({cancelReasonLabel(order.cancel_request_reason)}). We'll let you know what they decide. If it never ships, the order cancels itself.</div>}
+      {!isSeller && cs.declined && <div role="status" style={{ fontSize: 12, color: '#7a3b16', background: '#f8efe4', border: '1px solid #e6d4be', borderRadius: 8, padding: '8px 10px' }}>The seller declined your cancellation request and plans to ship. You can message them from the item page.</div>}
+      {(cs.can_cancel || cs.can_request) && !open && (
+        <div>
+          <button type="button" onClick={() => { setOpen(true); setReason('') }} style={btn}>{mode === 'cancel' ? 'Cancel order' : 'Request cancellation'}</button>
+          {!isSeller && cs.can_cancel && cs.grace_ends_at && <span style={{ fontSize: 11, color: '#6b6b6b', marginLeft: 8 }}>Free to cancel until {fmtDate(cs.grace_ends_at)}</span>}
+          {!isSeller && cs.can_cancel && !cs.grace_ends_at && cs.late && <span style={{ fontSize: 11, color: '#6b6b6b', marginLeft: 8 }}>The seller is late, so you can cancel now</span>}
+        </div>
+      )}
+      {open && (
+        <div style={{ padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>{mode === 'cancel' ? (isSeller ? `Cancel this order and refund ${buyerLabel(order)}?` : 'Cancel this order?') : 'Ask the seller to cancel?'}</div>
+          <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>
+            {mode === 'cancel'
+              ? (isSeller ? `${money(order.total)} goes back to the buyer and the item can be relisted. Cancelling because you can't ship counts against your seller record.` : `${money(order.total)} goes back to your ${order.payment_method === 'stripe' ? 'card' : 'balance'}.`)
+              : 'The seller has already started preparing it, so they need to agree. You are only refunded if they approve or never ship.'}
+          </div>
+          <label style={{ display: 'block', fontSize: 12, marginTop: 8 }}>Reason
+            <select value={reason} onChange={e => setReason(e.target.value)} style={field}>
+              <option value="">Select a reason</option>
+              {cs.reasons.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+            </select>
+          </label>
+          <label style={{ display: 'block', fontSize: 12, marginTop: 8 }}>Note (optional)
+            <textarea value={note} onChange={e => setNote(e.target.value)} maxLength={300} rows={2} style={field} />
+          </label>
+          {err && <div role="alert" style={{ color: '#b42318', fontSize: 12, marginTop: 6 }}>{err}</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+            <button type="button" disabled={busy} onClick={submit} style={{ ...btn, background: '#b42318', color: '#fff', border: '1px solid #b42318', fontWeight: 600 }}>{mode === 'cancel' ? 'Confirm cancellation' : 'Send request'}</button>
+            <button type="button" disabled={busy} onClick={() => setOpen(false)} style={btn}>Keep order</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+const buyerLabel = (o) => (o.buyer_name || 'the buyer')
+
 export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onCheckout, onReload }) {
   const [carrier, setCarrier] = useState('USPS')
   const [tracking, setTracking] = useState('')
@@ -902,8 +976,9 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
   const baseSteps = pickup
     ? [{ key: 'pending', label: 'Order placed', at: 'created_at' }, { key: 'picked_up', label: 'Picked up', at: 'picked_up_at' }, { key: 'confirmed', label: 'Pickup confirmed', at: 'confirmed_at' }]
     : ORDER_STEPS
+  const cancelled = refunded && !!order.cancelled_at
   const current = refunded ? (pickup ? 1 : 2) : baseSteps.findIndex(s => s.key === order.status)
-  const steps = refunded ? [...baseSteps.slice(0, pickup ? 2 : 3), { key: 'refunded', label: 'Refunded', at: 'refunded_at' }] : baseSteps
+  const steps = refunded ? [...baseSteps.slice(0, pickup ? 2 : 3), { key: 'refunded', label: cancelled ? 'Cancelled' : 'Refunded', at: 'refunded_at' }] : baseSteps
   const guessedCarrier = detectCarrier(tracking) || carrier
   const trackHref = order.tracking_url || trackingUrl(order.carrier, order.tracking_number)
   const other = isSeller ? order.buyer_name || 'Buyer' : order.seller_name || 'Seller'
@@ -1100,6 +1175,8 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           🛡 Claim: <b>{CLAIM_STATUS_LABEL[order.claim_status] || order.claim_status}</b>{order.claim_active ? ' · payout on hold' : ''} · View →
         </div>
       )}
+      <CancelPanel order={order} onAction={onAction} />
+      {cancelled && <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 6 }}>{cancelledSummary(order, order.role)}{order.cancel_note ? ` “${order.cancel_note}”` : ''}{isSeller && order.cancel_by !== 'seller' ? ' You can relist the item from My listings.' : ''}</div>}
       {refunded && <div style={{ fontSize: 12, color: '#c00', fontWeight: 600, marginTop: 6 }}>{isSeller ? 'Order refunded to the buyer' : `Refunded ${money(order.total)} ${order.payment_method === 'stripe' ? 'to your card' : 'to your balance'}`}</div>}
       <ReturnPanel order={order} isSeller={isSeller} onReload={onReload} />
       {!isSeller && order.can_claim && onClaim && (
@@ -2105,6 +2182,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
         <StatTile label="Active listings" value={stats.active || 0} />
         <StatTile label="Sold listings" value={stats.sold_listings || 0} sub={stats.ended ? `${stats.ended} ended unsold` : undefined} />
         <StatTile label="Listing views" value={(stats.views_total || 0).toLocaleString()} />
+        {stats.cancelled > 0 && <StatTile label="Cancelled orders" value={stats.cancelled} sub={stats.seller_cancelled_90d ? `${stats.seller_cancelled_90d} on your side in the last 90 days` : 'none caused by you'} onClick={() => onNav('orders', 'selling')} />}
         {stats.bundle_orders > 0 && <StatTile label="Bundle orders" value={stats.bundle_orders} sub={`${stats.items_sold || 0} items sold · ${money(stats.bundle_discounts)} in discounts`} />}
       </div>
       <SalesChart daily={stats.daily || []} />

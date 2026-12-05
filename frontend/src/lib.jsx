@@ -1872,6 +1872,9 @@ export const NOTIF_PREF_LABELS = {
   return_received: 'Returns received',
   return_refunded: 'Return refunds',
   return_escalated: 'Returns escalated',
+  order_cancelled: 'Order cancellations',
+  order_cancel_requested: 'Cancellation requests',
+  order_cancel_declined: 'Cancellation requests declined',
   support_reply: 'Support replies',
   safety_warning: 'Safety notices',
 }

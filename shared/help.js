@@ -181,6 +181,20 @@ export const HELP_ARTICLES = [
     ],
   },
   {
+    category: "buying",
+    slug: "cancelling-an-order",
+    title: "Cancelling an order",
+    description: "When a buyer or seller can cancel an order that hasn't shipped, and what happens to the money.",
+    body: [
+      p("You can cancel an order that has been paid but not shipped. Open Account → My orders, find the order, and choose Cancel order (or Request cancellation). Once an order has shipped, use a return or a Buyer Protection claim instead."),
+      p("Buyers can cancel on their own for 30 minutes after paying, and any time after the seller misses the listing’s handling time. In between, the seller may already be packing it, so you send a cancellation request. The seller can approve it (you are refunded in full) or decline it."),
+      p("Sellers can cancel an unshipped order at any time and pick a reason, such as the item no longer being available. The buyer is refunded in full. Cancelling because you can’t ship, or never shipping, is counted on your seller dashboard for 90 days. Approving a buyer’s own request is not."),
+      p("If an order sits unshipped for 4 days after its handling time, it cancels itself and the buyer is refunded in full."),
+      L(p("The refund goes straight back to the buyer’s Lot-ly balance and appears in the wallet history as a refund. The item stays marked sold until the seller relists it from My listings.")),
+      C(p("A card payment is refunded to the original card, which can take a few days to show up. The item stays marked sold until the seller relists it from My listings.")),
+    ],
+  },
+  {
     category: "returns",
     slug: "return-policies",
     title: "Return policies",
