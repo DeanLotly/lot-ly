@@ -3,6 +3,7 @@ import { offerTrust } from "./offer-trust.js";
 import { combineShipping, rulesOf, parseCombinedShip, describeCombinedShip } from "../../shared/combined-shipping.js";
 import { cancelState, shipByOf, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
 import { similarSold, priceSuggestion } from "./pricing.js";
+import { dropAlertsApply, isMeaningfulDrop, priceDropNote } from "./price-drop.js";
 import { claimBuyItNow } from "./buy-it-now.js";
 import { priceNudgesFor, salesBreakdown, forgetInsights, watchersToNotify } from "./insights.js";
 import { sellFromStock, pickStock, resolveStockInput, stockWriteStatements, loadVariants, loadVariantsFor, publicVariant, decrementStatement, stockLineStatement, afterSaleStatements } from "./stock.js";
@@ -1044,14 +1045,14 @@ const shapeOffer = (o, userId, now) => {
 
 const notifyPriceDropFavoriters = async (env, now, lot, oldPrice, newPrice) => {
   try {
-    const { results } = await env.DB.prepare("SELECT user_id FROM favorites WHERE lot_id = ?").bind(lot.id).all();
+    if (!dropAlertsApply(lot) || !isMeaningfulDrop(oldPrice, newPrice)) return;
+    const note = priceDropNote(lot, oldPrice, newPrice);
+    const { results } = await env.DB.prepare("SELECT user_id FROM favorites WHERE lot_id = ? LIMIT 500").bind(lot.id).all();
     for (const row of results || []) {
       if (!row.user_id || row.user_id === lot.seller_id) continue;
       await notify(env, now, {
         userId: row.user_id, actorId: lot.seller_id, type: "price_drop",
-        title: "Price dropped",
-        body: `${lot.title || "A listing you favorited"} dropped from ${moneyText(oldPrice)} to ${moneyText(newPrice)}.`,
-        link: "/item/" + encodeURIComponent(lot.id),
+        title: note.title, body: note.body, link: note.link,
         entityType: "lot", entityId: lot.id, eventKey: `price_drop:${lot.id}:${newPrice}`,
       });
     }
@@ -1170,7 +1171,7 @@ const relatedLots = async (env, lot, viewer) => {
      FROM lots l LEFT JOIN users u ON u.id = l.seller_id
      WHERE l.seller_id = ? AND l.id != ? AND l.status = 'active'
        ${demoSql} ${blockSql}
-     ORDER BY l.created_at DESC
+     ORDER BY (l.listing_type = 'fixed') DESC, l.created_at DESC
      LIMIT 8`
   ).bind(...moreBinds).all();
   return { similar: similar || [], more_from_seller: more || [] };
@@ -1499,7 +1500,7 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
           COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
 
-const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from,
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from, l.previous_price, l.price_dropped_at,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count,

@@ -34,6 +34,9 @@ export const INSTANT_EMAIL_TYPES = new Set([
   "order_cancelled", "order_cancel_requested", "order_cancel_declined",
 ])
 
+// Feature 51: price-drop alerts are in-app by default. The instant email stays available as an opt-in.
+export const EMAIL_OFF_BY_DEFAULT = new Set(["price_drops"])
+
 export const DEFAULT_TZ = "America/Chicago"
 export const DEFAULT_QUIET = { enabled: false, start: "22:00", end: "08:00", tz: DEFAULT_TZ }
 
@@ -57,7 +60,7 @@ export const defaultMatrix = () => {
       : {
         in_app: true,
         email_digest: hasDigest,
-        email_instant: hasInstant,
+        email_instant: hasInstant && !EMAIL_OFF_BY_DEFAULT.has(cat.id),
       }
   }
   return matrix
