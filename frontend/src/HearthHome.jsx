@@ -1,4 +1,5 @@
 import { CATS, lotImageSrc, Countdown, PriceView, apiFetch, BidStateBadge, itemPath, lotPhotoAlt } from './lib.jsx'
+import { HeartIcon } from './Heart50.jsx'
 import { useEffect, useRef, useState } from 'react'
 
 export const HEARTH_THEME = 'hearth'
@@ -344,8 +345,8 @@ function RailCard({ lot, onOpen, watched, onWatch }) {
         </span>
         {lot.my_bid_state ? <span style={{ position: 'absolute', top: 36, left: 8 }}><BidStateBadge lot={lot} /></span> : null}
         {onWatch && (
-          <button type="button" className={'watch-btn' + (watched ? ' is-on' : '')} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }}>
-            {watched ? '♥' : '♡'}
+          <button type="button" className={'watch-btn' + (watched ? ' is-on' : '')} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} aria-pressed={!!watched} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }}>
+            <HeartIcon on={watched} />
           </button>
         )}
       </div>

@@ -531,16 +531,6 @@
 [data-theme="hearth"] .lot-meta,
 [data-theme="hearth"] .lot-seller { color: var(--muted) !important; }
 [data-theme="hearth"] .price-view { color: var(--price) !important; font-weight: 700; }
-[data-theme="hearth"] .watch-btn {
-  background: #FBF6EE !important;
-  color: var(--accent) !important;
-  border: 1px solid #E0CDB6 !important;
-  box-shadow: none;
-}
-[data-theme="hearth"] .watch-btn.is-on {
-  color: var(--accent) !important;
-  animation: hearth-heart 0.45s ease;
-}
 @keyframes hearth-heart {
   0% { transform: scale(1); }
   30% { transform: scale(1.28); }
@@ -742,11 +732,6 @@
 [data-theme="hearth"] .rail-count {
   color: #8B3410 !important;
   font-weight: 600;
-}
-[data-theme="hearth"] .hearth-rail-photo .watch-btn {
-  min-width: 36px;
-  min-height: 36px;
-  padding: 0;
 }
 
 /* Feature 23 — Vinted-style messaging + PWA, Hearth chrome */
@@ -1494,3 +1479,22 @@
   [data-theme="hearth"] .shop-avatar img { width: 72px !important; height: 72px !important; }
   [data-theme="hearth"] .shop-id { flex: 1 1 0; min-width: 0; }
 }
+
+/* ---- Feature 50: the card heart, Vinted style: a soft round button in the photo's top-right corner, no square box ---- */
+[data-theme="hearth"] .watch-btn {
+  position: absolute; top: 8px; right: 8px; z-index: 2;
+  box-sizing: border-box; min-width: 32px; width: 32px; height: 32px; min-height: 32px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  background: rgba(255, 252, 247, 0.94) !important; color: #4A3A2C !important;
+  border: none !important; border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(34, 24, 15, 0.28); cursor: pointer; line-height: 1;
+  -webkit-tap-highlight-color: transparent;
+}
+[data-theme="hearth"] .watch-btn::before { content: ""; position: absolute; inset: -6px; border-radius: 999px; } /* hit area is 44px, the circle stays 32px */
+[data-theme="hearth"] .watch-btn.has-count { width: auto; padding: 0 9px 0 8px; }
+[data-theme="hearth"] .watch-btn .watch-heart { display: block; flex: none; }
+[data-theme="hearth"] .watch-btn .watch-count { font: 600 12px/1 var(--font-body, inherit); color: #4A3A2C; }
+[data-theme="hearth"] .watch-btn:hover { background: #fff !important; }
+[data-theme="hearth"] .watch-btn:focus-visible { outline: 3px solid var(--accent, #9E3B12); outline-offset: 2px; }
+[data-theme="hearth"] .watch-btn.is-on { color: #C23A1E !important; animation: hearth-heart 0.45s ease; }
+@media (prefers-reduced-motion: reduce) { [data-theme="hearth"] .watch-btn.is-on { animation: none; } }

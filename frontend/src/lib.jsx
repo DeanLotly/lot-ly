@@ -14,6 +14,7 @@ import { ReplyBox } from './Away45.jsx'
 import { CombinedShipNote } from './Away46.jsx'
 import { combineShipping, rulesOf as combinedRulesOf } from '../../shared/combined-shipping.js'
 import { Icons } from './HeaderNav50.jsx'
+import { HeartIcon } from './Heart50.jsx'
 import { OfferModal } from './OfferModal50.jsx'
 import { acceptsOffers } from '../../shared/offers.js'
 
@@ -1893,8 +1894,8 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         {!!lot.seller_away && <div style={{ position: 'absolute', bottom: 8, left: 8, background: '#f3effb', color: '#5b4a8a', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Seller away</div>}
         {pick && pick.selectable && <div style={{ position: 'absolute', top: 36, left: 8, width: 22, height: 22, borderRadius: 6, background: pick.selected ? '#111' : 'rgba(255,255,255,0.92)', color: '#fff', border: '2px solid #111', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700 }}>{pick.selected ? '✓' : ''}</div>}
         {!!lot.seller_is_demo && <div className="badge-demo" style={{ position: 'absolute', top: 8, left: 88, background: '#efe6d0', color: '#6a5416', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Demo</div>}
-        <button type="button" className={'watch-btn' + (watched ? ' is-on' : '')} onClick={e => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} style={{ position: 'absolute', top: 8, right: 8, zIndex: 2, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: 18, minWidth: 36, minHeight: 36, padding: '0 8px', fontSize: 15, cursor: 'pointer' }}>
-          {watched ? '♥' : '♡'}{Number(lot.favorite_count) > 0 ? <span style={{ fontSize: 10, marginLeft: 3, color: '#666' }}>{lot.favorite_count}</span> : null}
+        <button type="button" className={'watch-btn' + (watched ? ' is-on' : '') + (Number(lot.favorite_count) > 0 ? ' has-count' : '')} onClick={e => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} aria-pressed={!!watched}>
+          <HeartIcon on={watched} />{Number(lot.favorite_count) > 0 ? <span className="watch-count">{lot.favorite_count}</span> : null}
         </button>
       </div>
       <div style={{ padding: '10px 10px 12px', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
