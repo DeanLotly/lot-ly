@@ -26,6 +26,7 @@ const SupportInbox = lazy(() => import('./SupportInbox.jsx').then((m) => ({ defa
 const CreateModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CreateModal })))
 const CheckoutModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CheckoutModal })))
 const PayoutsPage = lazy(() => import('./PayoutsPages.jsx').then((m) => ({ default: m.PayoutsPage })))
+import { AccountEmpty, FirstRun } from './Empty50.jsx'
 import { WatchlistIcon, MessagesIcon, PhoneTabBar, InboxTabs } from './HeaderNav50.jsx'
 import { AccountSidebar, AccountListMenu, AccountHub, AccountBackBar, AccountMenu, HUB_SECTIONS } from './AccountNav.jsx'
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
@@ -33,6 +34,7 @@ const SellerDashboard = lazy(() => import('./AccountKit.jsx').then((m) => ({ def
 const MyListings = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.MyListings })))
 const RelistModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.RelistModal })))
 const ReturnsPage = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.ReturnsPage })))
+const OrderDetails = lazy(() => import('./Details50.jsx').then((m) => ({ default: m.OrderDetails })))
 const OrderCard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.OrderCard })))
 const AddressBook = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AddressBook })))
 const NotificationsPage = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.NotificationsPage })))
@@ -129,6 +131,8 @@ export default function App() {
   const tab = (route.name === 'search' || route.name === 'category') ? 'home' : (route.name === 'shop' ? 'seller' : route.name)
   const hearthCounts = useHearthCounts(lotTotal, tab === 'item' || tab === 'seller')
   const accountSection = route.name === 'account' ? route.section : 'overview'
+  const orderDetailId = route.name === 'account' && route.section === 'orders' ? (route.orderId || null) : null
+  const [detailExtra, setDetailExtra] = useState(null)
   const cat = (CATS.find(c => (c.slugs || [])[0] === filters.category) || {}).id || (filters.category ? filters.category : 'All')
   const showTiles = tab === 'home' && !filtersActive(filters)
   const [tilesSentinelRef, pastTiles] = usePastTiles(showTiles)
@@ -808,6 +812,18 @@ export default function App() {
     if (res.lot) openLot(res.lot)
   }
 
+  // Feature 50: Order details. The list is already loaded for Purchases; an order that isn't in it (older ones) is fetched on its own.
+  useEffect(() => {
+    if (!orderDetailId || !user) { setDetailExtra(null); return }
+    loadOrders()
+    let alive = true
+    apiJson('/api/orders/' + encodeURIComponent(orderDetailId)).then((d) => {
+      if (!alive) return
+      setDetailExtra(d && d.order ? { ...d.order, role: d.order.role || (d.order.buyer_id === user.id ? 'buyer' : 'seller') } : { id: orderDetailId, error: (d && d.error) || 'We could not find that order.' })
+    }).catch(() => { if (alive) setDetailExtra({ id: orderDetailId, error: 'We could not load that order.' }) })
+    return () => { alive = false }
+  }, [orderDetailId, user && user.id])
+
   const orderAction = async (orderId, action, body) => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
@@ -1425,6 +1441,8 @@ export default function App() {
               {HUB_SECTIONS.includes(accountSection) && <AccountHub hub={accountSection} labels={ACCOUNT_LABELS} go={go} counts={navCounts} />}
         {tab === 'account' && user && accountSection === 'overview' && (
           <div style={{ marginBottom: 16 }}>
+            {stats && !stats.error && !(stats.sales || stats.active || stats.sold_listings || stats.ended) && orders.length === 0 && convsLoaded && convs.length === 0 && offers.length === 0
+              ? <FirstRun name={user.name} onBrowse={() => go('/')} onAddress={() => go('/account/addresses')} onSell={() => setShowCreate(true)} /> : null}
             <div onClick={() => go('/account/wallet')} style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #eee', cursor: 'pointer' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <div style={{ fontSize: 13, color: '#6b6b6b' }}>Available</div>
@@ -1503,7 +1521,7 @@ export default function App() {
             {!route.convId && <InboxTabs active="messages" unread={unreadTotal} pending={offersPending} go={go} />}
             {route.convId
               ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} onBuy={(lot) => openCheckout({ lotId: lot.id })} onMakeOffer={(lot, amount) => placeOffer(lot.id, amount, { stay: true })} onViewOrder={() => go('/account/orders')} onReport={openReport} onBlock={toggleBlock} onOpenLot={(id) => openLot(id)} onCheckoutOrder={openCheckout} />
-              : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} showingArchived={showingArchived} onToggleView={setInboxView} onArchive={toggleArchive} />}
+              : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} showingArchived={showingArchived} onToggleView={setInboxView} onArchive={toggleArchive} onBrowse={() => go('/')} />}
           </div>
         )}
         {tab === 'account' && user && accountSection === 'listings' && (
@@ -1542,7 +1560,19 @@ export default function App() {
             : <AdminConsole claims={adminClaims} reports={adminReports} onOpenClaim={setOpenClaimId} onReloadReports={loadAdminClaims} />
         )}
         {tab === 'account' && user && accountSection === 'addresses' && <AddressBook />}
-        {tab === 'account' && user && (accountSection === 'orders' || accountSection === 'sales') && (() => {
+        {tab === 'account' && user && accountSection === 'orders' && orderDetailId && (() => {
+          const fromList = orders.find(o => o.id === orderDetailId)
+          const extra = detailExtra && detailExtra.id === orderDetailId ? detailExtra : null
+          const order = fromList || (extra && !extra.error ? extra : null)
+          if (order && order.role === 'seller') return <OrderDetails order={null} error="That order is one you sold. Find it under Sales." onBack={() => go('/account/sales')} />
+          return (
+            <OrderDetails order={order} loading={!extra} error={extra && extra.error} onBack={() => go('/account/orders')}
+              onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders}
+              onMessageSeller={(o) => go('/account/messages/' + encodeURIComponent(o.lot_id + '.' + o.seller_id))}
+              onOpenLot={(o) => go('/item/' + encodeURIComponent(o.lot_id))} onViewReturns={() => go('/account/returns')} />
+          )
+        })()}
+        {tab === 'account' && user && (accountSection === 'orders' || accountSection === 'sales') && !orderDetailId && (() => {
           const selling = accountSection === 'sales'
           const mine = orders.filter(o => o.role === (selling ? 'seller' : 'buyer'))
           const otherCount = orders.filter(o => o.role === (selling ? 'buyer' : 'seller')).length
@@ -1553,15 +1583,15 @@ export default function App() {
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selling ? 'Sales' : 'Purchases'} ({mine.length})</h2>
                 {selling && toShipNow > 0 && <span className="sales-to-ship" style={{ fontSize: 13, fontWeight: 600, color: '#9E3B12' }}>{toShipNow} to ship</span>}
               </div>
-              {mine.length === 0 && (
-                <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>{selling ? 'No sales yet. When something sells it shows up here, ready to ship.' : 'No purchases yet'}</div>
-              )}
+              {mine.length === 0 && (selling
+                ? <AccountEmpty title="Nothing sold yet" body="When something sells it shows up here, ready to ship. Clear photos and an honest description help it sell." primary={{ label: 'Sell an item', onClick: () => setShowCreate(true) }} secondary={{ label: 'See your listings', onClick: () => go('/account/listings') }} />
+                : <AccountEmpty title="No purchases yet" body="When you buy something you can follow it here, from payment to your doorstep." primary={{ label: 'Browse listings', onClick: () => go('/') }} secondary={{ label: 'Check your offers', onClick: () => go('/account/offers') }} />)}
               {selling && mine.length > 0
                 ? <SalesTabs orders={mine} onChanged={loadOrders} renderCard={o => (
                     <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
                   )} />
                 : mine.map(o => (
-                    <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
+                    <OrderCard key={o.id} onDetails={(ord) => go('/account/orders/' + encodeURIComponent(ord.id))} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
                   ))}
               {otherCount > 0 && (
                 <button type="button" className="orders-switch" onClick={() => go(selling ? '/account/orders' : '/account/sales')} style={{ background: 'none', border: 'none', color: '#9E3B12', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '8px 0', textDecoration: 'underline' }}>
@@ -1572,12 +1602,12 @@ export default function App() {
           )
         })()}
         {tab === 'account' && user && accountSection === 'following' && (
-          <FollowingShops onOpenShop={(s) => go(s.path || ('/shop/' + encodeURIComponent(s.username || s.id)))} />
+          <FollowingShops onOpenShop={(s) => go(s.path || ('/shop/' + encodeURIComponent(s.username || s.id)))} empty={<AccountEmpty title="You're not following any shops" body="Follow a seller from their shop page and their new listings show up in your feed." primary={{ label: 'Browse listings', onClick: () => go('/') }} />} />
         )}
         {tab === 'account' && user && accountSection === 'favorites' && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Favorites</div>
-            {watchLots.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No favorites yet</div>}
+            {watchLots.length === 0 && <AccountEmpty title="No favorites yet" body="Tap the heart on a listing and it lands here. We'll tell you if the price drops." primary={{ label: 'Find something you like', onClick: () => go('/') }} />}
             {watchLots.map(l => (
               <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
@@ -1611,7 +1641,7 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'bids' && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Your bids</div>
-            {myBids.length === 0 && <div style={{ color: '#6b6b6b', fontSize: 14 }}>No bids yet</div>}
+            {myBids.length === 0 && <AccountEmpty title="No bids yet" body="Auctions you bid on show up here, with whether you're winning." primary={{ label: 'See live auctions', onClick: () => go('/?type=auction') }} />}
             {myBids.map(l => (
               <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
@@ -1626,7 +1656,7 @@ export default function App() {
             {(() => {
               const received = groupOfferChains(offers.filter(o => o.buyer_id !== user.id))
               const sent = groupOfferChains(offers.filter(o => o.buyer_id === user.id))
-              if (offers.length === 0) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>No offers yet</div>
+              if (offers.length === 0) return <AccountEmpty title="No offers yet" body="Offers you make or get are kept here. On any item with a fixed price, tap Make an offer." primary={{ label: 'Browse listings', onClick: () => go('/') }} />
               return (
                 <>
                   <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Received ({received.length})</div>

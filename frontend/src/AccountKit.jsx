@@ -1,6 +1,7 @@
 import { DeliveryChoice, HowThisWorks, FEE_LINE } from './CheckoutExplain49.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { CLAIM_HELP } from '../../shared/help.js'
+import { AccountEmpty } from './Empty50.jsx'
 import { AdminTickets } from './SupportInbox.jsx'
 import NotificationPrefs from './NotificationPrefs.jsx'
 import { lotPhotoAlt } from '../../shared/notify-prefs.js'
@@ -206,7 +207,9 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
           onApply={(id) => runBulk('shipping_preset', { preset_id: id })} />
       )}
       {err && <div style={{ color: '#a11', fontSize: 13, marginBottom: 10 }}>{err}</div>}
-      {!list.length && <div style={{ padding: 28, textAlign: 'center', color: '#6b6b6b', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>}
+      {!list.length && ((lots || []).length === 0 && onCreate
+        ? <AccountEmpty title="Your shop is empty" body="List your first item in a couple of minutes: add photos, a price and a short description. Buyers see it right away." primary={{ label: 'Sell an item', onClick: onCreate }} />
+        : <div style={{ padding: 28, textAlign: 'center', color: '#6b6b6b', fontSize: 14, background: '#fff', borderRadius: 12 }}>No {tab} listings.</div>)}
       {list.map(lot => (
         <div key={lot.id} data-lot-id={lot.id} className="my-lot-row" style={{ display: 'flex', gap: 12, background: '#fff', borderRadius: 12, padding: 12, marginBottom: 10, border: '1px solid #eee', minWidth: 0 }}>
           <input type="checkbox" checked={selected.has(lot.id)} onChange={() => toggle(lot.id)} aria-label={'Select ' + (lot.title || 'listing')} style={{ marginTop: 28, flexShrink: 0 }} />
@@ -1113,7 +1116,7 @@ function CancelPanel({ order, onAction }) {
 }
 const buyerLabel = (o) => (o.buyer_name || 'the buyer')
 
-export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onCheckout, onReload }) {
+export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onCheckout, onReload, detail, onDetails }) {
   const [carrier, setCarrier] = useState('USPS')
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1157,6 +1160,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
   const input = { flex: 1, minWidth: 0, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 13 }
   return (
     <div style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 10, border: '1px solid #eee' }}>
+      {!detail && <>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
         <div style={{ fontSize: 14, fontWeight: 600 }}>{order.title}{order.line_label ? <div className="order-line" style={{ fontSize: 12, fontWeight: 500, color: '#5C4A3A', marginTop: 2 }}>{order.line_label}</div> : null}</div>
         <div style={{ fontSize: 14, fontWeight: 600, color: isSeller ? '#2a7' : '#111' }}>${((isSeller ? order.amount : order.total) / 100).toFixed(2)}</div>
@@ -1164,6 +1168,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>
         {isSeller ? 'Sold to' : 'Bought from'} {other} · Order #{order.id.slice(0, 8)}{order.source === 'offer' ? ' · accepted offer' : order.source === 'auction' ? ' · auction won' : order.source === 'auction_bin' ? ' · Buy It Now' : ''}{order.item_count > 1 ? ` · bundle of ${order.item_count}` : ''}
       </div>
+      {!isSeller && onDetails ? <div style={{ marginBottom: 10 }}><button type="button" className="od-open" onClick={() => onDetails(order)}>Order details ›</button></div> : null}
       {(order.items || []).length > 1 && (
         <div style={{ marginBottom: 12, padding: '8px 10px', background: '#f8f8f8', borderRadius: 8, fontSize: 12, color: '#333' }}>
           {order.items.map(it => (
@@ -1208,6 +1213,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           )
         })}
       </div>
+      </>}
       {order.usps_flagged_at ? (
         <div style={{ marginBottom: 10, padding: 10, background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
           {order.usps_flag_reason === 'return_to_sender' ? 'USPS is returning this package to the sender.' : 'USPS reported an exception on this shipment.'} Open the tracking timeline below for details.
@@ -1230,7 +1236,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           ))}
         </div>
       )}
-      {order.status === 'awaiting_checkout' && !isSeller && (
+      {order.status === 'awaiting_checkout' && !isSeller && !detail && (
         <div style={{ marginBottom: 10, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Complete checkout</div>
           <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Add a shipping address so the seller can ship. You'll see the item, Buyer Protection fee, and shipping total first.</div>
@@ -1238,7 +1244,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
           <button type="button" onClick={() => onCheckout && onCheckout({ orderId: order.id })} style={btn}>Check out</button>
         </div>
       )}
-      {order.status === 'awaiting_payment' && !isSeller && (
+      {order.status === 'awaiting_payment' && !isSeller && !detail && (
         <div style={{ marginBottom: 10, padding: 12, background: '#faf8f3', border: '1px solid #efe6d0', borderRadius: 10 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Payment needed · {money(order.total)}</div>
           <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>Pay by card on Stripe's secure page. The item is held for you for a short time; if it isn't paid it goes back on sale.</div>
@@ -1289,18 +1295,18 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       {isSeller && order.status === 'pending' && pickup && (
         <button disabled={busy} onClick={() => act('pickup')} style={btn}>Mark as picked up</button>
       )}
-      {order.status === 'shipped' && (
+      {order.status === 'shipped' && !(detail && !isSeller) && (
         <button disabled={busy} onClick={() => act('deliver')} style={btn}>Mark as delivered</button>
       )}
-      {!isSeller && order.status === 'delivered' && !order.claim_active && (
+      {!isSeller && !detail && order.status === 'delivered' && !order.claim_active && (
         <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I received it</button>
       )}
-      {!isSeller && order.status === 'picked_up' && !order.claim_active && (
+      {!isSeller && !detail && order.status === 'picked_up' && !order.claim_active && (
         <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I picked it up</button>
       )}
-      {!isSeller && order.status === 'pending' && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : (order.handling_paused ? 'Waiting for the seller to ship. They are away right now, so the shipping clock is paused until they are back.' : 'Waiting for the seller to ship.')}</div>}
+      {!isSeller && !detail && order.status === 'pending' && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : (order.handling_paused ? 'Waiting for the seller to ship. They are away right now, so the shipping clock is paused until they are back.' : 'Waiting for the seller to ship.')}</div>}
       {isSeller && (order.status === 'delivered' || order.status === 'picked_up') && <div style={{ fontSize: 12, color: '#6b6b6b' }}>Waiting for the buyer to confirm {pickup ? 'pickup' : 'receipt'}.</div>}
-      {order.status === 'confirmed' && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
+      {order.status === 'confirmed' && !detail && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
       {order.status === 'confirmed' && (() => {
         const mine = localReview || order.my_review
         const who = isSeller ? (order.buyer_name || 'the buyer') : (order.seller_name || 'the seller')
@@ -1697,7 +1703,7 @@ export function NotificationsPage({ items, loaded, hasMore, loadingMore, onOpen,
   )
 }
 
-export function ConversationList({ convs, loaded, onOpen, showingArchived, onToggleView, onArchive }) {
+export function ConversationList({ convs, loaded, onOpen, showingArchived, onToggleView, onArchive, onBrowse }) {
   return (
     <div>
       <div className="conv-tabs">
@@ -1705,9 +1711,9 @@ export function ConversationList({ convs, loaded, onOpen, showingArchived, onTog
         <button type="button" className={showingArchived ? 'is-active' : ''} onClick={() => onToggleView && onToggleView(true)}>Archived</button>
       </div>
       {loaded && convs.length === 0 ? (
-        <div style={{ color: '#5C4A3A', fontSize: 14, padding: '8px 2px' }}>
-          {showingArchived ? 'No archived conversations.' : 'No messages yet. Open a listing and tap “Message seller” to start a conversation.'}
-        </div>
+        showingArchived
+          ? <div style={{ color: '#5C4A3A', fontSize: 14, padding: '8px 2px' }}>No archived conversations.</div>
+          : <AccountEmpty title="No messages yet" body="Have a question about an item? Open it and tap Message seller. Offers you send or receive are in the Offers tab." primary={onBrowse ? { label: 'Browse listings', onClick: onBrowse } : null} />
       ) : convs.map(c => (
         <div key={c.id} className="conv-row" onClick={() => onOpen(c.id)}>
           <img src={lotThumb(c.lot_image_keys)} alt="" style={{ width: 52, height: 52, borderRadius: 8, objectFit: 'cover', flexShrink: 0, background: '#E8D5C2' }} loading="lazy" decoding="async" />
@@ -2262,7 +2268,7 @@ export function SavedSearchesPage({ searches, onOpen, onDelete, onRename, onUpda
     <div className="saved-searches-page">
       <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Saved searches</div>
       <div style={{ color: '#6b6b6b', fontSize: 13, marginBottom: 12 }}>We tell you in the app when a new listing matches. Turn on the daily email if you also want a short digest. It follows your <button type="button" onClick={() => onGo && onGo('/account/notifications')} style={{ background: 'none', border: 'none', padding: 0, color: '#9E3B12', textDecoration: 'underline', cursor: 'pointer', fontSize: 13 }}>notification settings</button>.</div>
-      {searches.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14 }}>No saved searches yet. Run a search and tap “Save search”.</div> : null}
+      {searches.length === 0 ? <AccountEmpty title="No saved searches yet" body="Search for what you're after, then tap Save search. We'll tell you when something new matches." primary={onGo ? { label: 'Start a search', onClick: () => onGo('/') } : null} /> : null}
       {searches.map(s0 => { const s = { ...s0, ...(optim[s0.id] || {}) }; return (
         <div key={s.id} className="saved-search-card" style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
           {renaming === s.id ? (

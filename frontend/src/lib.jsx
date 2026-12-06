@@ -591,7 +591,8 @@ export function parsePath(pathname, search) {
     const section = ACCOUNT_SECTIONS.includes(parts[0]) ? parts[0] : 'overview'
     const convId = section === 'messages' && parts[1] ? decodeURIComponent(parts.slice(1).join('/')) : null
     const ticketId = section === 'support' && parts[1] ? parts[1] : null
-    return { name: 'account', section, convId, ticketId }
+    const orderId = section === 'orders' && parts[1] ? decodeURIComponent(parts[1]) : null
+    return { name: 'account', section, convId, ticketId, orderId }
   }
   if (path === '/search') return { name: 'search' }
   if (path === '/reset-password') return { name: 'reset-password', token: new URLSearchParams(search || '').get('token') || '' }
@@ -1136,53 +1137,57 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   ].filter(Boolean)
   return (
     <div key="shop-loaded" style={{ maxWidth: 1100, margin: '0 auto', padding: '0 16px 40px', marginBottom: inBundleMode ? 200 : undefined }}>
-      <div className="shop-profile" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap', padding: 20, background: '#fff', borderRadius: 16, border: '1px solid #eee', minHeight: 200 }}>
-        <div className="shop-header-main" style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flex: '1 1 280px', minWidth: 0 }}>
-        <div style={{ width: 88, height: 88, borderRadius: '50%', overflow: 'hidden', background: '#efe6d0', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, fontWeight: 700, color: '#6b4f2a' }}>
-          {avatarSrc ? <img src={avatarSrc} alt={name} width={88} height={88} style={{ width: 88, height: 88, objectFit: 'cover', display: 'block' }} /> : initial}
-        </div>
-        <div style={{ flex: '1 1 auto', minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700, lineHeight: 1.2 }}>{name}</h1>
-            {seller.is_demo ? <DemoBadge /> : null}
-            {seller.away ? <span style={{ fontSize: 11, fontWeight: 700, color: '#8a5a10', background: '#fff4d6', borderRadius: 999, padding: '2px 8px' }}>Away</span> : null}
+      <div className="shop-profile" style={{ minHeight: 200 }}>
+        <div className="shop-top">
+          <div className="shop-avatar">
+            {avatarSrc ? <img src={avatarSrc} alt={name} width={96} height={96} style={{ width: 96, height: 96, objectFit: 'cover', display: 'block' }} /> : initial}
           </div>
-          {seller.username ? <div style={{ color: '#5C4A3A', fontSize: 14, marginTop: 2 }}>@{seller.username}</div> : null}
-          <div className="shop-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', marginTop: 8, fontSize: 13, color: '#555', minHeight: 40 }}>
-            {metaBits.map((bit) => <span key={bit}>{bit}</span>)}
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', marginTop: 8, fontSize: 14 }}>
-            {seller.rating_count > 0
-              ? <span><StarRating value={seller.rating_avg} size={14} /> {Number(seller.rating_avg).toFixed(1)} ({seller.rating_count})</span>
-              : <span style={{ color: '#5C4A3A' }}>No reviews yet</span>}
-            <span>{sold} sold</span>
-            <span>{seller.follower_count || 0} follower{(seller.follower_count || 0) === 1 ? '' : 's'}</span>
-            {data.active_count != null ? <span>{data.active_count} listed</span> : null}
-            {seller.cancellation && seller.cancellation.show ? <span className="shop-cancel-rate" >Cancellation rate {seller.cancellation.label}</span> : null}
-          </div>
-          <SubRatingBars items={seller.sub_ratings} style={{ maxWidth: 420 }} />
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-            {seller.badge_fast_shipper ? <span style={{ fontSize: 11, fontWeight: 700, background: '#e8f6ee', color: '#1b6b45', borderRadius: 999, padding: '3px 8px' }}>Fast shipper</span> : null}
-            {seller.badge_top_rated ? <span style={{ fontSize: 11, fontWeight: 700, background: '#fff4d6', color: '#8a5a10', borderRadius: 999, padding: '3px 8px' }}>Top rated</span> : null}
-          </div>
-          {!!seller.away ? <div style={{ marginTop: 10 }}><AwayNotice until={seller.away_until} own={!!mine} /></div> : null}
-          {bTiers.length ? (
-            <div style={{ marginTop: 8, fontSize: 13, color: '#7a6a3a', background: '#faf6ea', border: '1px solid #ead9a8', borderRadius: 8, padding: '6px 10px', display: 'inline-block' }}>
-              Bundle discount: {tierText(bTiers)}
-              {seller.bundle_shipping_cents != null ? ' · combined shipping ' + money(seller.bundle_shipping_cents) : ''}
+          <div className="shop-id">
+            <div className="shop-name-row">
+              <h1>{name}</h1>
+              {seller.is_demo ? <DemoBadge /> : null}
+              {seller.away ? <span className="shop-pill is-away">Away</span> : null}
+              {seller.badge_top_rated ? <span className="shop-pill is-top">Top rated</span> : null}
+              {seller.badge_fast_shipper ? <span className="shop-pill is-fast">Fast shipper</span> : null}
             </div>
-          ) : null}
-          {!seller.is_demo ? <div style={{ marginTop: 8 }}><CombinedShipNote stored={seller.combined_ship} flatCents={seller.bundle_shipping_cents} style={{ display: 'inline-block', marginBottom: 0 }} /></div> : null}
-          {canBundle && !inBundleMode && tab === 'listings' ? <div style={{ marginTop: 10 }}><button type="button" onClick={startBundle} style={{ padding: '10px 16px', minHeight: 44, borderRadius: 10, border: 'none', background: '#111', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Shop bundle</button></div> : null}
+            {seller.username ? <div className="shop-handle">@{seller.username}</div> : null}
+            <div className="shop-meta">
+              {metaBits.map((bit) => <span key={bit}>{bit}</span>)}
+            </div>
+          </div>
+          <div className="shop-header-actions">
+            {!mine ? <button type="button" className="shop-btn is-primary" disabled={busy} onClick={follow} aria-pressed={!!seller.following}>{seller.following ? 'Following' : 'Follow'}</button> : null}
+            {!mine ? <button type="button" className="shop-btn" onClick={messageShop}>Message</button> : null}
+            <details className="shop-more">
+              <summary className="shop-btn" aria-label="More actions for this shop">More</summary>
+              <div className="shop-more-menu">
+                <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} style={{ border: 'none', background: 'none', textAlign: 'left', padding: '0 12px', fontSize: 14, borderRadius: 8 }} />
+                {!mine ? <button type="button" disabled={busy} onClick={block}>{seller.blocked ? 'Blocked' : 'Block'}</button> : null}
+                {!mine ? <button type="button" onClick={report}>Report</button> : null}
+              </div>
+            </details>
+          </div>
         </div>
-        </div>
-        <div className="shop-header-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start', flex: narrow ? '1 1 100%' : '0 0 auto' }}>
-          <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} />
-          {!mine ? <button type="button" disabled={busy} onClick={follow} style={{ padding: '10px 14px', minHeight: 44, borderRadius: 10, border: 'none', background: seller.following ? '#eee' : '#111', color: seller.following ? '#111' : '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{seller.following ? 'Following' : 'Follow'}</button> : null}
-          {!mine ? <button type="button" onClick={messageShop} style={{ padding: '10px 14px', minHeight: 44, borderRadius: 10, border: '1px solid #111', background: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Message</button> : null}
-          {!mine ? <button type="button" disabled={busy} onClick={block} style={{ padding: '10px 12px', minHeight: 44, borderRadius: 10, border: '1px solid #ddd', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{seller.blocked ? 'Blocked' : 'Block'}</button> : null}
-          {!mine ? <button type="button" onClick={report} style={{ padding: '10px 12px', minHeight: 44, borderRadius: 10, border: '1px solid #ddd', background: '#fff', fontSize: 13, cursor: 'pointer' }}>Report</button> : null}
-        </div>
+        <dl className="shop-stats">
+          <div className="shop-stat">
+            <dt>{seller.rating_count > 0 ? <button type="button" className="shop-stat-link" onClick={() => applyTab('reviews')}>{seller.rating_count} review{seller.rating_count === 1 ? '' : 's'}</button> : 'No reviews'}</dt>
+            <dd>{seller.rating_count > 0 ? <><span className="shop-star" aria-hidden="true">★</span> {Number(seller.rating_avg).toFixed(1)}</> : '—'}</dd>
+          </div>
+          <div className="shop-stat"><dt>sold</dt><dd>{sold}</dd></div>
+          <div className="shop-stat"><dt>follower{(seller.follower_count || 0) === 1 ? '' : 's'}</dt><dd>{seller.follower_count || 0}</dd></div>
+          <div className="shop-stat"><dt>listed</dt><dd>{data.active_count != null ? data.active_count : (data.lots || []).length}</dd></div>
+        </dl>
+        {seller.cancellation && seller.cancellation.show ? <div className="shop-cancel-rate shop-note">Cancellation rate {seller.cancellation.label}</div> : null}
+        <SubRatingBars items={seller.sub_ratings} style={{ maxWidth: 420 }} />
+        {!!seller.away ? <div style={{ marginTop: 10 }}><AwayNotice until={seller.away_until} own={!!mine} /></div> : null}
+        {bTiers.length ? (
+          <div className="shop-note shop-deal">
+            Bundle discount: {tierText(bTiers)}
+            {seller.bundle_shipping_cents != null ? ' · combined shipping ' + money(seller.bundle_shipping_cents) : ''}
+          </div>
+        ) : null}
+        {!seller.is_demo ? <div style={{ marginTop: 8 }}><CombinedShipNote stored={seller.combined_ship} flatCents={seller.bundle_shipping_cents} style={{ display: 'inline-block', marginBottom: 0 }} /></div> : null}
+        {canBundle && !inBundleMode && tab === 'listings' ? <div style={{ marginTop: 12 }}><button type="button" className="shop-btn is-primary" onClick={startBundle}>Shop bundle</button></div> : null}
       </div>
       <div className="shop-tabs" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '16px 0' }}>
         {tabBtn('listings', 'Listings', data.active_count)}
@@ -1206,8 +1211,16 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       ) : null}
       {tab === 'reviews' ? (
         <div>
-          {seller.rating_count > 0 ? <div style={{ marginBottom: 12, fontSize: 14 }}><StarRating value={seller.rating_avg} size={16} /> {Number(seller.rating_avg).toFixed(1)} from {seller.rating_count} review{seller.rating_count === 1 ? '' : 's'}</div> : null}
-          {!reviews.length ? <div style={{ padding: '12px 0', color: '#6b6b6b' }}>No reviews yet.</div> : reviews.map((r) => {
+          {seller.rating_count > 0 ? (
+            <div className="shop-review-summary">
+              <div className="shop-review-score">{Number(seller.rating_avg).toFixed(1)}</div>
+              <div>
+                <StarRating value={seller.rating_avg} size={18} />
+                <div className="shop-review-count">{seller.rating_count} review{seller.rating_count === 1 ? '' : 's'} from buyers</div>
+              </div>
+            </div>
+          ) : null}
+          {!reviews.length ? <div className="shop-review-empty"><b>No reviews yet</b><span>{mine ? 'Reviews from your buyers show up here after each order.' : 'Reviews appear here after a buyer receives an order from this shop.'}</span></div> : reviews.map((r) => {
             const thumbs = lotImageList(r.lot_image_keys)
             const itemSrc = thumbs.length ? lotImageSrc(r.lot_image_keys, 0, { w: 200 }) : null
             const photoSrc = r.photo_key ? lotImageSrc(r.photo_key, 0, { w: 600 }) : null
@@ -1244,7 +1257,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   )
 }
 
-export function FollowingShops({ onOpenShop }) {
+export function FollowingShops({ onOpenShop, empty }) {
   const [sellers, setSellers] = useState(null)
   const [busyId, setBusyId] = useState(null)
   const load = () => apiFetch('/api/follows', { headers: authHeaders() }).then((r) => r.json()).then((d) => setSellers(d.sellers || [])).catch(() => setSellers([]))
@@ -1258,7 +1271,7 @@ export function FollowingShops({ onOpenShop }) {
     setBusyId(null)
   }
   if (!sellers) return <div style={{ color: '#6b6b6b' }}>Loading…</div>
-  if (!sellers.length) return <div style={{ color: '#6b6b6b', fontSize: 14 }}>Shops you follow will show up here.</div>
+  if (!sellers.length) return empty || <div style={{ color: '#6b6b6b', fontSize: 14 }}>Shops you follow will show up here.</div>
   return (
     <div>
       <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Following</div>
