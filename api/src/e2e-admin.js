@@ -23,14 +23,15 @@ const keysIn = (values) => {
 };
 
 /** Delete every qa-e2e account (optionally one run) with everything they own, including R2 images. */
-export async function purgeE2eData(env, { run = "", keepUserId = "" } = {}) {
+export async function purgeE2eData(env, { run = "", keepUserId = "", staleBefore = 0 } = {}) {
   const like = e2ePattern(run);
-  const { results: found } = await env.DB.prepare("SELECT id, email FROM users WHERE email LIKE ? ESCAPE '\\'").bind(like).all();
+  const staleSql = staleBefore ? " AND is_qa > 0 AND is_qa < ?" : "";
+  const { results: found } = await env.DB.prepare(`SELECT id, email FROM users WHERE email LIKE ? ESCAPE '\\'${staleSql}`).bind(...(staleBefore ? [like, staleBefore] : [like])).all();
   const users = (found || []).filter((u) => isE2eEmail(u.email) && u.id !== keepUserId);
   const counts = { users: users.length };
   if (!users.length) return { ...counts, lots: 0, images: 0 };
-  const U = `SELECT id FROM users WHERE email LIKE ? ESCAPE '\\'${keepUserId ? " AND id <> ?" : ""}`;
-  const ub = keepUserId ? [like, keepUserId] : [like];
+  const U = `SELECT id FROM users WHERE email LIKE ? ESCAPE '\\'${keepUserId ? " AND id <> ?" : ""}${staleSql}`;
+  const ub = [like, ...(keepUserId ? [keepUserId] : []), ...(staleBefore ? [staleBefore] : [])];
   const L = `SELECT id FROM lots WHERE seller_id IN (${U})`;
   const O = `SELECT id FROM orders WHERE buyer_id IN (${U}) OR seller_id IN (${U}) OR lot_id IN (${L})`;
   const ob = [...ub, ...ub, ...ub];
@@ -119,6 +120,13 @@ export async function purgeE2eData(env, { run = "", keepUserId = "" } = {}) {
   return { users: users.length, lots: (lotCount && lotCount.n) || 0, images };
 }
 
+/** Safety net for an interrupted run: QA accounts older than `maxAgeSeconds` are deleted (they are already hidden from the public). */
+export async function purgeStaleQa(env, now, maxAgeSeconds = 4 * 3600) {
+  const due = await env.DB.prepare("SELECT 1 AS x FROM users WHERE is_qa > 0 AND is_qa < ? LIMIT 1").bind(now - maxAgeSeconds).first();
+  if (!due) return null;
+  return purgeE2eData(env, { staleBefore: now - maxAgeSeconds });
+}
+
 /** Counts used to prove a clean run left nothing behind. */
 export async function e2eStatus(env, excludeId = "") {
   const like = e2ePattern("");
@@ -156,8 +164,8 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
     const age = Math.max(0, Math.min(90, Number(body.age_days) || 40));
     const created = body.fresh ? now : now - age * DAY;
     await env.DB.prepare(
-      "INSERT INTO users (id, email, password_hash, name, username, created_at, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).bind(id, email, await deps.hashPassword(password), name, username, created, body.fresh ? null : now).run();
+      "INSERT INTO users (id, email, password_hash, name, username, created_at, email_verified_at, is_qa) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(id, email, await deps.hashPassword(password), name, username, created, body.fresh ? null : now, now).run();
     if (body.balance_cents) {
       await env.DB.prepare("UPDATE users SET balance = ? WHERE id = ?").bind(Math.max(0, Math.min(500000, Math.round(Number(body.balance_cents)))), id).run();
     }
