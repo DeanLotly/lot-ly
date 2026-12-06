@@ -155,7 +155,7 @@ function SellerGroup({ g, onOpen, onRemove, onSeller, busy }) {
           <div style={row}><span>Subtotal</span><span>{money(g.subtotal)}</span></div>
           {g.discount > 0 ? <div className="cart-save" style={row}><span>Bundle discount ({g.discount_percent}%)</span><span>−{money(g.discount)}</span></div> : null}
           <div style={row}><span>{g.shipping_type === 'pickup' ? 'Local pickup' : (g.item_count > 1 ? 'Combined shipping' : 'Shipping')}</span><span>{g.shipping ? money(g.shipping) : 'Free'}</span></div>
-          {g.shipping_label && !/^free shipping$/i.test(g.shipping_label) && g.shipping_type !== 'pickup' ? <div className="cart-sub-note">{g.shipping_label}</div> : null}
+          {g.shipping_label && !/^free (combined )?shipping$/i.test(g.shipping_label) && g.shipping_type !== 'pickup' ? <div className="cart-sub-note">{g.shipping_label}</div> : null}
           {g.shipping_saved > 0 ? <div className="cart-save cart-sub-note">Combined shipping saves you {money(g.shipping_saved)}.</div> : null}
         </div>
       ) : null}
