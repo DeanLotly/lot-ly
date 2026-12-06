@@ -174,8 +174,9 @@ export function AccountMenu({ user, go, onLogout, unreadMessages = 0, showName =
   )
   return (
     <div ref={root} className="account-menu" style={{ position: 'relative' }}>
-      <button ref={btn} type="button" className="account-menu-btn" aria-label={showName ? 'Account menu, ' + name : 'Account menu'} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button ref={btn} type="button" className="account-menu-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className="account-avatar" aria-hidden="true">{initial}</span>
+        <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>Account menu{showName ? ': ' : ''}</span>
         {showName && <span className="account-menu-name">{name}</span>}
         <span aria-hidden="true" style={{ fontSize: 10, opacity: 0.8 }}>▾</span>
       </button>
