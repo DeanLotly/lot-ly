@@ -1,4 +1,4 @@
-import { CATS, lotImageSrc, LotPicture, Countdown, PriceView, apiFetch, BidStateBadge, itemPath, lotPhotoAlt } from './lib.jsx'
+import { CATS, LotPicture, Countdown, PriceView, apiFetch, BidStateBadge, itemPath, lotPhotoAlt } from './lib.jsx'
 import { RAIL_SIZES } from '../../shared/image-src.js'
 import { HeartIcon } from './Heart50.jsx'
 import { useEffect, useRef, useState } from 'react'

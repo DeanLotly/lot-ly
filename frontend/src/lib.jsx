@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, usesMaterial, CATALOG_BRANDS, splitFilter, joinFilter, normalizeCondition } from './catalog.js'
+import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, CATALOG_BRANDS, splitFilter, joinFilter } from './catalog.js'
 import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unavailableCopy, isUnavailableLot, matchesItemParam } from '../../shared/seo.js'
 import { memberSinceLabel } from '../../shared/shop.js'
 import { BIDDING_HELP, BUYER_PROTECTION_HELP, FEE_HELP, parseHelpPath } from '../../shared/help.js'
@@ -682,7 +682,7 @@ export function parsePath(pathname, search) {
   if (path === '/terms' || path === '/privacy') return { name: path.slice(1) }
   const help = parseHelpPath(path)
   if (help) return help
-  return { name: 'home' }
+  return path === '/' || path === '/index.html' ? { name: 'home' } : { name: 'notfound' }
 }
 
 export function filtersFromSearch(search) {

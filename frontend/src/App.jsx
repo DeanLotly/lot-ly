@@ -10,17 +10,55 @@ import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSection
 import { PAGE_META, isInfoRoute } from './page-meta.js'
 import { helpStaticMeta } from '../../shared/help.js'
 import {
-  API, usePublicConfig, authHeaders, getToken, apiFetch, apiJson, sessionListeners, clearStoredSession,
-  navItemActive, CATS, lotImageSrc, lotImageList,
-  LIMIT, DEFAULT_FILTERS, ACCOUNT_SECTIONS, ACCOUNT_LABELS,
-  LotGrid, LotCard, LotRail, SearchBox,
-  RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
-  parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, SaveSearchButton, uploadListingPhoto, browsePath,
-  itemPath, shopPath, matchesItemParam,
-  FilterBar, ListingSuccess, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
-  getCatalogNotice, subscribeCatalogNotice,
-  BundleTray,
-  groupOfferChains, useLockBody, useFocusTrap, pageShellStyle, packMasonry, useLayoutMedia,
+  API,
+  usePublicConfig,
+  authHeaders,
+  getToken,
+  apiFetch,
+  apiJson,
+  sessionListeners,
+  clearStoredSession,
+  CATS,
+  LIMIT,
+  DEFAULT_FILTERS,
+  ACCOUNT_LABELS,
+  LotGrid,
+  LotCard,
+  SearchBox,
+  RECENT_LOTS_KEY,
+  RECENT_SEARCH_KEY,
+  writeJsonKey,
+  loadLocalRecentLots,
+  pushLocalRecentLot,
+  loadLocalSearches,
+  pushLocalSearch,
+  parseTiers,
+  parsePath,
+  filtersFromSearch,
+  filtersActive,
+  SaveSearchButton,
+  uploadListingPhoto,
+  browsePath,
+  itemPath,
+  shopPath,
+  matchesItemParam,
+  FilterBar,
+  ListingSuccess,
+  SellerPage,
+  FollowingShops,
+  LotDetail,
+  ReportModal,
+  NotificationBell,
+  money,
+  StatTile,
+  getCatalogNotice,
+  subscribeCatalogNotice,
+  groupOfferChains,
+  useLockBody,
+  useFocusTrap,
+  pageShellStyle,
+  packMasonry,
+  useLayoutMedia,
 } from './lib.jsx'
 
 const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m.HelpPages })))
@@ -73,6 +111,15 @@ function readLotBoot() {
   }
 }
 
+// A category page opened directly (a shared link, a search result, a refresh) must start in the results view.
+// Starting from the home layout and switching a moment later made the whole page jump.
+function initialFilters() {
+  const f = filtersFromSearch(window.location.search)
+  const r = parsePath(window.location.pathname, window.location.search)
+  if (r.name === 'category') f.category = r.category || ''
+  return f
+}
+
 export default function App() {
   const [lots, setLots] = useState([])
   const [ended, setEnded] = useState([])
@@ -115,8 +162,8 @@ export default function App() {
   const [adminReports, setAdminReports] = useState([])
   const [adminView, setAdminView] = useState('claims')
   const [loc, setLoc] = useState(() => window.location.pathname + window.location.search)
-  const [filters, setFilters] = useState(() => filtersFromSearch(window.location.search))
-  const [searchInput, setSearchInput] = useState(() => filtersFromSearch(window.location.search).q || '')
+  const [filters, setFilters] = useState(() => initialFilters())
+  const [searchInput, setSearchInput] = useState(() => initialFilters().q || '')
   const [lotTotal, setLotTotal] = useState(0)
   const [lotHasMore, setLotHasMore] = useState(false)
   const [lotCursor, setLotCursor] = useState(null)
@@ -1089,6 +1136,7 @@ export default function App() {
     else if (route.name === 'watchlist') { title = 'Watchlist | Lot-ly'; path = '/watchlist' }
     else if (route.name === 'cart') { title = 'Your cart | Lot-ly'; path = '/cart' }
     else if (route.name === 'following') { title = 'Following | Lot-ly'; path = '/following' }
+    else if (route.name === 'notfound') { title = 'Page not found | Lot-ly'; desc = 'That page is not here.'; path = window.location.pathname }
     document.title = title
     const origin = /lot-ly\.com$/.test(location.hostname) ? location.origin : 'https://lot-ly.com'
     const url = origin + path
@@ -1100,7 +1148,7 @@ export default function App() {
     md.setAttribute('content', desc)
     let robots = document.querySelector('meta[name="robots"]')
     const gone = route.name === 'item' && selected && matchesItemParam(selected, route.id) && selected.status && selected.status !== 'active'
-    if (gone || route.name === 'account' || route.name === 'payouts' || route.name === 'cart') {
+    if (gone || route.name === 'notfound' || route.name === 'account' || route.name === 'payouts' || route.name === 'cart') {
       if (!robots) { robots = document.createElement('meta'); robots.setAttribute('name', 'robots'); document.head.appendChild(robots) }
       robots.setAttribute('content', (route.name === 'account' || route.name === 'payouts' || route.name === 'cart') ? 'noindex, nofollow' : 'noindex, follow')
     } else if (robots && !/^\/(account|cart|payouts|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {
@@ -1547,6 +1595,10 @@ export default function App() {
         <Suspense fallback={<Fallback />}>
         <div className="page-main">
         {isInfoRoute(route.name) && <Suspense fallback={<div style={{ minHeight: 920 }}><Fallback /></div>}><div style={{ minHeight: 920 }}><HelpPages page={route.name} path={(loc.split('?')[0] || '/')} onGo={go} user={user} /></div></Suspense>}
+        {route.name === 'notfound' && (
+          <EmptyState title="We couldn’t find that page" body="The link may be old, or the listing may have been taken down."
+            action={<div className="empty-actions"><button type="button" className="empty-cta" onClick={() => go('/')}>Back to the market</button></div>} />
+        )}
         {user && !!user.suspended && (
           <div style={{ margin: '0 0 12px', padding: '12px 14px', background: '#fdecea', border: '1px solid #f3c0b8', borderRadius: 10, fontSize: 13, color: '#7a1f16' }}>
             This account is suspended{user.suspend_reason ? ': ' + user.suspend_reason : '.'}
@@ -1886,19 +1938,6 @@ export default function App() {
         {tab === 'cart' && <CartPage user={user} cart={cart} onOpenLot={(id) => openLot(id)} onSeller={(id) => openSeller(id)} onCheckout={() => openCheckout({ cart: true })} onNeedAuth={() => { setAuthIntent('checkout'); setAuthMode('login'); setShowAuth(true) }} onBrowse={() => go('/')} />}
         {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
         {tab === 'following' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Following</div>}
-        {false && tab === 'home' && !filtersActive(filters) && browseLots[0] && (
-          <div className="featured-card" onClick={() => openLot(browseLots[0])} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', gap: narrow ? 0 : 16, background: '#fff', borderRadius: 16, overflow: 'hidden', marginBottom: 16, cursor: 'pointer', border: '1px solid #eee', maxWidth: '100%', minWidth: 0 }}>
-            <div style={{ width: narrow ? '100%' : 280, height: narrow ? 200 : 180, background: '#f0ebe6', flexShrink: 0 }}>
-              <img src={lotImageSrc(browseLots[0].image_keys, 0, { w: 800 })} alt="" width={narrow ? 800 : 560} height={narrow ? 200 : 180} loading="eager" fetchPriority="high" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-            </div>
-            <div style={{ padding: narrow ? 16 : '20px 20px 20px 0', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
-              <div className="featured-label" style={{ fontSize: 11, color: '#a67c52', fontWeight: 600, marginBottom: 4 }}>FEATURED</div>
-              <div style={{ fontSize: 18, fontWeight: 700 }}>{browseLots[0].title}</div>
-              <div style={{ marginTop: 8 }}><PriceView lot={browseLots[0]} /></div>
-              {browseLots[0].bid_count > 0 && <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>{browseLots[0].bid_count} bids</div>}
-            </div>
-          </div>
-        )}
         {tab === 'following' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#6b6b6b', padding: 40, fontSize: 14 }}>Loading listings…</div>}
         {tab === 'following' && !user && !lotsLoading && (
           <div style={{ textAlign: 'center', padding: '40px 20px', color: '#6b6b6b' }}>

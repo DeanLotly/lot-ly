@@ -1,7 +1,7 @@
 // Feature 47: the admin's queue for seller replies to reviews, and the small "Report reply" form members use.
 // Reported replies come first (most reports on top), then every recent reply, then removed ones (which can be restored).
 import { useEffect, useState } from 'react'
-import { apiFetch, apiJson, authHeaders, StarRating } from './lib.jsx'
+import { apiJson, authHeaders, StarRating } from './lib.jsx'
 
 const ink = '#2A1C12'
 const muted = '#5C4A3A'
