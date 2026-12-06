@@ -147,6 +147,190 @@ export function priceAmount(cents) {
   return (Number(cents || 0) / 100).toFixed(2);
 }
 
+export function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function compactText(s, max = 240) {
+  const out = String(s || "").replace(/\s+/g, " ").trim();
+  return max ? out.slice(0, max) : out;
+}
+
+/** The price a buyer actually pays: sale price when a shop-wide sale is on, otherwise the list price. */
+export function offerPriceCents(lot) {
+  if (!lot) return 0;
+  const sale = lot.sale_price != null ? Number(lot.sale_price) : NaN;
+  if (Number.isFinite(sale) && sale > 0) return Math.round(sale);
+  const effective = lot.effective_price_cents != null ? Number(lot.effective_price_cents) : NaN;
+  if (Number.isFinite(effective) && effective > 0) return Math.round(effective);
+  return Math.round(Number(lot.current_bid || 0)) || 0;
+}
+
+const CONDITION_LABELS = {
+  new_with_tags: "New with tags",
+  new_without_tags: "New without tags",
+  very_good: "Very good",
+  good: "Good",
+  satisfactory: "Satisfactory",
+};
+
+export function conditionLabel(raw) {
+  const id = normalizeConditionId(raw);
+  if (id && CONDITION_LABELS[id]) return CONDITION_LABELS[id];
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  return s.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** Open Graph product:condition — new, used, or refurbished. */
+export function productConditionOg(raw) {
+  const id = normalizeConditionId(raw);
+  if (id === "new_with_tags" || id === "new_without_tags") return "new";
+  return raw ? "used" : "";
+}
+
+export function itemIsSold(lot) {
+  if (!lot) return false;
+  if (lot.status === "sold") return true;
+  if (lot.status === "ended" && lot.closed_reason && lot.closed_reason !== "no_bids" && lot.closed_reason !== "reserve_not_met") return true;
+  return false;
+}
+
+export function itemIsHidden(lot, extra = {}) {
+  if (extra.removed || extra.qaHidden) return true;
+  if (!lot) return true;
+  const s = lot.status;
+  return s === "deleted" || s === "hidden" || s === "removed";
+}
+
+/**
+ * Server-injected share tags for an item page.
+ * Sold items say "Sold" in the title. Hidden, removed and QA listings get a plain
+ * unavailable title and noindex. Callers HTML-escape these values before injecting.
+ */
+export function shareItemTags(lot, { url, image, removed, qaHidden } = {}) {
+  const hidden = itemIsHidden(lot, { removed, qaHidden });
+  if (hidden) {
+    return {
+      title: "This listing is no longer available | Lot-ly",
+      description: "This listing is no longer available on Lot-ly. See similar items.",
+      url: url || "",
+      image,
+      type: "product",
+      robots: "noindex, follow",
+      sold: false,
+      hidden: true,
+    };
+  }
+  const titleText = (lot && lot.title) || "Listing";
+  const cents = offerPriceCents(lot);
+  const price = `$${priceAmount(cents)}`;
+  const cond = conditionLabel(lot && lot.condition);
+  const condOg = productConditionOg(lot && lot.condition);
+  const sold = itemIsSold(lot);
+  const ended = lot && lot.status === "ended" && !sold;
+  const kind = lot && lot.listing_type === "fixed" ? "Buy now" : "Auction";
+  const from = lot && lot.seller_name ? `from ${lot.seller_name}` : "";
+  if (sold) {
+    return {
+      title: `Sold — ${titleText} | Lot-ly`,
+      description: compactText(`Sold${cents ? " for " + price : ""}${cond ? " · " + cond : ""}${from ? " · " + from : ""}. See similar items on Lot-ly.`),
+      url: url || "",
+      image,
+      type: "product",
+      price,
+      priceAmount: priceAmount(cents),
+      condition: cond,
+      productCondition: condOg,
+      sold: true,
+      hidden: false,
+    };
+  }
+  if (ended) {
+    return {
+      title: `Ended — ${titleText} | Lot-ly`,
+      description: compactText(`This auction has ended${cond ? " · " + cond : ""}${from ? " · " + from : ""}. See similar items on Lot-ly.`),
+      url: url || "",
+      image,
+      type: "product",
+      price,
+      priceAmount: priceAmount(cents),
+      condition: cond,
+      productCondition: condOg,
+      robots: "noindex, follow",
+      sold: false,
+      hidden: false,
+    };
+  }
+  const bits = [kind + " for " + price, cond, lot && lot.brand, lot && lot.size && ("Size " + lot.size), from].filter(Boolean);
+  const rest = compactText(lot && lot.description, 200);
+  return {
+    title: `${titleText} — ${price} | Lot-ly`,
+    description: compactText(bits.join(" · ") + (rest ? ". " + rest : " on Lot-ly, a secondhand marketplace.")),
+    url: url || "",
+    image,
+    type: "product",
+    price,
+    priceAmount: priceAmount(cents),
+    condition: cond,
+    productCondition: condOg,
+    sold: false,
+    hidden: false,
+  };
+}
+
+export const SITEMAP_PAGE_SIZE = 4500;
+export const SITEMAP_CACHE_CONTROL = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
+export const SEO_HTML_CACHE_CONTROL = "public, max-age=60, s-maxage=300, stale-while-revalidate=60";
+export const SEO_LOOKUP_TTL_SECONDS = 180;
+
+export function parseSitemapRequest(pathname, searchParams) {
+  const path = (pathname || "/").replace(/\/+$/, "") || "/";
+  const pageParam = searchParams && typeof searchParams.get === "function" ? searchParams.get("page") : (searchParams && searchParams.page);
+  if (path === "/sitemap.xml") {
+    const p = Math.floor(Number(pageParam || 1) || 1);
+    return { name: "sitemap", page: p >= 1 ? p : 1, isIndex: true };
+  }
+  const m = path.match(/^\/sitemap-(\d+)\.xml$/);
+  if (m) return { name: "sitemap", page: Math.max(1, Number(m[1])), isIndex: false };
+  return null;
+}
+
+export function sitemapLastmod(t) {
+  const n = Number(t);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const ms = n > 1e12 ? n : n * 1000;
+  try { return new Date(ms).toISOString(); } catch { return ""; }
+}
+
+export function buildUrlsetXml(urls, escape = escapeHtml) {
+  const body = (urls || []).map((u) => {
+    const last = u.lastmod
+      ? (typeof u.lastmod === "string" && /T/.test(u.lastmod) ? u.lastmod : sitemapLastmod(u.lastmod))
+      : "";
+    return `  <url>\n    <loc>${escape(u.loc)}</loc>${last ? `\n    <lastmod>${escape(last)}</lastmod>` : ""}\n    <changefreq>${escape(u.changefreq || "weekly")}</changefreq>\n    <priority>${escape(u.priority || "0.5")}</priority>\n  </url>`;
+  }).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
+}
+
+export function buildSitemapIndexXml(sitemaps, escape = escapeHtml) {
+  const body = (sitemaps || []).map((u) => {
+    const last = u.lastmod || "";
+    return `  <sitemap>\n    <loc>${escape(u.loc)}</loc>${last ? `\n    <lastmod>${escape(last)}</lastmod>` : ""}\n  </sitemap>`;
+  }).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</sitemapindex>\n`;
+}
+
+export function sitemapIndexLocs(origin, pages) {
+  const base = String(origin || "").replace(/\/$/, "");
+  const n = Math.max(1, Number(pages) || 1);
+  return Array.from({ length: n }, (_, i) => ({ loc: `${base}/sitemap-${i + 1}.xml` }));
+}
+
 export function isUnavailableLot(lot) {
   if (!lot) return true;
   const s = lot.status;
@@ -167,7 +351,7 @@ export function unavailableCopy(lot) {
 
 export function productJsonLd(lot, { url, image } = {}) {
   const name = String((lot && lot.title) || "Listing");
-  const description = String((lot && lot.description) || name).slice(0, 500);
+  const description = compactText((lot && lot.description) || name, 500);
   const offerUrl = url || "";
   const img = image || undefined;
   const brand = lot && lot.brand ? { "@type": "Brand", "name": String(lot.brand) } : undefined;
@@ -176,7 +360,7 @@ export function productJsonLd(lot, { url, image } = {}) {
   const offer = {
     "@type": "Offer",
     url: offerUrl,
-    price: priceAmount(lot && lot.current_bid),
+    price: priceAmount(offerPriceCents(lot)),
     priceCurrency: "USD",
     availability: offerAvailability(lot),
     itemCondition: condition,
@@ -262,6 +446,10 @@ export function robotsTxt(origin) {
     "Disallow: /admin/",
     "Disallow: /api",
     "Disallow: /api/",
+    "Disallow: /cart",
+    "Disallow: /cart/",
+    "Disallow: /checkout",
+    "Disallow: /checkout/",
     "Disallow: /reset-password",
     "Disallow: /verify-email",
     "Disallow: /unsubscribe",

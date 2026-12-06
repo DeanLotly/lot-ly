@@ -1,7 +1,9 @@
 import {
   itemPath, shopPath, categoryPath, categoryFromSlug, CATEGORY_PAGES,
   productJsonLd, itemBreadcrumbs, shopBreadcrumbs, categoryBreadcrumbs,
-  robotsTxt, priceAmount, isUnavailableLot, unavailableCopy, parseSeoPath,
+  robotsTxt, parseSeoPath, escapeHtml, shareItemTags,
+  SITEMAP_CACHE_CONTROL, SEO_HTML_CACHE_CONTROL, SEO_LOOKUP_TTL_SECONDS,
+  parseSitemapRequest, buildUrlsetXml, buildSitemapIndexXml, sitemapIndexLocs,
 } from "../shared/seo.js";
 import { helpSitemapPaths, helpStaticMeta } from "../shared/help.js";
 import { guardApi, boundedBody, classify, isProbePath, tooLargeResponse } from "./guard.js";
@@ -18,11 +20,7 @@ const apiFetch = (env, pathAndQuery, init = {}) => (env && env.API && typeof env
 const DEFAULT_IMAGE = `${IMG_ORIGIN}/b176bb2f-ad69-424f-a532-d1ea04abea8c.jpg`;
 const DEFAULT_DESC = "Buy and sell secondhand clothes, home goods, electronics and more on Lot-ly.";
 
-const esc = (s) => String(s ?? "")
-  .replace(/&/g, "&amp;")
-  .replace(/</g, "&lt;")
-  .replace(/>/g, "&gt;")
-  .replace(/"/g, "&quot;");
+const esc = escapeHtml;
 
 const originOf = (url) => (url.hostname === "lot-ly.com" || url.hostname.endsWith(".lot-ly.com") ? url.origin : PROD);
 
@@ -34,8 +32,6 @@ const firstImage = (keys, width = 1200) => {
   }
   return `${IMG_ORIGIN}/${encodeURIComponent(k)}`;
 };
-
-const money = (cents) => `$${priceAmount(cents)}`;
 
 const HERO_WIDTH = 800;
 
@@ -116,6 +112,11 @@ const injectMeta = (html, tags) => {
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description" content="${esc(tags.description)}" />`,
     `<meta name="twitter:image" content="${esc(tags.image || DEFAULT_IMAGE)}" />`,
+    tags.productCondition ? `<meta property="product:condition" content="${esc(tags.productCondition)}" />` : "",
+    tags.condition ? `<meta name="twitter:label1" content="Condition" />` : "",
+    tags.condition ? `<meta name="twitter:data1" content="${esc(tags.condition)}" />` : "",
+    tags.priceAmount != null ? `<meta name="twitter:label2" content="Price" />` : "",
+    tags.priceAmount != null ? `<meta name="twitter:data2" content="${esc(tags.price)}" />` : "",
     ...(Array.isArray(tags.jsonLd) ? tags.jsonLd.map(ldScript) : tags.jsonLd ? [ldScript(tags.jsonLd)] : []),
   ].filter(Boolean).join("\n    ");
   if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `    ${block}\n  </head>`);
@@ -124,7 +125,7 @@ const injectMeta = (html, tags) => {
 
 const isAsset = (pathname) =>
   /^\/assets\//.test(pathname) ||
-  (/\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|json|xml|html|webmanifest)$/i.test(pathname) && pathname !== "/robots.txt" && pathname !== "/sitemap.xml") ||
+  (/\.(js|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|txt|json|xml|html|webmanifest)$/i.test(pathname) && pathname !== "/robots.txt" && !/^\/sitemap(?:-\d+)?\.xml$/.test(pathname)) ||
   pathname === "/sw.js" || pathname === "/manifest.json" || pathname === "/offline.html";
 
 const htmlIndex = async (env, url) => {
@@ -136,8 +137,8 @@ const htmlIndex = async (env, url) => {
 
 const htmlHeaders = (extra = {}) => ({
   "content-type": "text/html; charset=utf-8",
-  "cache-control": "public, max-age=60, must-revalidate",
-  "X-Lotly-Cache": "html-short",
+  "cache-control": SEO_HTML_CACHE_CONTROL,
+  "X-Lotly-Cache": "html-s-maxage",
   ...extra,
 });
 
@@ -153,7 +154,7 @@ const fetchApiCached = async (env, apiPath, ctx, origin) => {
     try {
       const copy = r.clone();
       const headers = new Headers(copy.headers);
-      headers.set("Cache-Control", "public, max-age=60");
+      headers.set("Cache-Control", `public, max-age=${SEO_LOOKUP_TTL_SECONDS}`);
       ctx.waitUntil(caches.default.put(key, new Response(copy.body, { status: copy.status, headers })));
     } catch { /* ignore */ }
   }
@@ -163,46 +164,47 @@ const fetchApiCached = async (env, apiPath, ctx, origin) => {
 const redirectTo = (location) =>
   withSecurity(new Response(null, { status: 301, headers: { Location: location, "cache-control": "public, max-age=60", "X-Lotly-Cache": "canonical-redirect" } }));
 
-const sitemapXml = async (env, origin) => {
+const staticSitemapUrls = (origin, categories) => [
+  { loc: `${origin}/`, changefreq: "hourly", priority: "1.0" },
+  ...helpSitemapPaths().map((path) => ({
+    loc: `${origin}${path}`,
+    changefreq: "monthly",
+    priority: path === "/help" || path === "/buyer-protection" ? "0.6" : "0.5",
+  })),
+  { loc: `${origin}/terms`, changefreq: "yearly", priority: "0.3" },
+  { loc: `${origin}/privacy`, changefreq: "yearly", priority: "0.3" },
+  ...(categories || CATEGORY_PAGES).map((c) => ({ loc: `${origin}${c.path || categoryPath(c.slug)}`, changefreq: "daily", priority: "0.7" })),
+];
+
+const sitemapXml = async (env, origin, page = 1) => {
   let lots = [];
   let sellers = [];
   let categories = CATEGORY_PAGES.map((c) => ({ path: `/c/${c.slug}` }));
   let fromApi = false;
+  let pages = 1;
+  let totalLots = 0;
   try {
-    const r = await apiFetch(env, "/api/sitemap", { headers: { "User-Agent": "Lot-ly-Sitemap/1" } });
+    const qs = page > 1 ? `?page=${page}` : "";
+    const r = await apiFetch(env, "/api/sitemap" + qs, { headers: { "User-Agent": "Lot-ly-Sitemap/1" } });
     if (r.ok) {
       fromApi = true;
       const data = await r.json();
       lots = data.lots || [];
       sellers = data.shops || data.sellers || [];
       if (Array.isArray(data.categories) && data.categories.length) categories = data.categories;
+      pages = Math.max(1, Number(data.pages) || 1);
+      totalLots = Number(data.total_lots) || lots.length;
     }
   } catch { /* still publish the static URLs */ }
+  const includeStatic = page <= 1;
   const urls = [
-    { loc: `${origin}/`, changefreq: "hourly", priority: "1.0" },
-    ...helpSitemapPaths().map((path) => ({
-      loc: `${origin}${path}`,
-      changefreq: "monthly",
-      priority: path === "/help" || path === "/buyer-protection" ? "0.6" : "0.5",
-    })),
-    { loc: `${origin}/terms`, changefreq: "yearly", priority: "0.3" },
-    { loc: `${origin}/privacy`, changefreq: "yearly", priority: "0.3" },
-    ...categories.map((c) => ({ loc: `${origin}${c.path || categoryPath(c.slug)}`, changefreq: "daily", priority: "0.7" })),
-    ...sellers.map((s) => ({ loc: `${origin}${s.path || shopPath(s)}`, lastmod: s.updated_at, changefreq: "daily", priority: "0.6" })),
+    ...(includeStatic ? staticSitemapUrls(origin, categories) : []),
+    ...(includeStatic ? sellers.map((s) => ({ loc: `${origin}${s.path || shopPath(s)}`, lastmod: s.updated_at, changefreq: "daily", priority: "0.6" })) : []),
     ...lots.map((l) => ({ loc: `${origin}${l.path || itemPath(l)}`, lastmod: l.updated_at, changefreq: "hourly", priority: "0.8" })),
   ];
-  const iso = (t) => {
-    const n = Number(t);
-    if (!Number.isFinite(n) || n <= 0) return "";
-    const ms = n > 1e12 ? n : n * 1000;
-    return new Date(ms).toISOString();
-  };
-  const body = urls.map((u) => {
-    const last = iso(u.lastmod);
-    return `  <url>\n    <loc>${esc(u.loc)}</loc>${last ? `\n    <lastmod>${last}</lastmod>` : ""}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`;
-  }).join("\n");
-  return { fromApi, xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n` };
+  return { fromApi, pages, totalLots, xml: buildUrlsetXml(urls, esc) };
 };
+
 
 const handle = async (request, env, ctx) => {
   const url = new URL(request.url);
@@ -230,29 +232,41 @@ const handle = async (request, env, ctx) => {
   }
 
   if ((path === "/robots.txt") && (request.method === "GET" || request.method === "HEAD")) {
-    return withSecurity(new Response(robotsTxt(self), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } }));
+    return withSecurity(new Response(robotsTxt(self), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": SITEMAP_CACHE_CONTROL } }));
   }
-  if ((path === "/sitemap.xml") && (request.method === "GET" || request.method === "HEAD")) {
-    // Cached for 10 minutes (and kept as the last good copy) so crawlers never turn into database reads.
-    const key = new Request(`${self}/.sitemapcache`, { method: "GET" });
-    const headers = { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" };
+  const sitemapReq = parseSitemapRequest(path, url.searchParams);
+  if (sitemapReq && (request.method === "GET" || request.method === "HEAD")) {
+    // Cached at the edge for about an hour so crawlers never turn into database reads.
+    const wantPage = sitemapReq.page;
+    const cacheKeyUrl = `${self}/.sitemapcache?p=${sitemapReq.isIndex ? "index" : wantPage}`;
+    const key = new Request(cacheKeyUrl, { method: "GET" });
+    const headers = { "content-type": "application/xml; charset=utf-8", "cache-control": SITEMAP_CACHE_CONTROL };
+    const SITEMAP_TTL_MS = 60 * 60 * 1000;
     try {
       const hit = await caches.default.match(key);
       if (hit) {
         const age = Date.now() - Number(hit.headers.get("x-built-at") || 0);
-        if (age < 10 * 60 * 1000) return withSecurity(new Response(await hit.text(), { headers: { ...headers, "X-Lotly-Cache": "sitemap-hit" } }));
+        if (age < SITEMAP_TTL_MS) return withSecurity(new Response(await hit.text(), { headers: { ...headers, "X-Lotly-Cache": "sitemap-hit" } }));
       }
     } catch { /* cache optional */ }
-    const built = await sitemapXml(env, self);
+    const built = await sitemapXml(env, self, sitemapReq.isIndex ? 1 : wantPage);
+    let xml = built.xml;
+    // A large catalog is split across /sitemap-1.xml, /sitemap-2.xml, ... and /sitemap.xml becomes the index.
+    if (sitemapReq.isIndex && built.pages > 1) {
+      xml = buildSitemapIndexXml(sitemapIndexLocs(self, built.pages), esc);
+    }
+    if (!sitemapReq.isIndex && wantPage > built.pages && built.fromApi) {
+      return withSecurity(new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } }));
+    }
     if (built.fromApi) {
-      try { ctx.waitUntil(caches.default.put(key, new Response(built.xml, { headers: { ...headers, "x-built-at": String(Date.now()), "cache-control": "public, max-age=86400" } }))); } catch { /* ignore */ }
-      return withSecurity(new Response(built.xml, { headers }));
+      try { ctx.waitUntil(caches.default.put(key, new Response(xml, { headers: { ...headers, "x-built-at": String(Date.now()), "cache-control": "public, max-age=86400" } }))); } catch { /* ignore */ }
+      return withSecurity(new Response(xml, { headers }));
     }
     try {
       const old = await caches.default.match(key);
       if (old) return withSecurity(new Response(await old.text(), { headers: { ...headers, "X-Lotly-Cache": "sitemap-stale" } }));
     } catch { /* cache optional */ }
-    return withSecurity(new Response(built.xml, { headers }));
+    return withSecurity(new Response(xml, { headers }));
   }
 
   if ((request.method === "GET" || request.method === "HEAD") && !isAsset(path)) {
@@ -271,27 +285,10 @@ const handle = async (request, env, ctx) => {
           if (path !== canonicalPath) return redirectTo(self + canonicalPath);
           const shareUrl = self + canonicalPath;
           const image = firstImage(lot.image_keys);
-          const price = money(lot.current_bid);
-          const gone = isUnavailableLot(lot) || data.removed;
-          const kind = lot.listing_type === "fixed" ? "Buy now" : "Auction";
-          const title = gone
-            ? `${unavailableCopy(lot)} — ${lot.title || "Listing"} | Lot-ly`
-            : `${lot.title} — ${price} | Lot-ly`;
-          const bits = [kind + " for " + price, lot.condition && String(lot.condition).replace(/_/g, " "), lot.brand, lot.size && ("Size " + lot.size), lot.seller_name && ("Sold by " + lot.seller_name)].filter(Boolean);
-          const rest = String(lot.description || "").trim();
-          const description = gone
-            ? `${unavailableCopy(lot)}. ${lot.title ? lot.title + " — " : ""}See similar items on Lot-ly.`.slice(0, 240)
-            : (bits.join(" · ") + (rest ? ". " + rest : " on Lot-ly, a secondhand marketplace.")).slice(0, 240);
+          const tags = shareItemTags(lot, { url: shareUrl, image, removed: data.removed, qaHidden: data.qa_hidden });
           html = injectMeta(html, {
-            title,
-            description,
-            url: shareUrl,
-            image,
-            type: "product",
-            price,
-            priceAmount: priceAmount(lot.current_bid),
-            robots: gone ? "noindex, follow" : undefined,
-            jsonLd: [productJsonLd(lot, { url: shareUrl, image }), itemBreadcrumbs(lot, self)],
+            ...tags,
+            jsonLd: tags.hidden ? undefined : [productJsonLd(lot, { url: shareUrl, image }), itemBreadcrumbs(lot, self)],
           });
           const hero = firstImage(lot.image_keys, HERO_WIDTH);
           html = injectLotBoot(html, {
@@ -384,6 +381,13 @@ const handle = async (request, env, ctx) => {
       const shareUrl = `${self}/search${url.search || ""}`;
       html = injectMeta(html, { title, description, url: shareUrl, image: DEFAULT_IMAGE });
       return withSecurity(new Response(html, { headers: htmlHeaders() }));
+    }
+
+    if (path === "/cart" || path === "/checkout") {
+      let html = await htmlIndex(env, url);
+      const title = path === "/cart" ? "Your cart | Lot-ly" : "Checkout | Lot-ly";
+      html = injectMeta(html, { title, description: DEFAULT_DESC, url: self + path, image: DEFAULT_IMAGE, robots: "noindex, nofollow" });
+      return withSecurity(new Response(html, { headers: htmlHeaders({ "cache-control": "private, no-store", "X-Lotly-Cache": "private" }) }));
     }
 
     if (path === "/reset-password" || path === "/verify-email" || path === "/unsubscribe" || path === "/payouts/return" || path === "/payouts/refresh") {

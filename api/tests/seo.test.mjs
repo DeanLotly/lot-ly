@@ -6,6 +6,9 @@ import {
   categoryBreadcrumbs, conditionSchemaUrl, offerAvailability, unavailableCopy,
   isUnavailableLot, robotsTxt, assertProductJsonLd, assertBreadcrumbJsonLd,
   suggestUsernameBase, isReservedUsername, CATEGORY_PAGES, priceAmount,
+  escapeHtml, shareItemTags, conditionLabel, productConditionOg, offerPriceCents,
+  parseSitemapRequest, buildUrlsetXml, buildSitemapIndexXml, sitemapIndexLocs,
+  SITEMAP_PAGE_SIZE, SITEMAP_CACHE_CONTROL, SEO_HTML_CACHE_CONTROL,
 } from '../../shared/seo.js'
 
 const yoga = { id: 'seed-yoga-mat', title: 'Yoga mat, 5mm, with carry strap', description: 'A lightly used yoga mat.', current_bid: 1400, status: 'active', condition: 'very_good', category: 'Sports', brand: 'Unmarked', image_keys: 'https://example.com/mat.jpg' }
@@ -83,13 +86,85 @@ test('sold and removed copy plus availability helpers', () => {
   assert.equal(priceAmount(1400), '14.00')
 })
 
-test('robots.txt points at the sitemap and disallows account, admin and api', () => {
+test('robots.txt points at the sitemap and disallows account, cart, checkout and api', () => {
   const body = robotsTxt('https://lot-ly.com')
   assert.match(body, /Allow: \//)
   assert.match(body, /Disallow: \/account/)
   assert.match(body, /Disallow: \/admin/)
   assert.match(body, /Disallow: \/api/)
+  assert.match(body, /Disallow: \/cart/)
+  assert.match(body, /Disallow: \/checkout/)
   assert.match(body, /Sitemap: https:\/\/lot-ly\.com\/sitemap\.xml/)
+})
+
+test('share tags: sold items say Sold, hidden and QA get noindex, prices use the sale', () => {
+  const url = 'https://lot-ly.com' + itemPath(yoga)
+  const live = shareItemTags({ ...yoga, listing_type: 'fixed', seller_name: 'Priya Shah' }, { url, image: 'https://example.com/mat.jpg' })
+  assert.match(live.title, /Yoga mat/)
+  assert.match(live.title, /\$14\.00/)
+  assert.equal(live.condition, 'Very good')
+  assert.equal(live.productCondition, 'used')
+  assert.equal(live.priceAmount, '14.00')
+  assert.equal(live.hidden, false)
+  assert.doesNotMatch(live.description, /\n/)
+
+  const sold = shareItemTags({ ...yoga, status: 'sold' }, { url })
+  assert.equal(sold.title, 'Sold — Yoga mat, 5mm, with carry strap | Lot-ly')
+  assert.match(sold.description, /^Sold for \$14\.00/)
+  assert.equal(sold.sold, true)
+  assert.ok(!sold.robots)
+
+  const hidden = shareItemTags({ ...yoga, status: 'hidden' }, { url })
+  assert.equal(hidden.title, 'This listing is no longer available | Lot-ly')
+  assert.equal(hidden.robots, 'noindex, follow')
+  assert.equal(hidden.hidden, true)
+
+  const removed = shareItemTags(yoga, { url, removed: true })
+  assert.equal(removed.robots, 'noindex, follow')
+  assert.equal(removed.title, hidden.title)
+
+  const qa = shareItemTags(yoga, { url, qaHidden: true })
+  assert.equal(qa.robots, 'noindex, follow')
+
+  const sale = shareItemTags({ ...yoga, sale_price: 1120, current_bid: 1400 }, { url })
+  assert.match(sale.title, /\$11\.20/)
+  assert.equal(offerPriceCents({ current_bid: 1400, sale_price: 1120 }), 1120)
+  const ld = productJsonLd({ ...yoga, sale_price: 1120, current_bid: 1400 }, { url })
+  assert.equal(ld.offers.price, '11.20')
+})
+
+test('HTML escape and condition labels', () => {
+  assert.equal(escapeHtml('<script>alert("x")</script>'), '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;')
+  assert.equal(escapeHtml('A & B'), 'A &amp; B')
+  const evil = shareItemTags({ ...yoga, title: 'Lamp <script>alert(1)</script>' }, { url: 'https://lot-ly.com/item/x' })
+  const injected = `<title>${escapeHtml(evil.title)}</title>`
+  assert.equal(injected.includes('<script>'), false)
+  assert.match(injected, /&lt;script&gt;/)
+  assert.equal(conditionLabel('good'), 'Good')
+  assert.equal(conditionLabel('new_with_tags'), 'New with tags')
+  assert.equal(productConditionOg('new_without_tags'), 'new')
+  assert.equal(productConditionOg('very_good'), 'used')
+})
+
+test('sitemap helpers paginate and cache for about an hour', () => {
+  assert.equal(SITEMAP_PAGE_SIZE, 4500)
+  assert.match(SITEMAP_CACHE_CONTROL, /s-maxage=3600/)
+  assert.match(SEO_HTML_CACHE_CONTROL, /s-maxage=300/)
+  assert.deepEqual(parseSitemapRequest('/sitemap.xml'), { name: 'sitemap', page: 1, isIndex: true })
+  assert.deepEqual(parseSitemapRequest('/sitemap-3.xml'), { name: 'sitemap', page: 3, isIndex: false })
+  assert.equal(parseSitemapRequest('/robots.txt'), null)
+  const xml = buildUrlsetXml([
+    { loc: 'https://lot-ly.com/item/a-b', lastmod: 1796431011, changefreq: 'hourly', priority: '0.8' },
+    { loc: 'https://lot-ly.com/?q=<x>', changefreq: 'daily', priority: '0.7' },
+  ])
+  assert.match(xml, /urlset/)
+  assert.match(xml, /<loc>https:\/\/lot-ly\.com\/item\/a-b<\/loc>/)
+  assert.match(xml, /&lt;x&gt;/)
+  assert.equal(xml.includes('<x>'), false)
+  const index = buildSitemapIndexXml(sitemapIndexLocs('https://lot-ly.com', 2))
+  assert.match(index, /sitemapindex/)
+  assert.match(index, /https:\/\/lot-ly\.com\/sitemap-1\.xml/)
+  assert.match(index, /https:\/\/lot-ly\.com\/sitemap-2\.xml/)
 })
 
 test('username suggestions avoid reserved paths', () => {

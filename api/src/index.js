@@ -27,7 +27,7 @@ import {
   placeProxyBid, publicizeLot, publicizeLots, shapeBidHistory, notifyAuctionBidEffects,
   notifyEndingSoon, leadingBidderForClose, minNextBid, bidIncrement,
 } from "./auction.js";
-import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername } from "../../shared/seo.js";
+import { itemSlug, itemPath, shopPath, CATEGORY_PAGES, suggestUsernameBase, isReservedUsername, SITEMAP_PAGE_SIZE } from "../../shared/seo.js";
 import { RESERVE_HOURS, RESERVED_MSG, NOT_RESERVED_BY_OTHERS_SQL, reservationBlock, reservationView, completeReservation, createReservation, releaseReservation, sweepExpired, activeReservations, publicReservation, MAX_ACTIVE_PER_SELLER } from "./reservations.js";
 import { parseGoLive, MAX_SCHEDULED_PER_SELLER, formatInZone } from "../../shared/schedule.js";
 import { SUB_RATINGS, parseSubRatings, subRatingSummary } from "../../shared/ratings.js";
@@ -1939,32 +1939,54 @@ const handleRequest = async (request, env, ctx) => {
       return publicGet(600, async () => {
       try {
         const demoSql = (showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0") + qaHideSql(env, "u");
+        const where = `l.status = 'active' ${demoSql} AND NOT ${awayHideSql("u")}`;
+        const pageSize = SITEMAP_PAGE_SIZE;
+        const page = Math.max(1, Math.min(1000, Math.floor(Number(url.searchParams.get("page") || 1) || 1)));
+        const offset = (page - 1) * pageSize;
+        const countRow = await env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM lots l JOIN users u ON u.id = l.seller_id WHERE ${where}`
+        ).first();
+        const total_lots = Number(countRow && countRow.n) || 0;
+        const pages = Math.max(1, Math.ceil(total_lots / pageSize));
         const { results: lots } = await env.DB.prepare(
           `SELECT l.id, l.title, l.seller_id, l.created_at AS updated_at, u.username AS seller_username, u.name AS seller_name, u.email AS seller_email
            FROM lots l JOIN users u ON u.id = l.seller_id
-           WHERE l.status = 'active' ${demoSql} AND NOT ${awayHideSql("u")}
-           ORDER BY l.created_at DESC LIMIT 5000`
-        ).all();
-        const seen = new Set();
+           WHERE ${where}
+           ORDER BY l.created_at DESC LIMIT ? OFFSET ?`
+        ).bind(pageSize, offset).all();
         const sellers = [];
-        for (const l of lots || []) {
-          if (seen.has(l.seller_id)) continue;
-          seen.add(l.seller_id);
-          let username = l.seller_username;
-          if (!username) {
-            const filled = await ensureUsername(env, { id: l.seller_id, name: l.seller_name, email: l.seller_email, username: l.seller_username });
-            username = filled.username;
+        if (page === 1) {
+          const { results: shopRows } = await env.DB.prepare(
+            `SELECT u.id AS seller_id, u.username AS seller_username, u.name AS seller_name, u.email AS seller_email, MAX(l.created_at) AS updated_at
+             FROM lots l JOIN users u ON u.id = l.seller_id
+             WHERE ${where}
+             GROUP BY u.id
+             ORDER BY updated_at DESC LIMIT 5000`
+          ).all();
+          const seen = new Set();
+          for (const l of shopRows || []) {
+            if (seen.has(l.seller_id)) continue;
+            seen.add(l.seller_id);
+            let username = l.seller_username;
+            if (!username) {
+              const filled = await ensureUsername(env, { id: l.seller_id, name: l.seller_name, email: l.seller_email, username: l.seller_username });
+              username = filled.username;
+            }
+            sellers.push({
+              id: l.seller_id,
+              username: username || null,
+              path: shopPath({ id: l.seller_id, username }),
+              updated_at: l.updated_at,
+            });
           }
-          sellers.push({
-            id: l.seller_id,
-            username: username || null,
-            path: shopPath({ id: l.seller_id, username }),
-            updated_at: l.updated_at,
-          });
         }
         return json({
           show_demo: showDemo(env),
           generated_at: now,
+          page,
+          page_size: pageSize,
+          total_lots,
+          pages,
           lots: (lots || []).map((l) => ({
             id: l.id,
             title: l.title,
@@ -1975,7 +1997,7 @@ const handleRequest = async (request, env, ctx) => {
           })),
           sellers,
           shops: sellers,
-          categories: CATEGORY_PAGES.map((c) => ({ slug: c.slug, label: c.label, path: `/c/${c.slug}` })),
+          categories: page === 1 ? CATEGORY_PAGES.map((c) => ({ slug: c.slug, label: c.label, path: `/c/${c.slug}` })) : [],
         });
       } catch (e) {
         return json({ error: e.message }, 500);
