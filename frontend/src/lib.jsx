@@ -1220,7 +1220,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
                   <SubRatingLine review={r} />
                   {r.body ? <div style={{ fontSize: 14, marginTop: 6, lineHeight: 1.45 }}>{r.body}</div> : null}
                   {photoSrc ? <img src={photoSrc} alt="" style={{ marginTop: 8, maxWidth: 280, width: '100%', borderRadius: 10, display: 'block' }} /> : null}
-                  <ReplyBox review={r} mine={!!mine} isAdmin={!!(user && user.is_admin)} onChanged={load} />
+                  <ReplyBox review={r} mine={!!mine} isAdmin={!!(user && user.is_admin)} canReport={!!user} onChanged={load} />
                   {user && user.is_admin ? <button type="button" onClick={() => hideReview(r)} style={{ marginTop: 8, background: 'none', border: 'none', color: '#6b6b6b', fontSize: 12, cursor: 'pointer', padding: 0 }}>Hide review</button> : null}
                 </div>
               </div>
@@ -1788,11 +1788,11 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
     <div style={{ flex: '1 1 46%', minWidth: 0, padding: '4px 4px 24px 8px' }}>
       {titleBlock}
       {priceBlock}
+      {actions}
       {descriptionBlock}
       {detailsBlock}
       {historyBlock}
       {sellerCard}
-      {actions}
     </div>
   ) : (
     <div style={{ padding: '16px 16px calc(24px + env(safe-area-inset-bottom, 0px))' }}>

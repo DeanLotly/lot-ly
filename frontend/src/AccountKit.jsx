@@ -18,6 +18,8 @@ import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/ins
 import { US_STATES, US_EXTRA_STATES, normalizeUsState, normalizeZip, isUsCountry, MAX_SAVED_ADDRESSES } from '../../shared/address.js'
 import { checkZipState } from '../../shared/zip-state.js'
 import { ShipFromCard, ShipFromNote, useShipFrom, ReplyLine } from './Away45.jsx'
+import { ReplyQueue } from './ReplyQueue47.jsx'
+import { LabelPreviewButton } from './LabelPreview47.jsx'
 import { AutoReplyEditor, CombinedShippingCard } from './Away46.jsx'
 import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets, presetSummary } from './ShippingPresets.jsx'
 import { BuyerChip } from './Trust44.jsx'
@@ -401,112 +403,88 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           </div>
         )}
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12 }}>
+          <h3 id="sell-h-photos" className="sell-section" style={{ margin: '10px 0 0', paddingTop: 12, borderTop: '1px solid #EADBC6', fontSize: 16, fontWeight: 700, color: '#2A1C12' }}>Photos</h3>
+          <PhotoManager photos={photos} setPhotos={setPhotos} />
+          <h3 id="sell-h-details" className="sell-section" style={{ margin: '10px 0 0', paddingTop: 12, borderTop: '1px solid #EADBC6', fontSize: 16, fontWeight: 700, color: '#2A1C12' }}>About the item</h3>
+          <div style={{ display: 'grid', gap: 6 }}>
+            <label htmlFor="listing-title" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Title</label>
+            <input id="listing-title" placeholder="Title" aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} required aria-invalid={!!formErr} aria-describedby={formErr ? 'listing-form-err' : undefined} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
+            <div style={{ fontSize: 12, color: '#5C4A3A' }}>Say what it is, plus brand or style, so buyers can find it.</div>
+          </div>
           <div style={{ display: 'flex', gap: 10 }}>
-            <select value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+            <div style={{ flex: 1, display: 'grid', gap: 6, minWidth: 0 }}>
+              <label htmlFor="listing-category" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Category</label>
+            <select id="listing-category" value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" style={{ minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
             </select>
-            <select value={condition} onChange={e => setCondition(e.target.value)} aria-label="Condition" style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+            </div>
+            <div style={{ flex: 1, display: 'grid', gap: 6, minWidth: 0 }}>
+              <label htmlFor="listing-condition" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Condition</label>
+            <select id="listing-condition" value={condition} onChange={e => setCondition(e.target.value)} aria-label="Condition" style={{ minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               {CONDITIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
+            </div>
           </div>
-          <input id="listing-title" placeholder="Title" aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} required aria-invalid={!!formErr} aria-describedby={formErr ? 'listing-form-err' : undefined} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15 }} />
-          <input placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} list="lotly-sell-brands" style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <div style={{ display: 'grid', gap: 6 }}>
+            <label htmlFor="listing-brand" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Brand (optional)</label>
+            <input id="listing-brand" placeholder="Brand" value={brand} onChange={e => setBrand(e.target.value)} list="lotly-sell-brands" style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <datalist id="lotly-sell-brands">{CATALOG_BRANDS.map((b) => <option key={b} value={b} />)}</datalist>
-          <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: -4 }}>Search the list or type a brand of your own.</div>
-          <textarea placeholder="Description (flaws, what's included)" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
+            <div style={{ fontSize: 12, color: '#5C4A3A' }}>Search the list or type a brand of your own.</div>
+          </div>
+          <div style={{ display: 'grid', gap: 6 }}>
+            <label htmlFor="listing-description" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Description</label>
+            <textarea id="listing-description" placeholder="Description (flaws, what's included)" value={description} onChange={e => setDescription(e.target.value)} rows={3} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none', resize: 'vertical' }} />
+            <div style={{ fontSize: 12, color: '#5C4A3A' }}>Be honest about flaws and say what is included. Good descriptions sell faster.</div>
+          </div>
+          <div style={{ fontSize: 13, color: '#5C4A3A', marginBottom: -4 }}>More details help buyers filter. All optional:</div>
           {sizeSetForCategory(category) ? (
-            <select value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+            <select aria-label="Size" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               <option value="">Size (optional)</option>
               {SIZE_SETS[sizeSetForCategory(category)].sizes.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           ) : (
-            <input placeholder="Size (optional)" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+            <input aria-label="Size" placeholder="Size (optional)" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           )}
-          <input placeholder="Measurements (optional)" value={measurements} onChange={e => setMeasurements(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          <input aria-label="Measurements" placeholder="Measurements (optional)" value={measurements} onChange={e => setMeasurements(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           <div style={{ display: 'flex', gap: 10 }}>
-            <select value={color} onChange={e => setColor(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+            <select aria-label="Color" value={color} onChange={e => setColor(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               <option value="">Color (optional)</option>
               {COLORS.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
             {usesMaterial(category) ? (
-              <select value={material} onChange={e => setMaterial(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <select aria-label="Material" value={material} onChange={e => setMaterial(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
                 <option value="">Material (optional)</option>
                 {MATERIALS.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             ) : null}
           </div>
-          <PresetPicker presets={sp.presets} value={activePresetId} onPick={pickPreset} />
-          {shippingType !== 'pickup' ? <ShipFromNote sf={shipFromInfo} presetZip={(sp.presets.find(p => p.id === activePresetId) || {}).ship_from_zip}  /> : null}
-          <div style={{ display: 'flex', gap: 10 }}>
-            <select value={shippingType} onChange={e => setShippingType(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-              <option value="free">Free shipping</option>
-              <option value="flat">Flat-rate shipping</option>
-              <option value="pickup">Local pickup</option>
-            </select>
-            {shippingType === 'flat' && <input placeholder="Shipping $" value={shippingCost} onChange={e => setShippingCost(e.target.value)} type="number" step="0.01" min="0" style={{ width: 120, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />}
-            {shippingType === 'pickup' && <input placeholder="Pickup city" value={pickupCity} onChange={e => setPickupCity(e.target.value)} required style={{ width: 160, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />}
-          </div>
-          <input placeholder="Shipping notes (optional)" value={shipping} onChange={e => setShipping(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
-          {shippingType !== 'pickup' && (
-            <select value={handlingDays} onChange={e => setHandlingDays(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-              <option value="">Handling time (optional)</option>
-              <option value="1">Ships in 1 business day</option>
-              <option value="2">Ships in 2 business days</option>
-              <option value="3">Ships in 3 business days</option>
-              <option value="4">Ships in 4 business days</option>
-              <option value="5">Ships in 5 business days</option>
-            </select>
-          )}
-          {shippingType !== 'pickup' && (
-            <div>
-              <div style={{ fontSize: 12, color: '#666', margin: '4px 0 8px' }}>Package size (optional, used later for USPS rate quotes)</div>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-                {['', 'small', 'medium', 'large'].map(k => (
-                  <button key={k || 'custom'} type="button" onClick={() => {
-                    setPackagePreset(k)
-                    if (k && PACKAGE_PRESETS[k]) {
-                      const p = PACKAGE_PRESETS[k]
-                      setPkgLen(String(p.length_in)); setPkgWid(String(p.width_in)); setPkgHt(String(p.height_in)); setPkgWt(String(p.weight_oz))
-                    }
-                  }} style={{ flex: 1, padding: '10px 8px', borderRadius: 10, border: '1px solid ' + (packagePreset === k ? '#111' : '#e5e5e5'), background: packagePreset === k ? '#111' : '#fff', color: packagePreset === k ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{k ? PACKAGE_PRESETS[k].label : 'Custom'}</button>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input placeholder="L in" value={pkgLen} onChange={e => { setPkgLen(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
-                <input placeholder="W in" value={pkgWid} onChange={e => { setPkgWid(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
-                <input placeholder="H in" value={pkgHt} onChange={e => { setPkgHt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
-                <input placeholder="Oz" value={pkgWt} onChange={e => { setPkgWt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
-              </div>
-            </div>
-          )}
-          <select value={returnPolicy} onChange={e => setReturnPolicy(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-            <option value="none">No returns</option>
-            <option value="14">14-day returns</option>
-            <option value="30">30-day returns</option>
-          </select>
-          <PhotoManager photos={photos} setPhotos={setPhotos} />
+          <h3 id="sell-h-price" className="sell-section" style={{ margin: '10px 0 0', paddingTop: 12, borderTop: '1px solid #EADBC6', fontSize: 16, fontWeight: 700, color: '#2A1C12' }}>Price</h3>
           {(!editing || (lot && lot.status === 'draft')) && (
           <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
             <button type="button" onClick={() => setListingType('auction')} style={{ flex: 1, padding: '12px', border: listingType === 'auction' ? '2px solid #111' : '1px solid #e5e5e5', borderRadius: 10, background: listingType === 'auction' ? '#111' : '#fff', color: listingType === 'auction' ? '#fff' : '#111', fontSize: 13, fontWeight: 600 }}>Auction</button>
             <button type="button" onClick={() => setListingType('fixed')} style={{ flex: 1, padding: '12px', border: listingType === 'fixed' ? '2px solid #111' : '1px solid #e5e5e5', borderRadius: 10, background: listingType === 'fixed' ? '#111' : '#fff', color: listingType === 'fixed' ? '#fff' : '#111', fontSize: 13, fontWeight: 600 }}>Fixed price</button>
           </div>
           )}
-          <div style={{ display: 'flex', gap: 10 }}>
-            <input type="number" step="0.01" aria-label={listingType === 'fixed' ? 'Price' : 'Starting bid'} placeholder={listingType === 'fixed' ? 'Price' : 'Starting bid'} value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
-            {listingType === 'auction' && (
-              <select value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
-                <option value="1">1h</option>
-                <option value="24">24h</option>
-                <option value="72">3d</option>
-                <option value="120">5d</option>
-                <option value="168">7d</option>
-                <option value="240">10d</option>
-              </select>
-            )}
+          <div style={{ display: 'grid', gap: 6 }}>
+            <label htmlFor="listing-price" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>{listingType === 'fixed' ? 'Price (US$)' : 'Starting bid (US$) and auction length'}</label>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <input id="listing-price" inputMode="decimal" type="number" step="0.01" aria-label={listingType === 'fixed' ? 'Price' : 'Starting bid'} placeholder={listingType === 'fixed' ? 'Price' : 'Starting bid'} value={bid} onChange={e => setBid(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+              {listingType === 'auction' && (
+                <select aria-label="Auction length" value={hours} onChange={e => setHours(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+                  <option value="1">1h</option>
+                  <option value="24">24h</option>
+                  <option value="72">3d</option>
+                  <option value="120">5d</option>
+                  <option value="168">7d</option>
+                  <option value="240">10d</option>
+                </select>
+              )}
+            </div>
+            {listingType === 'fixed' && <div style={{ fontSize: 12, color: '#5C4A3A' }}>Buyers pay the Buyer Protection fee on top, so you keep the full price.</div>}
           </div>
           {!editing && <PriceSuggest title={title} brand={brand} category={category} condition={condition} listingType={listingType} onUse={(cents) => setBid((cents / 100).toFixed(2))} />}
           {listingType === 'auction' && !editing && (
-            <input type="number" step="0.01" placeholder="Reserve (optional)" value={reserve} onChange={e => setReserve(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+            <input aria-label="Reserve price" type="number" step="0.01" placeholder="Reserve (optional)" value={reserve} onChange={e => setReserve(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           )}
           {listingType === 'auction' && (
             <label style={{ fontSize: 13, color: '#444' }}>Auto-relist if it ends unsold
@@ -517,7 +495,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
             </label>
           )}
           {listingType === 'fixed' && (
-            <input type="number" step="0.01" min="0" placeholder="Minimum offer (optional)" value={minOffer} onChange={e => setMinOffer(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+            <input aria-label="Minimum offer" type="number" step="0.01" min="0" placeholder="Minimum offer (optional)" value={minOffer} onChange={e => setMinOffer(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           )}
           {listingType === 'fixed' && <StockEditor value={stock} onChange={setStock} photos={photos} basePrice={Math.round(parseFloat(bid) * 100) || 0} />}
           {listingType === 'auction' && (() => {
@@ -553,6 +531,63 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
               </fieldset>
             )
           })()}
+          <h3 id="sell-h-ship" className="sell-section" style={{ margin: '10px 0 0', paddingTop: 12, borderTop: '1px solid #EADBC6', fontSize: 16, fontWeight: 700, color: '#2A1C12' }}>Shipping and returns</h3>
+          <PresetPicker presets={sp.presets} value={activePresetId} onPick={pickPreset} />
+          {shippingType !== 'pickup' ? <ShipFromNote sf={shipFromInfo} presetZip={(sp.presets.find(p => p.id === activePresetId) || {}).ship_from_zip}  /> : null}
+          <div style={{ display: 'grid', gap: 6 }}>
+            <label htmlFor="listing-shipping-type" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Shipping</label>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <select id="listing-shipping-type" value={shippingType} onChange={e => setShippingType(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+                <option value="free">Free shipping</option>
+                <option value="flat">Flat-rate shipping</option>
+                <option value="pickup">Local pickup</option>
+              </select>
+              {shippingType === 'flat' && <input aria-label="Shipping cost in dollars" placeholder="Shipping $" value={shippingCost} onChange={e => setShippingCost(e.target.value)} type="number" step="0.01" min="0" style={{ width: 120, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />}
+              {shippingType === 'pickup' && <input aria-label="Pickup city" placeholder="Pickup city" value={pickupCity} onChange={e => setPickupCity(e.target.value)} required style={{ width: 160, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />}
+            </div>
+          </div>
+          <input aria-label="Shipping notes" placeholder="Shipping notes (optional)" value={shipping} onChange={e => setShipping(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          {shippingType !== 'pickup' && (
+            <select id="listing-handling" aria-label="Handling time" value={handlingDays} onChange={e => setHandlingDays(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="">Handling time (optional)</option>
+              <option value="1">Ships in 1 business day</option>
+              <option value="2">Ships in 2 business days</option>
+              <option value="3">Ships in 3 business days</option>
+              <option value="4">Ships in 4 business days</option>
+              <option value="5">Ships in 5 business days</option>
+            </select>
+          )}
+          {shippingType !== 'pickup' && (
+            <div>
+              <div style={{ fontSize: 12, color: '#666', margin: '4px 0 8px' }}>Package size (optional, used later for USPS rate quotes)</div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                {['', 'small', 'medium', 'large'].map(k => (
+                  <button key={k || 'custom'} type="button" onClick={() => {
+                    setPackagePreset(k)
+                    if (k && PACKAGE_PRESETS[k]) {
+                      const p = PACKAGE_PRESETS[k]
+                      setPkgLen(String(p.length_in)); setPkgWid(String(p.width_in)); setPkgHt(String(p.height_in)); setPkgWt(String(p.weight_oz))
+                    }
+                  }} style={{ flex: 1, padding: '10px 8px', borderRadius: 10, border: '1px solid ' + (packagePreset === k ? '#111' : '#e5e5e5'), background: packagePreset === k ? '#111' : '#fff', color: packagePreset === k ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{k ? PACKAGE_PRESETS[k].label : 'Custom'}</button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input placeholder="L in" value={pkgLen} onChange={e => { setPkgLen(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="W in" value={pkgWid} onChange={e => { setPkgWid(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="H in" value={pkgHt} onChange={e => { setPkgHt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <input placeholder="Oz" value={pkgWt} onChange={e => { setPkgWt(e.target.value); setPackagePreset('') }} type="number" min="0" step="0.1" style={{ flex: 1, minWidth: 0, width: '100%', boxSizing: 'border-box', padding: '12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+              </div>
+            </div>
+          )}
+          <div style={{ display: 'grid', gap: 6 }}>
+            <label htmlFor="listing-returns" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Returns</label>
+            <select id="listing-returns" value={returnPolicy} onChange={e => setReturnPolicy(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              <option value="none">No returns</option>
+              <option value="14">14-day returns</option>
+              <option value="30">30-day returns</option>
+            </select>
+          </div>
+          <div style={{ borderTop: '1px solid #EADBC6', paddingTop: 4 }} />
           {canSchedule ? <ScheduleFields value={sched} onChange={setSched} disabled={uploading} /> : null}
           {(!editing || (lot && lot.status === 'draft')) && (
             <button type="button" disabled={uploading} onClick={() => submit(null, { draft: true })} style={{ padding: '16px', background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
@@ -680,9 +715,10 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
     <div>
       <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Admin</div>
       <div className="admin-subtabs" role="tablist" aria-label="Admin sections" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        {tab('overview', 'Overview', attn ? (attn.claims + attn.returns + attn.reports + attn.moderation + attn.tickets + attn.flagged_users + attn.stuck_orders + (attn.payments_flagged || 0)) : 0)}
+        {tab('overview', 'Overview', attn ? (attn.claims + attn.returns + attn.reports + attn.moderation + attn.tickets + attn.flagged_users + attn.stuck_orders + (attn.payments_flagged || 0) + (attn.reply_reports || 0)) : 0)}
         {tab('claims', 'Claims & returns', (claims ? claims.length : 0) + rets.length)}
         {tab('reports', 'Reports & flags', (reports ? reports.length : 0) + (flags ? flags.filter(f => f.status === 'open').length : 0))}
+        {tab('replies', 'Seller replies', attn && attn.reply_reports)}
         {tab('stuck', 'Stuck orders', attn && attn.stuck_orders)}
         {tab('users', 'Users', attn && attn.flagged_users)}
         {tab('listings', 'Listings')}
@@ -717,6 +753,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
       {view === 'overview' && (
         <AdminOverview attention={attn} onGo={setView} extra={legacyStats} />
       )}
+      {view === 'replies' && <ReplyQueue onChanged={() => loadAttention()} />}
       {view === 'claims' && <div style={{ fontSize: 13, fontWeight: 700, margin: '0 0 8px' }}>Escalated claims</div>}
       {view === 'claims' && (claims && claims.length ? <ClaimList claims={claims} loaded onOpen={onOpenClaim} /> : <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>No escalated claims</div>)}
       {view === 'reports' && (
@@ -1243,6 +1280,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
             <input placeholder="Tracking number" value={tracking} onChange={e => setTracking(e.target.value)} style={input} />
           </div>
           {detectCarrier(tracking) && detectCarrier(tracking) !== carrier ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 8 }}>Detected {detectCarrier(tracking)}</div> : null}
+          <LabelPreviewButton order={order} />
           {order.usps_labels_enabled ? <button type="button" disabled={busy} onClick={() => act('label')} style={{ ...btn, background: '#fff', color: '#111', border: '1px solid #111', marginBottom: 8 }}>Print label</button> : null}
           <button disabled={busy} onClick={() => act('ship', { carrier: carrier || detectCarrier(tracking) || undefined, tracking_number: tracking })} style={btn}>Mark as shipped</button>
         </div>
@@ -1362,13 +1400,13 @@ export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix
   return (
     <div className="address-fields" style={{ display: 'grid', gap: 8 }}>
       {showLabel && <input placeholder="Label, like Home or Work (optional)" aria-label="Address label" autoComplete="off" maxLength={30} value={value.label || ''} onChange={e => set('label', e.target.value)} style={{ ...input('label'), minHeight: 40 }} />}
-      <div><input placeholder="Full name" autoComplete="name" value={value.name} onChange={e => set('name', e.target.value)} onBlur={() => blur('name')} style={input('name')} {...aria('name')} />{msg('name')}</div>
-      <div><input placeholder="Address line 1" autoComplete="address-line1" value={value.line1} onChange={e => set('line1', e.target.value)} onBlur={() => blur('line1')} style={input('line1')} {...aria('line1')} />{msg('line1')}</div>
-      <input placeholder="Address line 2 (optional)" autoComplete="address-line2" value={value.line2} onChange={e => set('line2', e.target.value)} style={input('line2')} />
-      <div><input placeholder="City" autoComplete="address-level2" value={value.city} onChange={e => set('city', e.target.value)} onBlur={() => blur('city')} style={input('city')} {...aria('city')} />{msg('city')}</div>
+      <div><input placeholder="Full name" aria-label="Full name" autoComplete="name" value={value.name} onChange={e => set('name', e.target.value)} onBlur={() => blur('name')} style={input('name')} {...aria('name')} />{msg('name')}</div>
+      <div><input placeholder="Address line 1" aria-label="Street address" autoComplete="address-line1" value={value.line1} onChange={e => set('line1', e.target.value)} onBlur={() => blur('line1')} style={input('line1')} {...aria('line1')} />{msg('line1')}</div>
+      <input placeholder="Address line 2 (optional)" aria-label="Apartment, suite or unit" autoComplete="address-line2" value={value.line2} onChange={e => set('line2', e.target.value)} style={input('line2')} />
+      <div><input placeholder="City" aria-label="City" autoComplete="address-level2" value={value.city} onChange={e => set('city', e.target.value)} onBlur={() => blur('city')} style={input('city')} {...aria('city')} />{msg('city')}</div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <input placeholder="State" autoComplete="address-level1" list={us ? idPrefix + '-states' : undefined} value={value.state}
+          <input placeholder="State" aria-label="State" autoComplete="address-level1" list={us ? idPrefix + '-states' : undefined} value={value.state}
             onChange={e => set('state', e.target.value)}
             onBlur={() => { blur('state'); const c = us && normalizeUsState(value.state); if (c && c !== value.state) set('state', c) }}
             style={input('state')} {...aria('state')} />
@@ -1381,7 +1419,7 @@ export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix
           {msg('state')}
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <input placeholder="ZIP" autoComplete="postal-code" inputMode={us ? 'numeric' : 'text'} value={value.zip} onChange={e => set('zip', e.target.value)}
+          <input placeholder="ZIP" aria-label="ZIP code" autoComplete="postal-code" inputMode={us ? 'numeric' : 'text'} value={value.zip} onChange={e => set('zip', e.target.value)}
             onBlur={() => { blur('zip'); const z = us && normalizeZip(value.zip); if (z && z !== value.zip) set('zip', z) }}
             style={input('zip')} {...aria('zip')} />
           {msg('zip')}
