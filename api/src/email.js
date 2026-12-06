@@ -153,7 +153,7 @@ export const renderEmail = (env, { preheader, heading, lines = [], cta, note, un
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#FBF6EE;border-radius:12px;border:1px solid #E0CDB6">
 <tr><td style="background:#2A1C12;padding:20px 28px 16px;border-radius:12px 12px 0 0">
   <div style="font-family:Palatino,Georgia,serif;font-size:26px;font-weight:700;letter-spacing:-0.5px;color:#F8F0E4">Lot-ly</div>
-  <div style="font-family:Palatino,Georgia,serif;font-size:13px;letter-spacing:0.12em;color:#F4D7B0;margin-top:4px">BID. WIN. OWN.</div>
+  <div style="font-family:Palatino,Georgia,serif;font-size:13px;letter-spacing:0.12em;color:#F4D7B0;margin-top:4px">YOUR NEIGHBORHOOD MARKET, ONLINE.</div>
 </td></tr>
 <tr><td style="padding:24px 28px 8px;font-family:Segoe UI,system-ui,sans-serif;color:#22180F">
 <h1 style="margin:0 0 14px;font-family:Palatino,Georgia,serif;font-size:22px;line-height:1.3;color:#22180F">${esc(heading)}</h1>

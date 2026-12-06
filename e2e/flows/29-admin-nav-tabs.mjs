@@ -69,7 +69,7 @@ test('account navigation: avatar menu and a plain sidebar on desktop, a drill-do
   for (const s of ['wallet', 'security', 'claims', 'settings', 'support', 'searches']) {
     await goto(page, t.base, '/account/' + s)
     await page.locator('.account-shell').waitFor({ timeout: 20000 })
-    ok(!(await page.getByText('Your stall is just a sign-in away').count()), '/account/' + s + ' loads')
+    ok(!(await page.getByText('Sign in to see your account').count()), '/account/' + s + ' loads')
   }
 })
 
