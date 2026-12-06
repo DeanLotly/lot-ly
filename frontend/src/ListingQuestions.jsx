@@ -98,9 +98,9 @@ export default function ListingQuestions({ lot, user, onNeedAuth, onReport }) {
 
   return (
     <section id="questions" className="listing-questions" style={{ margin: '0 0 16px' }} aria-labelledby="lot-questions-heading">
-      <div id="lot-questions-heading" style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>
+      <h2 id="lot-questions-heading" style={{ fontSize: 15, fontWeight: 700, margin: '0 0 8px', fontFamily: 'inherit' }}>
         Questions about this item{loaded && headingCount ? ' · ' + headingCount : ''}
-      </div>
+      </h2>
       {!loaded ? <div style={{ fontSize: 13, color: '#6b6b6b' }}>Loading questions…</div> : null}
       {loaded && items.length === 0 && !showAsk && !isSeller ? (
         <div style={{ fontSize: 13, color: '#6b6b6b' }}>{closed ? 'Questions are closed on this sold listing.' : 'No questions yet.'}</div>
