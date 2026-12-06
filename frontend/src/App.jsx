@@ -915,7 +915,7 @@ export default function App() {
   }, [filters.q])
 
   useEffect(() => {
-    let title = 'Lot-ly — Buy and sell secondhand'
+    let title = PAGE_META.home.title
     let desc = PAGE_META.home.description
     let path = '/'
     if (route.name === 'item' && selected && matchesItemParam(selected, route.id)) {

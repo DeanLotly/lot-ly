@@ -57,7 +57,7 @@ const injectLotBoot = (html, payload, heroUrl) => {
 };
 
 const STATIC_META = {
-  "/": { title: "Lot-ly — Buy and sell secondhand", description: DEFAULT_DESC },
+  "/": { title: "Lot-ly — Your neighborhood market, online.", description: "Your neighborhood market, online. Buy and sell secondhand clothes, home goods, electronics and more on Lot-ly." },
   "/help": { title: "Help — How Lot-ly works", description: "How buying, selling, offers, bundles, shipping and payouts work on Lot-ly." },
   "/buyer-protection": { title: "Buyer Protection — Lot-ly", description: "How Lot-ly Buyer Protection works: the 5% + $0.70 fee, the 2-day claim window, refunds and when sellers are paid." },
   "/terms": { title: "Terms of use (draft) — Lot-ly", description: "Draft terms of use for Lot-ly. This is a placeholder for review and is not legal advice." },
