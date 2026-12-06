@@ -62,6 +62,11 @@ namespace_id = "5106"
 simple = { limit = 30, period = 60 }
 
 [[ratelimits]]
+name = "RL_REFRESH"
+namespace_id = "5108"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
 name = "RL_WRITE"
 namespace_id = "5107"
 simple = { limit = 45, period = 60 }
