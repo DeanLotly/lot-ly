@@ -28,6 +28,7 @@ import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets, pre
 import { BuyerChip } from './Trust44.jsx'
 import { StockEditor, initialStock } from './Variations.jsx'
 import { ReservePanel } from './Reserve.jsx'
+import { CartCheckoutSummary, CartTotals, RemovedNotes } from './Cart60.jsx'
 import { BuyerProtections, SecondChanceSection, SecondChanceThread, SalesExport } from './Protections.jsx'
 import { SubRatingInputs, SubRatingLine, ScheduleFields, initialSchedule, scheduleBody, fmtWhen } from './Listing42.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
@@ -1452,7 +1453,7 @@ export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix
   )
 }
 
-export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onClose, onDone }) {
+export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, cart, onClose, onDone }) {
   useLockBody()
   const modalRef = useRef(null)
   useFocusTrap(true, modalRef, { onEscape: onClose })
@@ -1466,7 +1467,9 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
   const [showErrors, setShowErrors] = useState(false)
   const load = async () => {
     let res
-    if (bundle) {
+    if (cart) {
+      res = await apiFetch('/api/cart/quote', { headers: authHeaders() })
+    } else if (bundle) {
       res = await apiFetch('/api/bundles/quote', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_ids: bundle.lotIds, seller_id: bundle.sellerId, variants: bundle.variants || undefined }) })
     } else {
       let qs = orderId ? ('order_id=' + encodeURIComponent(orderId)) : ('lot_id=' + encodeURIComponent(lotId))
@@ -1483,24 +1486,36 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
       setAddr({ name: def.name, line1: def.line1, line2: def.line2 || '', city: def.city, state: def.state, zip: def.zip, country: def.country || 'US' })
     }
   }
-  useEffect(() => { load().catch(() => setError('Could not load checkout')) }, [lotId, orderId, variantId, quantity, bundle && bundle.lotIds.join(',')])
+  useEffect(() => { load().catch(() => setError('Could not load checkout')) }, [lotId, orderId, variantId, quantity, cart, bundle && bundle.lotIds.join(',')])
+  const cartMode = !!cart
+  const cartGroups = cartMode && quote ? (quote.groups || []).filter((g) => !g.error) : []
+  const cartReady = cartMode && cartGroups.length > 0
+  const cartPickup = cartReady && cartGroups.every((g) => g.shipping_type === 'pickup')
   const submit = async () => {
-    const pickup = quote && quote.shipping_type === 'pickup'
+    const pickup = cartMode ? cartPickup : (quote && quote.shipping_type === 'pickup')
+    if (cartMode && !cartReady) return
     if (!pickup && !addressId && Object.keys(addressIssues(addr)).length) { setShowErrors(true); setError('Check the highlighted address fields.'); return }
     setBusy(true); setError('')
     const body = { save_address: pickup ? false : (!addressId && saveAddress) }
     if (!pickup && !addressId && saveAddress && makeDefault) body.default_address = true
-    if (orderId) body.order_id = orderId
+    if (cartMode) body.expected_total_cents = quote.totals.total
+    else if (orderId) body.order_id = orderId
     else if (bundle) { body.lot_ids = bundle.lotIds; body.seller_id = bundle.sellerId; if (bundle.variants) body.variants = bundle.variants }
     else { body.lot_id = lotId; if (variantId) body.variant_id = variantId; if (quantity > 1) body.quantity = quantity }
     if (!pickup) {
       if (addressId) body.address_id = addressId
       else body.address = addr
     } else body.pickup = true
-    const res = await apiFetch(bundle ? '/api/bundles/checkout' : '/api/checkout', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
+    const res = await apiFetch(cartMode ? '/api/cart/checkout' : (bundle ? '/api/bundles/checkout' : '/api/checkout'), { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
     const d = await res.json()
     if (d.status === 'payment_required' && d.checkout_url) { window.location.assign(d.checkout_url); return }
     setBusy(false)
+    if (cartMode && d.changed) {
+      // The cart changed under us: show the fresh prices and the plain notes, and let them decide again.
+      setQuote((q) => ({ ...q, ...d, addresses: q.addresses }))
+      setError(d.error)
+      return
+    }
     if (d.error) { setError(d.error); return }
     onDone(d)
   }
@@ -1520,7 +1535,12 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
         {error && <div role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 10 }}>{error}</div>}
         {quote && (
           <>
-            {quote.items && quote.items.length ? (
+            {cartMode ? (
+              <>
+                <RemovedNotes removed={quote.removed} />
+                {cartReady ? <CartCheckoutSummary quote={quote} /> : <div style={{ fontSize: 14, margin: '8px 0 12px' }}>Nothing in your cart can be checked out right now.</div>}
+              </>
+            ) : quote.items && quote.items.length ? (
               <>
                 <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 2 }}>Bundle of {quote.item_count} items</div>
                 <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{quote.seller_name ? ('Sold by ' + quote.seller_name) : ''}</div>
@@ -1545,7 +1565,14 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
                 <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>{quote.lot && quote.lot.seller_name ? ('Sold by ' + quote.lot.seller_name) : ''}</div>
               </>
             )}
-            <DeliveryChoice pickup={quote.shipping_type === 'pickup'} city={quote.lot && quote.lot.pickup_city} shippingLabel={quote.shipping_label} shippingCents={quote.shipping} bundle={!!(quote.items && quote.items.length)} />
+            {cartMode ? null : <DeliveryChoice pickup={quote.shipping_type === 'pickup'} city={quote.lot && quote.lot.pickup_city} shippingLabel={quote.shipping_label} shippingCents={quote.shipping} bundle={!!(quote.items && quote.items.length)} />}
+            {cartMode ? (cartReady ? (
+              <div className="checkout-summary" style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
+                <CartTotals totals={quote.totals} />
+                <div className="fee-line" style={{ fontSize: 12, color: '#5C4A3A', margin: '4px 0' }}>{FEE_LINE}</div>
+                <HowThisWorks pickup={cartPickup} />
+              </div>
+            ) : null) : (
             <div className="checkout-summary" style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
               {quote.items && quote.items.length ? (
                 <>
@@ -1565,7 +1592,8 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
                 : <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>Card payments are coming soon. For now this places your order without charging real money.</div>}
               <HowThisWorks pickup={quote.shipping_type === 'pickup'} />
             </div>
-            {quote.shipping_type === 'pickup' ? null : (
+            )}
+            {(cartMode ? (!cartReady || cartPickup) : quote.shipping_type === 'pickup') ? null : (
               <>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Shipping address</div>
             {(quote.addresses || []).length > 0 && (
@@ -1604,7 +1632,7 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
             )}
               </>
             )}
-            <button type="button" disabled={busy} onClick={submit} style={{ width: '100%', marginTop: 16, padding: '14px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : ((quote.payment_method === 'card' ? 'Continue to payment · ' : 'Confirm · ') + money(quote.total))}</button>
+            <button type="button" disabled={busy} onClick={cartMode && !cartReady ? onClose : submit} style={{ width: '100%', marginTop: 16, padding: '14px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : (cartMode ? (cartReady ? 'Place ' + (cartGroups.length > 1 ? cartGroups.length + ' orders' : 'order') + ' · ' + money(quote.totals.total) : 'Back to your cart') : ((quote.payment_method === 'card' ? 'Continue to payment · ' : 'Confirm · ') + money(quote.total)))}</button>
           </>
         )}
       </div>

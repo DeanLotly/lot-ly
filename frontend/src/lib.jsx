@@ -664,6 +664,7 @@ export function parsePath(pathname, search) {
   if (seo && seo.name === 'category') return { name: 'category', category: seo.category, id: seo.category }
   let m
   if (path === '/watchlist') return { name: 'watchlist' }
+  if (path === '/cart') return { name: 'cart' }
   if (path === '/following') return { name: 'following' }
   if (path === '/account' || path.startsWith('/account/')) {
     const parts = path === '/account' ? ['overview'] : path.slice('/account/'.length).split('/').filter(Boolean)
@@ -1497,7 +1498,7 @@ export function refreshLabel(lot, now = Math.floor(Date.now() / 1000)) {
   return 'You can refresh again later'
 }
 
-export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth, onRefresh }) {
+export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth, onRefresh, cart, onViewCart }) {
   const [amount, setAmount] = useState('')
   const [offerOpen, setOfferOpen] = useState(false)
   const [idx, setIdx] = useState(0)
@@ -1950,9 +1951,18 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         {vDims ? <VariantPicker lot={{ ...item, variants: vList }} picked={picked} onPick={onPickVariant} /> : null}
         {stocked && !(user && user.id === lot.seller_id) && stockLeft > 1 ? <QuantitySelect stock={stockLeft} value={qtyNow} onChange={setBuyQty} /> : null}
         {pickErr ? <div role="alert" className="variant-error" style={{ fontSize: 13, color: '#A33B24', marginBottom: 8 }}>{pickErr}</div> : null}
-        {reservedOut || isOwnerView ? null : <div className="buy-row" style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-          <button onClick={() => { if (needPick()) return; onPurchase && onPurchase(lot, { variantId: chosen ? chosen.id : undefined, quantity: qtyNow }) }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>{qtyNow > 1 ? `Buy ${qtyNow}` : 'Buy'}</button>
-          <button type="button" className="btn-make-offer" onClick={() => { if (!user) { onNeedAuth && onNeedAuth(); return } if (needPick()) return; setOfferOpen(true) }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#22180F', border: '2px solid #22180F', borderRadius: 12, fontSize: 16, fontWeight: 700 }}>Make an offer</button>
+        {reservedOut || isOwnerView ? null : <div className="buy-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+          <button onClick={() => { if (needPick()) return; onPurchase && onPurchase(lot, { variantId: chosen ? chosen.id : undefined, quantity: qtyNow }) }} style={{ flex: '1 1 calc(50% - 4px)', padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>{qtyNow > 1 ? `Buy ${qtyNow}` : 'Buy'}</button>
+          {cart ? (
+            <button type="button" className={'btn-add-cart' + (cart.has(lot.id) ? ' is-in-cart' : '')} onClick={async () => {
+              if (cart.has(lot.id)) { onViewCart && onViewCart(); return }
+              if (needPick()) return
+              const r = await cart.add(lot, { variantId: chosen ? chosen.id : undefined })
+              if (r && r.error) setPickErr(r.error)
+            }} style={{ flex: '1 1 calc(50% - 4px)', padding: '14px 16px', minHeight: 44, background: cart.has(lot.id) ? '#EAF4EE' : '#fff', color: cart.has(lot.id) ? '#1C4A32' : '#22180F', border: '2px solid ' + (cart.has(lot.id) ? '#1C4A32' : '#22180F'), borderRadius: 12, fontSize: 16, fontWeight: 700 }}>{cart.has(lot.id) ? 'In your cart · View' : 'Add to cart'}</button>
+          ) : null}
+          <button type="button" className="btn-make-offer" onClick={() => { if (!user) { onNeedAuth && onNeedAuth(); return } if (needPick()) return; setOfferOpen(true) }} style={{ flex: cart ? '1 1 100%' : 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#22180F', border: '2px solid #22180F', borderRadius: 12, fontSize: 16, fontWeight: 700 }}>Make an offer</button>
+          <span role="status" aria-live="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{cart && cart.has(lot.id) ? 'Added to your cart' : ''}</span>
         </div>}
         {offerOpen && acceptsOffers(item) ? <OfferModal lot={item} priceCents={unitCents} variantLabel={chosen ? variantLabel(vDims, chosen) : ''} onClose={() => setOfferOpen(false)} onSend={(amt, extra) => onOffer ? onOffer(lot.id, amt, { ...(chosen ? { variantId: chosen.id } : {}), ...(extra || {}) }) : false} /> : null}
         </>
