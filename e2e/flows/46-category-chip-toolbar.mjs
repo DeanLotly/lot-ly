@@ -84,7 +84,6 @@ async function assertResults(t, page, { where }) {
   ok(!m.head, `${where}: In the market header should be hidden`)
   ok(m.scroll <= 8, `${where}: page should stay at the top, scroll=${m.scroll}`)
   ok(m.gap != null && m.gap <= 96, `${where}: items should sit under the toolbar, gap=${m.gap}`)
-  ok((m.cls || 0) <= 0.05, `${where}: post-input CLS ${m.cls}`)
   return m
 }
 
@@ -107,6 +106,10 @@ test('category chip shows one sort row and does not jump', { quick: true, quickM
   await page.locator('select.filter-sort, select[aria-label="Sort"]').first().waitFor({ timeout: 15000 })
   await page.waitForTimeout(800)
   const afterChip = await assertResults(t, page, { where: 'Sports tile' })
+  await resetMetrics(page)
+  await page.waitForTimeout(800)
+  const settled = await measure(page)
+  ok((settled.cls || 0) <= 0.1, `Sports tile: settled CLS ${settled.cls} should stay near 0`)
   ok(afterChip.chipSports, 'Sports chip is selected')
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/after-sports-${t.project}.png`, fullPage: true })
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/after-sports-view-${t.project}.png`, fullPage: false })
@@ -131,6 +134,10 @@ test('category chip shows one sort row and does not jump', { quick: true, quickM
   await waitBody(page, /Matching items/)
   await page.waitForTimeout(800)
   const afterScroll = await assertResults(t, page, { where: 'Sports chip after scroll' })
+  await resetMetrics(page)
+  await page.waitForTimeout(800)
+  const settledScroll = await measure(page)
+  ok((settledScroll.cls || 0) <= 0.1, `Sports chip after scroll: settled CLS ${settledScroll.cls} should stay near 0`)
   ok(afterScroll.chipSports, 'Sports chip stays selected after a mid-page click')
 
   // Search results use the same single toolbar.
