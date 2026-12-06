@@ -27,6 +27,8 @@ try {
   ok('robots.txt disallows /account', /Disallow:\s*\/account/.test(robots.body))
   ok('robots.txt disallows /admin', /Disallow:\s*\/admin/.test(robots.body))
   ok('robots.txt disallows /api', /Disallow:\s*\/api/.test(robots.body))
+  ok('robots.txt disallows /cart', /Disallow:\s*\/cart/.test(robots.body))
+  ok('robots.txt disallows /checkout', /Disallow:\s*\/checkout/.test(robots.body))
   ok('robots.txt points at sitemap', robots.body.includes('Sitemap:') && robots.body.includes('/sitemap.xml'))
 
   const sm = await get(SITE + '/sitemap.xml')
@@ -98,6 +100,12 @@ try {
   const privacy = await metaOf('/privacy')
   ok('privacy marked DRAFT', /DRAFT/i.test(await page.innerText('body')))
 
+  ok('sitemap cache allows a one-hour edge TTL', /s-maxage=3600/.test(sm.headers.get('cache-control') || ''))
+  ok('sitemap is a modest size', sm.body.length > 500 && sm.body.length < 5_000_000, String(sm.body.length))
+
+  const cart = await get(SITE + '/cart')
+  ok('cart page is noindex', /noindex/.test(cart.body) && cart.status === 200)
+
   if (apiMap.lots && apiMap.lots[0]) {
     const item = await metaOf('/item/' + apiMap.lots[0].id)
     ok('item has canonical', item.canonical.includes('/item/' + apiMap.lots[0].id))
@@ -108,6 +116,21 @@ try {
     const crumbs = jsonLd.find(x => x && x['@type'] === 'BreadcrumbList')
     ok('item JSON-LD Product', !!(product && product.offers && product.offers['@type'] === 'Offer' && product.offers.priceCurrency === 'USD'))
     ok('item JSON-LD BreadcrumbList', !!(crumbs && Array.isArray(crumbs.itemListElement) && crumbs.itemListElement.length >= 2))
+
+    const itemPath = apiMap.lots[0].path || ('/item/' + apiMap.lots[0].id)
+    const bot = await fetch(SITE + itemPath, { headers: { 'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' } })
+    const botHtml = await bot.text()
+    const botCc = bot.headers.get('cache-control') || ''
+    ok('bot item HTML has s-maxage of a few minutes', /s-maxage=300/.test(botCc), botCc)
+    ok('bot item HTML is a modest size', botHtml.length > 1000 && botHtml.length < 500_000, String(botHtml.length))
+    ok('bot item has og:title and og:image', /property="og:title"/.test(botHtml) && /property="og:image"/.test(botHtml))
+    ok('bot item has product condition or price', /product:condition|product:price:amount|twitter:data1/.test(botHtml))
+    const ldBlocks = [...botHtml.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => {
+      try { return JSON.parse(m[1]) } catch { return { parseError: true } }
+    })
+    const botProduct = ldBlocks.find((x) => x && x['@type'] === 'Product')
+    ok('bot JSON-LD parses as Product/Offer', !!(botProduct && botProduct.offers && botProduct.offers.priceCurrency === 'USD' && botProduct.offers.availability && botProduct.itemCondition))
+    ok('bot JSON-LD is not a parse error', ldBlocks.every((x) => !x.parseError))
   }
   if ((apiMap.shops || apiMap.sellers || [])[0]) {
     const shop = (apiMap.shops || apiMap.sellers)[0]
