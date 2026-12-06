@@ -74,3 +74,8 @@ Set `STRIPE_ENABLED = "false"` and deploy the API. New checkouts go back to the 
 * `cd api && npm test` includes `tests/stripe.test.mjs` (REST shapes, flag gating, Web Crypto signature checks with a test secret, replay tolerance) and `tests/payments.test.mjs` (webhook idempotency, transfers, refunds, expiry, onboarding, against SQLite with mocked Stripe responses).
 * `cd api && E2E_SCHEMA=/path/to/schema-only-export.sql npm run test:e2e-stripe` boots the real Worker with `wrangler dev --local` against `tests/e2e-stripe/mock-stripe.mjs` (no network, fake keys) and covers: flag off and secrets unset, flag off with secrets, onboarding, single / bundle / accepted-offer card orders, payment failure and retry, duplicate webhooks, bad and stale signatures, auto-confirm, claim refunds, disputes, held payouts, abandoned checkouts and late payments.
   Export the schema with `wrangler d1 export lot-ly-db --remote --no-data --output schema.sql` (the base tables predate the migration files).
+
+## Checkout wording (F49)
+- Checkout opens with **How you'll get it** (shipped to you with the shipping cost, or local pickup with the city and "no address needed"), then the prices, then the address. The item page shows the same choice in one line above the Buyer Protection box.
+- Each charge has one short line: the Buyer Protection fee says it covers a full refund if the item doesn't arrive or isn't as described. The last row reads **You pay**.
+- **How this works** opens on demand and says what you pay (5% of the item price plus $0.70), when the seller is paid (after you confirm, or by itself 2 days after delivery) and what to do if something is wrong (open a claim within 2 days of delivery). The wording matches the item page.

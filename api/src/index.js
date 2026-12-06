@@ -794,7 +794,7 @@ const notifySavedSearchMatches = async (env, now, lot) => {
     for (const s of matched) {
       if (!blockedCache.has(s.user_id)) blockedCache.set(s.user_id, await blockedPair(env, s.user_id, lot.seller_id));
       if (blockedCache.get(s.user_id)) continue;
-      await notify(env, now, {
+      const fresh = await notify(env, now, {
         userId: s.user_id, actorId: lot.seller_id, type: "saved_search_match",
         title: "New listing matches your search",
         body: `${lot.title || "A new listing"} matches “${s.name}”.`,
@@ -806,7 +806,7 @@ const notifySavedSearchMatches = async (env, now, lot) => {
           "INSERT OR IGNORE INTO saved_search_hits (search_id, lot_id, user_id, search_name, title, price_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
         ).bind(s.id, lot.id, s.user_id, String(s.name || "").slice(0, 80), String(lot.title || "").slice(0, 120), Number(lot.current_bid) || null, now).run();
       }
-      await env.DB.prepare("UPDATE saved_searches SET last_match_at = ? WHERE id = ?").bind(now, s.id).run();
+      await env.DB.prepare("UPDATE saved_searches SET last_match_at = ?, new_matches = MIN(new_matches + ?, 99) WHERE id = ?").bind(now, fresh ? 1 : 0, s.id).run();
     }
   } catch (_e) { /* don't fail the listing write */ }
 };
@@ -6131,7 +6131,7 @@ const handleRequest = async (request, env, ctx) => {
           return out;
         };
         if (!searchId && request.method === "GET") {
-          const { results } = await env.DB.prepare("SELECT id, name, filters, alerts, email_digest, last_match_at, created_at, updated_at FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC LIMIT 50").bind(userId).all();
+          const { results } = await env.DB.prepare("SELECT id, name, filters, alerts, email_digest, last_match_at, new_matches, created_at, updated_at FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC LIMIT 50").bind(userId).all();
           const searches = (results || []).map((r) => {
             let filters = {};
             try { filters = JSON.parse(r.filters || "{}"); } catch { filters = {}; }
@@ -6155,6 +6155,11 @@ const handleRequest = async (request, env, ctx) => {
           const row = await env.DB.prepare("SELECT * FROM saved_searches WHERE id = ? AND user_id = ?").bind(searchId, userId).first();
           if (!row) return json({ error: "Saved search not found" }, 404);
           const body = await request.json().catch(() => ({}));
+          // Feature 49: the member opened this search, so its "new matches" count starts again from zero.
+          if (body.seen === true) {
+            if (row.new_matches) await env.DB.prepare("UPDATE saved_searches SET new_matches = 0 WHERE id = ? AND user_id = ?").bind(searchId, userId).run();
+            return json({ search: { id: searchId, new_matches: 0 } });
+          }
           let name = row.name;
           let filters;
           try { filters = JSON.parse(row.filters || "{}"); } catch { filters = {}; }

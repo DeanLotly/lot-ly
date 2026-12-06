@@ -199,3 +199,9 @@ Sellers keep one default ship-from on their profile (Account → Settings → Sh
 - **Packing slip** lists each item (title, qty, variation) and the order number. It carries no buyer email or phone.
 - Refused with 403 for anyone but the seller, and 409 for pickup orders, orders the buyer hasn't checked out, and orders that aren't paid and on their way (pending, shipped or delivered only).
 - Pure builder in `shared/label-preview.js`; UI is `LabelPreview47.jsx` (a "Preview label" button on the seller's order card, printable via the browser).
+
+## Sales tabs, bulk shipping and printing every label preview (F49)
+- The Sales page (`/account/sales`) has three tabs with counts: **To ship** (paid, waiting for you), **Shipped** (on its way, or delivered and still inside the buyer's confirm and claim window) and **Done** (confirmed, cancelled, refunded). Orders still waiting on the buyer's checkout or payment are listed under To ship in their own "Waiting for the buyer" group and are not counted. The rule lives in `shared/sales-tabs.js`, with tests.
+- The page opens on the first tab that has orders. `?tab=shipped` or `?tab=done` opens a tab directly.
+- With two or more orders to ship, **Mark several as shipped** lists them with a carrier and an optional tracking number each. Blank tracking is allowed, and it is skipped. It calls the same `POST /api/orders/:id/ship` as the single button, one order at a time, so every server check still applies and one failure never blocks the rest. At most 25 orders at a time. Local pickup orders keep their own button.
+- **Print all label previews** shows every label preview and packing slip for those orders on one printable page, one order per sheet. It is still only a preview (no postage is bought). It reads each preview with the existing `label-preview` endpoint, three at a time.

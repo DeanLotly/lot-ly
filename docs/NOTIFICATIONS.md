@@ -65,3 +65,6 @@ Each row has `event_key` unique per `user_id`. Inserts use `INSERT OR IGNORE`. C
 - **Respecting settings:** the digest follows the existing notification settings (the saved-searches email setting, unsubscribe, quiet hours, unverified or undeliverable addresses). Quiet hours, an unverified address or a failed send leave the rows waiting for the next pass; opting out consumes them silently.
 - Tests use a faked mail provider, so they can never send real mail.
 
+### New matches count (F49)
+- `saved_searches.new_matches` (migration 0047) goes up by one when a new listing matches and the in-app alert was created (so a listing that is edited or relisted is not counted twice), up to 99. The same `UPDATE` that already stores `last_match_at` does it, so showing the count costs no extra reads.
+- The Saved searches page shows it as a "3 new" pill. Opening the search from that page starts it again from zero (`PUT /api/saved-searches/:id` with `{ "seen": true }`). A search with alerts off keeps no count.
