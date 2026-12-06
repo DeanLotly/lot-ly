@@ -128,7 +128,8 @@ export function FeedOnboardingSheet({ open, initial, onClose, onSaved }) {
       setDraft(fromPrefs(initial))
       setErr('')
     }
-  }, [open, initial])
+    // Only reset when the sheet opens. A later user refresh should not wipe a step in progress.
+  }, [open])
   if (!open) return null
 
   const closeWith = async (opts) => {

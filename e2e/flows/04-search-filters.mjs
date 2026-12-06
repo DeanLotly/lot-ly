@@ -27,6 +27,7 @@ test('search and filters keep their state in the URL', { quick: true, quickMobil
   // Filter dialog: max price $50 keeps only the cheap lamp.
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const dlg = page.getByRole('dialog', { name: 'Filters' })
+  await dlg.getByRole('button', { name: 'Price' }).click()
   await dlg.getByPlaceholder('Max $').fill('50')
   await dlg.getByRole('button', { name: /Show (\d+ )?results?/ }).click()
   await page.waitForURL(/max_price=5000/)

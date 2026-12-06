@@ -70,13 +70,10 @@ test('Fashion filters are calmer, and drafts or edits skip the listed screen', {
   const draft = (mine.lots || mine).find((l) => l.title === `${word} draft jacket`)
   ok(draft, 'draft is in my listings')
   eq(draft.status, 'draft')
-  const publishBtn = page.getByRole('button', { name: 'Publish', exact: true }).first()
-  if (await publishBtn.count()) {
-    await publishBtn.click()
-  } else {
-    await goto(page, t.base, '/account/listings')
-    await page.getByRole('button', { name: 'Publish', exact: true }).first().click()
-  }
+  if (!/\/account\/listings/.test(page.url())) await goto(page, t.base, '/account/listings')
+  await page.getByRole('button', { name: /Drafts/ }).click()
+  await page.getByText(`${word} draft jacket`).waitFor({ timeout: 20000 })
+  await page.getByRole('button', { name: 'Publish', exact: true }).first().click()
   const success = page.getByRole('dialog', { name: 'Your item is live' })
   await success.waitFor({ state: 'visible', timeout: 30000 })
   await success.getByText(`${word} draft jacket`).waitFor({ timeout: 8000 })
