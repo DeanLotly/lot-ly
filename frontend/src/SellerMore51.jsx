@@ -30,7 +30,7 @@ export function MoreFromSeller({ lot, items, cart, onOpen, onSeeAll }) {
           <span aria-hidden="true">🧺 </span>{prompt.text}
         </div>
       ) : null}
-      {bundleable && inBundle === 0 ? <CombinedShipNote stored={lot.seller_combined_ship} flatCents={lot.seller_bundle_ship_cents} style={{ marginBottom: 10 }} /> : null}
+      {bundleable && inCart === 0 ? <CombinedShipNote stored={lot.seller_combined_ship} flatCents={lot.seller_bundle_ship_cents} style={{ marginBottom: 10 }} /> : null}
       <div role="list" aria-label={'More from ' + seller} style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 6, WebkitOverflowScrolling: 'touch', maxWidth: '100%' }}>
         {list.map((it) => {
           const bundled = inTray(it.id)
