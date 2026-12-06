@@ -1662,12 +1662,17 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
     </div>
   )
 
+  // Home/search cards omit description. Opening one would first show the short empty
+  // copy, then the real text would grow and shove Item details (which had been on screen) down.
+  const descText = lot.description != null ? String(lot.description).trim() : null
   const descriptionBlock = (
-    <section style={{ margin: '8px 0 16px' }} aria-labelledby="lot-description-heading">
+    <section style={{ margin: '8px 0 16px', minHeight: descText == null ? 248 : undefined }} aria-labelledby="lot-description-heading">
       <div id="lot-description-heading" style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Description</div>
-      {lot.description && String(lot.description).trim()
-        ? <div style={{ fontSize: 15, color: '#333', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{lot.description}</div>
-        : <div style={{ fontSize: 14, color: '#6b6b6b' }}>The seller didn’t add a description.</div>}
+      {descText == null
+        ? <div aria-hidden="true" style={{ height: 200, borderRadius: 8, background: '#f0ebe6' }} />
+        : descText
+          ? <div style={{ fontSize: 15, color: '#333', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{lot.description}</div>
+          : <div style={{ fontSize: 14, color: '#6b6b6b' }}>The seller didn’t add a description.</div>}
     </section>
   )
 
