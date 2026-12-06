@@ -24,7 +24,8 @@ test('chat with a photo and the safety banner', { quick: true, quickMobile: true
 
   // Photo attachment.
   await bp.locator('input[type=file]').last().setInputFiles({ name: 'desk.png', mimeType: 'image/png', buffer: makePng(300, 200, [120, 90, 60]) })
-  await bp.locator('.msg-bubble img').last().waitFor({ state: 'visible', timeout: 20000 })
+  // A local run cannot load the production image host (those requests are blocked), so there the image only has to be in the thread.
+  await bp.locator('.msg-bubble img').last().waitFor({ state: process.env.E2E_LOCAL_IMAGES ? 'attached' : 'visible', timeout: 20000 })
 
   // Typing an off-platform payment request shows the sender a reminder before sending.
   await box.fill('Just venmo me at @qa-person or text 503-555-0142 and skip the site fees')
@@ -41,7 +42,7 @@ test('chat with a photo and the safety banner', { quick: true, quickMobile: true
   await goto(sp, t.base, '/account/messages')
   await sp.getByText(/Is the desk still available|venmo/).first().click()
   await sp.getByText(/Stay protected: pay only through Lot-ly/).first().waitFor({ timeout: 20000 })
-  await sp.locator('.msg-bubble img').last().waitFor({ state: 'visible', timeout: 20000 })
+  await sp.locator('.msg-bubble img').last().waitFor({ state: process.env.E2E_LOCAL_IMAGES ? 'attached' : 'visible', timeout: 20000 })
   // Reply as the seller.
   await sp.getByPlaceholder('Write a message...').fill('Yes it is. Please pay through Lot-ly.')
   await sp.getByRole('button', { name: 'Send', exact: true }).last().click()

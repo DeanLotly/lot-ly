@@ -42,7 +42,8 @@ test('axe-core: key pages have no serious or critical violations', { quick: true
 
   await visit('home', '/', 'h1, .hero-title, #hearth-market, .lot-card')
   await visit('help', '/help', 'h1')
-  await visit('shop', '/shop/priya', 'h1')
+  // Production has the demo shop "priya"; a local database has none, so a local run checks the member's own shop instead.
+  await visit('shop', '/shop/' + (process.env.E2E_LOCAL_IMAGES ? encodeURIComponent(member.username || member.id) : 'priya'), 'h1')
 
   await page.goto(t.base + '/', { waitUntil: 'domcontentloaded', timeout: 30000 })
   const card = page.locator('.lot-card').first()

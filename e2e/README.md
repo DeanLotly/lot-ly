@@ -37,3 +37,7 @@ Unsplash/Pexels egress blocks, Cloudflare analytics beacon, aborted in-flight fe
 - Registration is rate limited to 8/hour/IP, so the register test is part of the quick subset on purpose but should not be looped.
 - The public lots list is edge cached for ~45 s; tests add `&cb=` to read fresh data.
 - Env: `E2E_BASE`, `E2E_API`, `E2E_ADMIN_TOKEN`, `E2E_RETRIES`, `CHROME_PATH`, `E2E_ARTIFACTS`.
+
+## Running against a local API (wrangler dev)
+Set `E2E_LOCAL_IMAGES=1`, and `E2E_ADMIN_TOKEN` to a local admin session, then pass `--base` and `--api`. A local run has no demo seller and cannot load the production image host, so three tests adapt when `E2E_LOCAL_IMAGES` is set: the chat photo only has to be in the thread, and the axe shop page checks the test member's own shop instead of "priya". With that the whole quick suite passes locally with no known failures.
+
