@@ -1,5 +1,6 @@
 import { SalesTabs } from './SalesTabs49.jsx'
 import { rulesOf } from '../../shared/combined-shipping.js'
+import { MoreFromSeller, FavoriteRows } from './SellerMore51.jsx'
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { InstallHint, registerServiceWorker, reloadWithWaitingWorker } from './pwa.jsx'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
@@ -1608,12 +1609,7 @@ export default function App() {
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Favorites</div>
             {watchLots.length === 0 && <AccountEmpty title="No favorites yet" body="Tap the heart on a listing and it lands here. We'll tell you if the price drops." primary={{ label: 'Find something you like', onClick: () => go('/') }} />}
-            {watchLots.map(l => (
-              <div key={l.id} onClick={() => openLot(l)} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', cursor: 'pointer' }}>
-                <div style={{ fontSize: 14, fontWeight: 500 }}>{l.title}</div>
-                <div style={{ fontSize: 13, color: '#6b6b6b' }}>${(l.current_bid / 100).toFixed(2)}</div>
-              </div>
-            ))}
+            {watchLots.length > 0 && <FavoriteRows lots={watchLots} onOpen={openLot} />}
           </div>
         )}
         {tab === 'account' && user && accountSection === 'recent' && (
@@ -1844,7 +1840,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} bundle={shopBundleCart} onToggleBundle={toggleBundleItem} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>

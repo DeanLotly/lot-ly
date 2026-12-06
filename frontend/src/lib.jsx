@@ -1352,7 +1352,7 @@ function BuyItNow({ lot, onBuy }) {
 // Feature 48: the full-screen photo viewer (zoom, pan, swipe, arrows) is loaded the first time someone opens a photo.
 const PhotoZoom48 = lazy(() => import('./PhotoZoom48.jsx'))
 
-export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth }) {
+export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth }) {
   const [amount, setAmount] = useState('')
   const [offerOpen, setOfferOpen] = useState(false)
   const [idx, setIdx] = useState(0)
@@ -1811,8 +1811,8 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const rails = (
     <div style={{ marginTop: desktop ? 28 : 20, paddingTop: 8, borderTop: '1px solid #eee' }}>
       <SoldSimilar lot={lot} onOpen={(l) => onOpen && onOpen(l)} />
-      <LotRail title="Similar items" lots={(similar || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
-      <LotRail title="More from this seller" lots={(moreFromSeller || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />
+      <LotRail title="Similar items" lots={(similar || []).filter(l => l.id !== lot.id && !(moreFromSellerSlot && (moreFromSeller || []).some(m => m.id === l.id)))} onOpen={(l) => onOpen && onOpen(l)} />
+      {moreFromSellerSlot || <LotRail title="More from this seller" lots={(moreFromSeller || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />}
     </div>
   )
 
