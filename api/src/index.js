@@ -1071,9 +1071,11 @@ const notifyPriceDropFavoriters = async (env, now, lot, oldPrice, newPrice) => {
     ).bind(now - DROP_NOTE_WINDOW, ...users).all();
     const counts = Object.fromEntries((recent.results || []).map((r) => [r.user_id, r.n]));
     const eventKey = priceDropEventKey(lot.id, newPrice);
+    const favorited = new Set((fav.results || []).map((r) => r.user_id).filter(Boolean));
     for (const userId of users) {
       if (!underDropCap(counts[userId])) continue;
-      const note = inCart.has(userId) ? cartPriceDropNote(lot, oldPrice, newPrice) : priceDropNote(lot, oldPrice, newPrice);
+      // Favoriters keep the existing item-page notice. Cart-only shoppers get a cart notice. One event key, so both is one notice.
+      const note = favorited.has(userId) ? priceDropNote(lot, oldPrice, newPrice) : cartPriceDropNote(lot, oldPrice, newPrice);
       await notify(env, now, {
         userId, actorId: lot.seller_id, type: "price_drop",
         title: note.title, body: note.body, link: note.link,
