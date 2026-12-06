@@ -22,3 +22,12 @@ Server-side: `GET/POST /api/favorites`, `DELETE /api/favorites/:lotId`, and `POS
 
 ## Uploads
 `POST /api/upload` requires a signed-in session. Allowed types: JPEG, PNG, WebP, GIF. Max size 8 MB. The listing-create and claim-photo flows send `Authorization`.
+
+## Moderating seller replies (Feature 47)
+
+Seller replies to reviews (Feature 45) can now be reported and moderated.
+
+- **Report:** any signed-in member other than the replying seller can report a public reply (`POST /api/reports` with `subject_type: "review_reply"`, `subject_id` = review id, a reason of harassment, inappropriate, spam, scam or other, and an optional note). One open report per person per reply; the reporter can't be the reviewed seller; removed replies can't be reported. Reply reports reuse the `reports` table but are kept out of the normal Reports queue and counted separately as `reply_reports` in `GET /api/admin/attention`.
+- **Queue:** Account → Admin → Seller replies (`GET /api/admin/review-replies?filter=reported|recent|removed`, newest first, capped at 50; "recent" covers the last 30 days). Moderators can **Keep** (closes the open reports, `POST .../:id/keep`), **Remove** (with a short reason) or **Restore**.
+- **Remove:** the reply text moves to `reviews.reply_removed_text` (admin only) and the public reply disappears. The seller gets a `safety_warning` notification with the reason; the reply can be restored later with the original text. Every action writes a `moderation_audit` row.
+- Migration `0045_reply_moderation.sql` adds the two removal columns and three indexes.

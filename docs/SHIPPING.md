@@ -189,3 +189,13 @@ Sellers keep one default ship-from on their profile (Account → Settings → Sh
 - Away listings stay visible with an "Away until …" banner. Buy, offer, bid, checkout and the seller's own reserve are refused with `409 { seller_away: true }`. Running auctions keep their clock; turning it on with live auctions asks for `confirm_live_auctions`.
 - Ending: the cron (every minute) runs `sweepVacations`: one UPDATE ends every due vacation and marks `vacation_back_for`; then followers are told in batches of 150 (3 sellers per run) using `vacation_back_cursor`, with `seller_back:<follower>:<seller>:<stint>` as the notification key so nothing is sent twice. Switching off by hand tells followers only after a break of a day or more.
 - The personalised feed and "similar items" always skip away sellers, because the buyer can't buy from them.
+
+## Label preview (Feature 47)
+
+`GET /api/orders/:id/label-preview` (seller only) returns what a shipping label and packing slip will show, so the seller can check it before buying postage. No postage is bought and nothing is sent to a carrier.
+
+- **From** is the seller's saved ship-from (name, street, city, state, ZIP; see Default ship-from). If only a ZIP is saved, the preview says a street address is still needed. **To** is the order's ship-to, which the seller can see only once the order is paid.
+- **Weight and size** come from the shipping profile on each line, summed for bundles. If any line has no weight, the total is left blank and the preview says to weigh the package.
+- **Packing slip** lists each item (title, qty, variation) and the order number. It carries no buyer email or phone.
+- Refused with 403 for anyone but the seller, and 409 for pickup orders, orders the buyer hasn't checked out, and orders that aren't paid and on their way (pending, shipped or delivered only).
+- Pure builder in `shared/label-preview.js`; UI is `LabelPreview47.jsx` (a "Preview label" button on the seller's order card, printable via the browser).
