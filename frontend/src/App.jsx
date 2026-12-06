@@ -106,13 +106,7 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [checkout, setCheckout] = useState(null)
   const [bundleSeed, setBundleSeed] = useState(null)
-  const [shopBundleCart, setShopBundleCart] = useState(() => {
-    try {
-      const v = JSON.parse(sessionStorage.getItem('lotly-bundle-tray') || 'null')
-      if (v && v.sellerId && Array.isArray(v.items)) return v
-    } catch {}
-    return null
-  })
+  const [shopBundleCart, setShopBundleCart] = useState(null)
   const [bundleQuote, setBundleQuote] = useState(null)
   const [bundleQuoteError, setBundleQuoteError] = useState('')
   const [reportTarget, setReportTarget] = useState(null)
@@ -253,6 +247,34 @@ export default function App() {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
+  useEffect(() => {
+    const path = (loc.split('?')[0] || '')
+    if (path === '/bundle' || path === '/bundles') go('/cart', true)
+  }, [loc])
+  // Feature 61: move a leftover bundle tray into the cart, once, then forget it.
+  const trayMigrated = useRef(false)
+  useEffect(() => {
+    if (trayMigrated.current) return
+    let raw = null
+    try { raw = sessionStorage.getItem('lotly-bundle-tray') } catch { trayMigrated.current = true; return }
+    if (!raw) { trayMigrated.current = true; return }
+    trayMigrated.current = true
+    let v = null
+    try { v = JSON.parse(raw) } catch { v = null }
+    try { sessionStorage.removeItem('lotly-bundle-tray') } catch {}
+    setShopBundleCart(null)
+    const items = (v && Array.isArray(v.items)) ? v.items : []
+    if (!items.length) return
+    ;(async () => {
+      for (const it of items) {
+        if (!it || !it.id) continue
+        await cart.add({
+          id: it.id, title: it.title, image_keys: it.image_keys, seller_id: v.sellerId, seller_name: v.sellerName,
+          current_bid: it.current_bid != null ? it.current_bid : it.price, listing_type: 'fixed', status: 'active',
+        }, { variantId: it.variant_id })
+      }
+    })()
+  }, [cart])
 
   useEffect(() => {
     if (route.name === 'home' || route.name === 'search' || route.name === 'category') {
@@ -406,8 +428,6 @@ export default function App() {
   }
   const shopBundle = (lot) => {
     if (!lot || !lot.seller_id) return
-    toggleBundleItem(lot)
-    setBundleSeed({ sellerId: lot.seller_id, lotId: lot.id })
     setSelected(null)
     setItemError('')
     go(shopPath({ id: lot.seller_id, username: lot.seller_username }))
@@ -1753,7 +1773,7 @@ export default function App() {
           />
         )}
         {tab === 'seller' && route.id && (
-          <SellerPage sellerId={route.id} shopTab={route.shopTab} onShopTab={(next) => { const path = window.location.pathname; go(path + (next && next !== 'listings' ? '?tab=' + next : ''), true) }} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={openRelist} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} onMessage={(seller, lot) => { if (lot && lot.id) sendMessage({ ...lot, seller_id: seller.id }); else { setToast('This shop has no active listings to message about yet.'); setTimeout(() => setToast(''), 2500) } }} onResolved={(seller) => { const want = shopPath(seller); const q = (route.shopTab && route.shopTab !== 'listings') ? '?tab=' + route.shopTab : ''; if (window.location.pathname + window.location.search !== want + q) go(want + q, true) }} />
+          <SellerPage sellerId={route.id} shopTab={route.shopTab} onShopTab={(next) => { const path = window.location.pathname; go(path + (next && next !== 'listings' ? '?tab=' + next : ''), true) }} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={openRelist} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} onMessage={(seller, lot) => { if (lot && lot.id) sendMessage({ ...lot, seller_id: seller.id }); else { setToast('This shop has no active listings to message about yet.'); setTimeout(() => setToast(''), 2500) } }} onResolved={(seller) => { const want = shopPath(seller); const q = (route.shopTab && route.shopTab !== 'listings') ? '?tab=' + route.shopTab : ''; if (window.location.pathname + window.location.search !== want + q) go(want + q, true) }} />
         )}
         {(tab === 'home') && (
           <div style={{ minHeight: 88 }}>
@@ -1860,22 +1880,8 @@ export default function App() {
 
       <Suspense fallback={null}>
       {claimOrder && <ClaimModal order={claimOrder} onClose={() => setClaimOrder(null)} onDone={(c) => { setClaimOrder(null); setToast('Claim opened. The seller has been notified.'); setTimeout(() => setToast(''), 2500); setOpenClaimId(c.id); go('/account/claims'); claimsChanged() }} />}
-      {shopBundleCart ? (
-        <BundleTray
-          bundle={shopBundleCart}
-          quote={bundleQuote}
-          quoteError={bundleQuoteError}
-          onRemove={removeBundleItem}
-          onClear={clearBundleCart}
-          onCheckout={() => openCheckout({ bundle: { sellerId: shopBundleCart.sellerId, lotIds: (shopBundleCart.items || []).map((i) => i.id), variants: bundleVariants(shopBundleCart) } })}
-          onRequest={async (amount) => {
-            const ok = await placeOffer(null, amount, { lotIds: (shopBundleCart.items || []).map((i) => i.id), sellerId: shopBundleCart.sellerId, variants: bundleVariants(shopBundleCart), stay: true })
-            if (ok) clearBundleCart()
-            return ok
-          }}
-          onShopSeller={() => go(shopPath({ id: shopBundleCart.sellerId, username: shopBundleCart.sellerUsername }))}
-        />
-      ) : null}
+      {/* Feature 61: the cart is the one way to buy several items. The bundle tray is no longer shown.
+          /api/bundles and checkout-from-a-bundle-link still work for older orders and bookmarks. */}
       {checkout && <CheckoutModal cart={checkout.cart} lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} variantId={checkout.variantId} quantity={checkout.quantity} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); if (checkout.cart) { cart.reload(); setToast(d.orders && d.orders.length > 1 ? ('Placed ' + d.orders.length + ' orders. Total ' + money(d.totals.total)) : ('Purchased! Total ' + money(d.totals.total))); setTimeout(() => setToast(''), 3000); loadOrders(); loadLots({ append: false }); go('/account/orders'); return } setToast(d.status === 'payment_required' ? 'Order saved. Open Orders and choose Pay now to finish paying by card.' : (d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total)))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
       {reportTarget && <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onDone={() => { setReportTarget(null); setToast('Report submitted. Thanks, our team will review it.'); setTimeout(() => setToast(''), 2500); if (user && user.is_admin) loadAdminClaims() }} />}
       {route.name === 'item' && itemError && !selected && (
@@ -1887,7 +1893,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} bundle={shopBundleCart} onToggleBundle={toggleBundleItem} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
+      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} cart={cart} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
       {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
