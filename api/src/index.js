@@ -58,6 +58,7 @@ import { withQaView, qaHideSql } from "./qa-hide.js";
 import { loadHomePersonal } from "./home-personal.js";
 import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
 import { NEWEST_SORT_SQL, NEWEST_SORT_EXPR, attachRefresh, countRecentRefreshes, refreshListing } from "./listing-refresh.js";
+import { listQuestions, askQuestion, answerQuestion, deleteQuestion, hideQuestion, countUnanswered, checkQuestionReport } from "./listing-questions.js";
 import { checkoutUnitPrice, currentShopSale, endShopSale, hydrateSales, loadActiveSale, publicSale, startShopSale } from "./shop-sale.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
@@ -121,6 +122,7 @@ const NOTIFY_TYPES = [
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
   "order_cancelled", "order_cancel_requested", "order_cancel_declined",
   "followed_seller_listing", "support_reply", "safety_warning", "seller_back", "review_reply",
+  "question_asked", "question_answered",
 ];
 
 const notifyEnabled = async (env, userId, type) => {
@@ -1630,6 +1632,12 @@ const listLots = async (env, url, userId = null) => {
   if (type === "fixed") where.push("l.listing_type = 'fixed'");
   else if (soldOnly) { /* any listing type */ }
   else if (type === "auction") where.push("(l.listing_type IS NULL OR l.listing_type != 'fixed')");
+  // Feature 59: price filters and price sort stay on listed price (l.current_bid). The F58 sale
+  // price is applied after the query in hydrateSales. Using the effective sale price here would
+  // need a join to shop_sales and a computed expression, which cannot use the current_bid index
+  // and would scan more rows on every filtered or price-sorted search. A maintained
+  // effective_price_cents column (updated when a sale starts, ends, or expires) would make this
+  // cheap later without changing list prices.
   if (minPrice != null && !Number.isNaN(minPrice)) { where.push("l.current_bid >= ?"); binds.push(minPrice); }
   if (maxPrice != null && !Number.isNaN(maxPrice)) { where.push("l.current_bid <= ?"); binds.push(maxPrice); }
   if (text) {
@@ -3460,6 +3468,62 @@ const handleRequest = async (request, env, ctx) => {
         return json(out);
       }
     }
+    {
+      const qs = path.match(/^\/api\/lots\/([^/]+)\/questions(?:\/([^/]+)(?:\/(answer))?)?$/);
+      if (qs) {
+        const lotId = decodeURIComponent(qs[1]);
+        const questionId = qs[2] ? decodeURIComponent(qs[2]) : null;
+        const isAnswer = qs[3] === "answer";
+        if (!questionId && request.method === "GET") {
+          const viewerId = await userIdFromRequest();
+          const admin = viewerId ? await isAdmin(viewerId) : false;
+          const out = await listQuestions(env, { lotId, viewerId, isAdmin: admin });
+          if (out.error) return json({ error: out.error }, out.status);
+          return json(out, 200, { "Cache-Control": "private, no-store" });
+        }
+        if (!questionId && request.method === "POST") {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in to ask a question" }, 401);
+          if (!(await rateAllow(env, `questions:user:${userId}`, 8, 3600, now))) return tooMany();
+          if (!(await rateAllow(env, `questions:ip:${clientIp}`, 12, 3600, now))) return tooMany();
+          const body = await request.json().catch(() => ({}));
+          const u = await env.DB.prepare("SELECT email_verified_at FROM users WHERE id = ?").bind(userId).first();
+          const out = await askQuestion(env, { userId, lotId, body, now, verified: !!(u && u.email_verified_at) });
+          if (out.error) return json({ error: out.error, code: out.code || undefined }, out.status, out.status === 429 ? { "Retry-After": "60" } : undefined);
+          if (out.notify) await notify(env, now, out.notify);
+          return json({ question: out.question }, 201);
+        }
+        if (questionId && isAnswer && request.method === "POST") {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          if (!(await rateAllow(env, `questions:answer:${userId}`, 20, 3600, now))) return tooMany();
+          const body = await request.json().catch(() => ({}));
+          const out = await answerQuestion(env, { userId, questionId, body, now });
+          if (out.error) return json({ error: out.error }, out.status);
+          if (out.notify) await notify(env, now, out.notify);
+          return json({ question: out.question });
+        }
+        if (questionId && !isAnswer && request.method === "DELETE") {
+          const userId = await userIdFromRequest();
+          if (!userId) return json({ error: "Sign in" }, 401);
+          const out = await deleteQuestion(env, { userId, questionId, now });
+          if (out.error) return json({ error: out.error }, out.status);
+          return json({ ok: true, id: out.id });
+        }
+        return json({ error: "Method not allowed" }, 405);
+      }
+    }
+    {
+      const qh = path.match(/^\/api\/admin\/questions\/([^/]+)\/(hide|unhide)$/);
+      if (qh && request.method === "POST") {
+        const adminId = await userIdFromRequest();
+        if (!adminId) return json({ error: "Sign in" }, 401);
+        if (!(await isAdmin(adminId))) return json({ error: "Admin only" }, 403);
+        const out = await hideQuestion(env, { adminId, questionId: decodeURIComponent(qh[1]), now, hide: qh[2] === "hide" });
+        if (out.error) return json({ error: out.error }, out.status);
+        return json({ ok: true, id: out.id, hidden: out.hidden });
+      }
+    }
     if (path.startsWith("/api/lots/") && path.endsWith("/bids") && request.method === "GET") {
       const lotId = path.split("/")[3];
       const viewer = await userIdFromRequest();
@@ -4584,6 +4648,7 @@ const handleRequest = async (request, env, ctx) => {
         sales: ord.sales || 0, revenue: ord.revenue, refunded: ord.refunded || 0, cancelled: ord.cancelled || 0, seller_cancelled_90d: ord.seller_cancelled_90d || 0,
         items_sold: ord.items_sold || 0, bundle_orders: ord.bundle_orders || 0, bundle_discounts: ord.bundle_discounts || 0,
         claims_to_respond: claimAgg.to_respond || 0, claims_active: claimAgg.active || 0,
+        unanswered_questions: await countUnanswered(env, userId),
         payout_completed: ord.payout_completed, payout_pending: ord.payout_pending, buyer_fees: ord.buyer_fees,
         balance: user?.balance || 0,
         to_ship: ord.to_ship || 0, in_transit: ord.in_transit || 0, awaiting_confirmation: ord.awaiting_confirmation || 0, completed: ord.completed || 0,
@@ -5454,6 +5519,34 @@ const handleRequest = async (request, env, ctx) => {
         if (filed.duplicate) return json({ error: "You already reported this reply. A moderator will take a look.", code: "duplicate" }, 409);
         return json({ report: { id: filed.id, subject_type: "review_reply", subject_id: rid, status: "open" } }, 201);
       }
+      if (subjectType === "listing_question" || subjectType === "question") {
+        const qid = String(body.subject_id || body.question_id || subjectId || "");
+        const qrow = qid ? await env.DB.prepare("SELECT id, asker_id, seller_id, deleted_at, hidden_at FROM listing_questions WHERE id = ?").bind(qid).first() : null;
+        const chk = checkQuestionReport(qrow, userId);
+        if (!chk.ok) return json({ error: chk.error }, chk.status);
+        const reasonQ = (body.reason || "").toLowerCase();
+        if (!REPORT_REASONS.includes(reasonQ)) return json({ error: "Choose a reason: " + REPORT_REASONS.join(", ") }, 400);
+        const noteQ = typeof body.note === "string" ? body.note.trim().slice(0, 2000) : "";
+        const exists = await env.DB.prepare("SELECT id FROM reports WHERE subject_type = 'listing_question' AND subject_id = ? AND reporter_id = ? AND status = 'open'").bind(qid, userId).first();
+        if (exists) return json({ error: "You already reported this question. A moderator will take a look.", code: "duplicate" }, 409);
+        const idQ = crypto.randomUUID();
+        await env.DB.prepare(
+          "INSERT INTO reports (id, reporter_id, subject_type, subject_id, reason, note, status, created_at) VALUES (?, ?, 'listing_question', ?, ?, ?, 'open', ?)"
+        ).bind(idQ, userId, qid, reasonQ, noteQ, now).run();
+        try {
+          await insertFlag(env, now, {
+            kind: "report",
+            subjectType: "listing_question",
+            subjectId: qid,
+            userId: qrow.asker_id,
+            signal: "report",
+            note: reasonQ + (noteQ ? ": " + noteQ : ""),
+            source: "report",
+            reportId: idQ,
+          });
+        } catch (_e) { /* queue is best-effort so a report still records */ }
+        return json({ report: { id: idQ, subject_type: "listing_question", subject_id: qid, status: "open" } }, 201);
+      }
       if (subjectType !== "listing" && subjectType !== "user") return json({ error: "Report a listing or a user" }, 400);
       if (!subjectId) return json({ error: "What are you reporting?" }, 400);
       const reason = (body.reason || "").toLowerCase();
@@ -5606,7 +5699,7 @@ const handleRequest = async (request, env, ctx) => {
       const binds = status === "all" ? [] : [status];
       const { results } = await env.DB.prepare(`
         SELECT r.*, u.name AS reporter_name,
-          CASE r.subject_type WHEN 'listing' THEN (SELECT title FROM lots WHERE id = r.subject_id) ELSE (SELECT name FROM users WHERE id = r.subject_id) END AS subject_label
+          CASE r.subject_type WHEN 'listing' THEN (SELECT title FROM lots WHERE id = r.subject_id) WHEN 'listing_question' THEN (SELECT question FROM listing_questions WHERE id = r.subject_id) ELSE (SELECT name FROM users WHERE id = r.subject_id) END AS subject_label
         FROM reports r LEFT JOIN users u ON u.id = r.reporter_id
         ${sqlStatus}
         ORDER BY r.created_at DESC LIMIT 200
@@ -6272,9 +6365,11 @@ const handleRequest = async (request, env, ctx) => {
         // Feature 48: the seller's paid-and-not-shipped count for the nav badge, answered from idx_orders_seller_pending (no row reads).
         let toShip = 0;
         let offersPending = 0;
+        let unansweredQuestions = 0;
         if (page === 1 && !unreadOnly) {
           const sr = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'pending'").bind(userId).first();
           toShip = (sr && sr.n) || 0;
+          try { unansweredQuestions = await countUnanswered(env, userId); } catch (_e) { unansweredQuestions = 0; }
           // Feature 50: offers waiting on this member (buyer offers on their listings, seller counters on their offers) for the Inbox badge.
           const [so, bo] = await Promise.all([
             env.DB.prepare("SELECT COUNT(*) AS n FROM lots l JOIN offers o ON o.lot_id = l.id WHERE l.seller_id = ? AND l.status = 'active' AND o.status = 'pending' AND o.from_role = 'buyer'").bind(userId).first(),
@@ -6285,7 +6380,7 @@ const handleRequest = async (request, env, ctx) => {
         return json({
           notifications: results || [],
           unread_count: (unreadRow && unreadRow.n) || 0,
-          ...(page === 1 && !unreadOnly ? { to_ship: toShip, offers_pending: offersPending } : {}),
+          ...(page === 1 && !unreadOnly ? { to_ship: toShip, offers_pending: offersPending, unanswered_questions: unansweredQuestions } : {}),
           total, limit, page, has_more, next_page: has_more ? page + 1 : null,
         });
       }
