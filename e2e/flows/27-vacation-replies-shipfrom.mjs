@@ -125,7 +125,8 @@ test('seller replies: one per review, public, moderated, editable for 7 days, th
   match(await sp.locator('.reply-error').first().innerText(), /public/)
   await sp.getByLabel('Reply to this review').first().fill('Thank you so much, enjoy the lamp!')
   await sp.getByRole('button', { name: 'Post reply' }).first().click()
-  await sp.locator('.review-reply', { hasText: 'Thank you so much, enjoy the lamp!' }).waitFor({ timeout: 20000 })
+  // .reply-text only exists once the server has accepted the reply (hasText on .review-reply would also match the textarea being typed in).
+  await sp.locator('.review-reply .reply-text', { hasText: 'Thank you so much, enjoy the lamp!' }).first().waitFor({ timeout: 25000 })
   if (sh) { await sp.locator('.review-reply').first().scrollIntoViewIfNeeded(); await sp.screenshot({ path: sh + `/review-reply-${t.project}.png` }) }
   // One reply per review: the second review is still open for its own reply, the first is not.
   eq(await sp.getByRole('button', { name: 'Post reply' }).count(), 1, 'only the unanswered review offers a reply box')
@@ -148,10 +149,9 @@ test('seller replies: one per review, public, moderated, editable for 7 days, th
   await sp.getByRole('button', { name: 'Edit reply' }).first().click()
   await sp.getByLabel('Reply to this review').first().fill('Thanks again, and enjoy the lamp!')
   await sp.getByRole('button', { name: 'Save changes' }).click()
-  // Playwright's hasText also reads a textarea's value, so wait for the editor to close first: that proves the save finished.
-  await sp.locator('.reply-editor').waitFor({ state: 'detached', timeout: 25000 })
-  await sp.locator('.review-reply', { hasText: 'Thanks again, and enjoy the lamp!' }).waitFor({ timeout: 20000 })
-  await sp.locator('.reply-edited').first().waitFor({ timeout: 20000 })
+  // Playwright's hasText also reads a textarea's value, so the "edited" mark is what proves the save finished (it needs the server's answer).
+  await sp.locator('.reply-edited').first().waitFor({ timeout: 25000 })
+  await sp.locator('.review-reply .reply-text', { hasText: 'Thanks again, and enjoy the lamp!' }).first().waitFor({ timeout: 10000 })
   eq((await call('/api/notifications?fresh=1&_=' + (++bust), { token: buyer.token })).data.notifications.filter((n) => n.type === 'review_reply').length, 1, 'edit is silent')
   const badEdit = await call(`/api/reviews/${rid}/reply`, { method: 'PUT', token: seller.token, json: { reply: 'email me at me@example.com' } })
   eq(badEdit.status, 400)
