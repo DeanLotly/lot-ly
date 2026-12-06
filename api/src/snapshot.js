@@ -96,7 +96,7 @@ export const bumpCacheVersion = async (env) => {
 };
 
 /** Writes that only change one person's private data and never what an anonymous visitor sees. */
-export const PRIVATE_WRITE_RE = /^\/api\/(login|logout|logout-all|register|auth\/|messages|recent-|notifications|push|events|track|upload|reports|blocks|favorites|saved-|alerts|addresses|admin\/email-test|stripe\/connect)/;
+export const PRIVATE_WRITE_RE = /^\/api\/(login|logout|logout-all|register|auth\/|messages|recent-|notifications|push|events|track|upload|reports|blocks|favorites|saved-|alerts|addresses|cart(?!\/checkout)|admin\/email-test|stripe\/connect)/;
 export const isPublicWrite = (method, path) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && !PRIVATE_WRITE_RE.test(path || "");
 
 const jsonResponse = (text, status, headers) => new Response(text, { status, headers: { "Content-Type": "application/json", ...headers } });

@@ -29,6 +29,7 @@ const CheckoutModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ defau
 const PayoutsPage = lazy(() => import('./PayoutsPages.jsx').then((m) => ({ default: m.PayoutsPage })))
 import { AccountEmpty, FirstRun } from './Empty50.jsx'
 import { WatchlistIcon, MessagesIcon, PhoneTabBar, InboxTabs } from './HeaderNav50.jsx'
+import { CartIcon, CartPage, useCart } from './Cart60.jsx'
 import { AccountSidebar, AccountListMenu, AccountHub, AccountBackBar, AccountMenu, HUB_SECTIONS } from './AccountNav.jsx'
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
 const SellerDashboard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerDashboard })))
@@ -145,6 +146,7 @@ export default function App() {
   const [editLot, setEditLot] = useState(null)
   const [savedSearches, setSavedSearches] = useState([])
   const [user, setUser] = useState(null)
+  const cart = useCart({ user, onToast: (m) => { setToast(m); setTimeout(() => setToast(''), 3000) } })
   const [homeFeed, setHomeFeed] = useState(() => {
     try { return sessionStorage.getItem('lotly-home-feed') === 'newest' ? 'newest' : 'for_you' } catch { return 'for_you' }
   })
@@ -863,20 +865,20 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item') return
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item' || tab === 'cart') return
     loadLots({ append: false })
   }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.color, filters.material, filters.type, filters.sort, tab])
 
   useEffect(() => {
     if (!getToken()) return
-    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item' || tab === 'following') return
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item' || tab === 'following' || tab === 'cart') return
     if (filters.type === 'sold') return // sold history comes from the plain list, not the personalised feed
     loadFeed({ append: false })
   }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.color, filters.material, filters.type, tab, user && user.id, user && user.is_admin])
 
   useEffect(() => {
     if (!user) return
-    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item') return
+    if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item' || tab === 'cart') return
     loadLots({ append: false })
   }, [user && user.id])
 
@@ -1006,6 +1008,7 @@ export default function App() {
       path = '/account' + (route.section && route.section !== 'overview' ? '/' + route.section : '')
     } else if (route.name === 'payouts') { title = 'Payout setup | Lot-ly'; path = '/payouts/' + route.kind }
     else if (route.name === 'watchlist') { title = 'Watchlist | Lot-ly'; path = '/watchlist' }
+    else if (route.name === 'cart') { title = 'Your cart | Lot-ly'; path = '/cart' }
     else if (route.name === 'following') { title = 'Following | Lot-ly'; path = '/following' }
     document.title = title
     const origin = /lot-ly\.com$/.test(location.hostname) ? location.origin : 'https://lot-ly.com'
@@ -1018,10 +1021,10 @@ export default function App() {
     md.setAttribute('content', desc)
     let robots = document.querySelector('meta[name="robots"]')
     const gone = route.name === 'item' && selected && matchesItemParam(selected, route.id) && selected.status && selected.status !== 'active'
-    if (gone || route.name === 'account' || route.name === 'payouts') {
+    if (gone || route.name === 'account' || route.name === 'payouts' || route.name === 'cart') {
       if (!robots) { robots = document.createElement('meta'); robots.setAttribute('name', 'robots'); document.head.appendChild(robots) }
-      robots.setAttribute('content', (route.name === 'account' || route.name === 'payouts') ? 'noindex, nofollow' : 'noindex, follow')
-    } else if (robots && !/^\/(account|payouts|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {
+      robots.setAttribute('content', (route.name === 'account' || route.name === 'payouts' || route.name === 'cart') ? 'noindex, nofollow' : 'noindex, follow')
+    } else if (robots && !/^\/(account|cart|payouts|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {
       robots.setAttribute('content', 'index, follow')
     }
   }, [route.name, route.id, route.section, route.category, selected, filters.q, loc])
@@ -1390,6 +1393,7 @@ export default function App() {
           <div className="header-actions" role="group" aria-label="Your Lot-ly">
             {!phone && <button type="button" className="btn-sell" onClick={() => user ? setShowCreate(true) : setShowAuth(true)}>Sell</button>}
             <WatchlistIcon active={route.name === 'watchlist'} onGo={() => go('/watchlist')} />
+            <CartIcon count={cart.count} active={route.name === 'cart'} onGo={() => go('/cart')} />
             {user ? (
               <>
                 {!phone && <MessagesIcon count={inboxCount} active={route.name === 'account' && (accountSection === 'messages' || accountSection === 'offers')} onGo={() => go('/account/messages')} />}
@@ -1779,6 +1783,7 @@ export default function App() {
             </div>
           </div>
         )}
+        {tab === 'cart' && <CartPage user={user} cart={cart} onOpenLot={(id) => openLot(id)} onSeller={(id) => openSeller(id)} onCheckout={() => openCheckout({ cart: true })} onNeedAuth={() => { setAuthMode('login'); setShowAuth(true) }} onBrowse={() => go('/')} />}
         {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
         {tab === 'following' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Following</div>}
         {false && tab === 'home' && !filtersActive(filters) && browseLots[0] && (
@@ -1871,7 +1876,7 @@ export default function App() {
           onShopSeller={() => go(shopPath({ id: shopBundleCart.sellerId, username: shopBundleCart.sellerUsername }))}
         />
       ) : null}
-      {checkout && <CheckoutModal lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} variantId={checkout.variantId} quantity={checkout.quantity} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); setToast(d.status === 'payment_required' ? 'Order saved. Open Orders and choose Pay now to finish paying by card.' : (d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total)))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
+      {checkout && <CheckoutModal cart={checkout.cart} lotId={checkout.lotId} orderId={checkout.orderId} bundle={checkout.bundle} variantId={checkout.variantId} quantity={checkout.quantity} onClose={() => setCheckout(null)} onDone={(d) => { setCheckout(null); if (checkout.bundle) clearBundleCart(); if (checkout.cart) { cart.reload(); setToast(d.orders && d.orders.length > 1 ? ('Placed ' + d.orders.length + ' orders. Total ' + money(d.totals.total)) : ('Purchased! Total ' + money(d.totals.total))); setTimeout(() => setToast(''), 3000); loadOrders(); loadLots({ append: false }); go('/account/orders'); return } setToast(d.status === 'payment_required' ? 'Order saved. Open Orders and choose Pay now to finish paying by card.' : (d.status === 'checked_out' ? 'Checkout complete. The seller can ship now.' : ('Purchased! Total ' + money(d.total)))); setTimeout(() => setToast(''), 2500); loadOrders(); loadLots({ append: false }); if (!checkout.bundle) closeLot(); go('/account/orders') }} />}
       {reportTarget && <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onDone={() => { setReportTarget(null); setToast('Report submitted. Thanks, our team will review it.'); setTimeout(() => setToast(''), 2500); if (user && user.is_admin) loadAdminClaims() }} />}
       {route.name === 'item' && itemError && !selected && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={closeLot}>
@@ -1882,7 +1887,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} bundle={shopBundleCart} onToggleBundle={toggleBundleItem} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} />
+      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} bundle={shopBundleCart} onToggleBundle={toggleBundleItem} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
       {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
