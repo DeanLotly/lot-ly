@@ -13,7 +13,7 @@ export function SiteFooter({ onGo }) {
         <div className="footer-grid">
           <div className="footer-brand">
             <div className="footer-brand-name">Lot-ly</div>
-            <div className="footer-tagline">Bid. Win. Own.</div>
+            <div className="footer-tagline">Your neighborhood market, online.</div>
             <p className="footer-blurb">Buyer Protection is on every eligible order — a 5% + $0.70 fee covers a two-day window to raise a claim if an item doesn’t match the listing.</p>
           </div>
           <div className="footer-col">
@@ -25,7 +25,7 @@ export function SiteFooter({ onGo }) {
           </div>
           <div className="footer-col">
             <p className="footer-col-title">Sell</p>
-            {link('/account', 'Your stall')}
+            {link('/account', 'Your account')}
             {link('/help', 'How selling works')}
             {link('/account/wallet', 'Wallet & payouts')}
           </div>
