@@ -2732,7 +2732,7 @@ export const CLAIM_REASONS = [
   ['other', 'Something else'],
 ]
 export const CLAIM_STATUS_LABEL = {
-  open: 'Awaiting seller', return_offered: 'Return offered', return_accepted: 'Return accepted', disputed: 'Disputed by seller',
+  open: 'Awaiting seller', return_offered: 'Return offered', return_accepted: 'Return in progress', disputed: 'Disputed by seller',
   escalated: 'In Lot-ly review', resolved_refund: 'Refunded', resolved_release: 'Closed, seller paid', withdrawn: 'Withdrawn',
 }
 export const CLAIM_ACTION_LABEL = {
@@ -2821,6 +2821,7 @@ export function ClaimDetail({ claimId, onBack, onChanged, admin }) {
   const [error, setError] = useState('')
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
+  const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState(false)
   const base = '/api/claims/' + claimId
   const load = async () => {
@@ -2837,6 +2838,19 @@ export function ClaimDetail({ claimId, onBack, onChanged, admin }) {
       if (d.error) setError(d.error)
     } catch { setError('Request failed') }
     setBusy(false)
+    await load()
+    onChanged && onChanged()
+  }
+  const postReturn = async (action, body = {}) => {
+    const retId = data && data.claim && data.claim.return && data.claim.return.id
+    if (!retId) return
+    setBusy(true); setError('')
+    try {
+      const d = await (await apiFetch('/api/returns/' + retId + '/action', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ action, ...body }) })).json()
+      if (d.error) setError(d.error)
+    } catch { setError('Request failed') }
+    setBusy(false)
+    setTracking('')
     await load()
     onChanged && onChanged()
   }
@@ -2864,6 +2878,34 @@ export function ClaimDetail({ claimId, onBack, onChanged, admin }) {
               {c.photo_urls.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 8 }} /></a>)}
             </div>
           )}
+        </div>
+      )}
+      {c && c.return && (c.status === 'return_accepted' || c.return.status === 'shipped' || c.return.status === 'refunded' || c.return.tracking_number) && (
+        <div style={{ padding: 12, borderBottom: '1px solid #eee', background: '#fff' }}>
+          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Return shipping</div>
+          {c.return.status === 'accepted' && c.role === 'buyer' ? (
+            <>
+              <div style={{ fontSize: 13, color: '#555', marginBottom: 8, lineHeight: 1.45 }}>Ship the item back to the seller, then add the tracking number here. The seller refunds you once it arrives.</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input value={tracking} onChange={e => setTracking(e.target.value)} placeholder="Return tracking number" aria-label="Return tracking number" style={{ flex: 1, minWidth: 180, boxSizing: 'border-box', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14 }} />
+                <button type="button" disabled={busy || !tracking.trim()} onClick={() => postReturn('ship', { tracking_number: tracking.trim() })} style={{ padding: '10px 14px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', opacity: busy || !tracking.trim() ? 0.6 : 1 }}>Add tracking</button>
+              </div>
+            </>
+          ) : null}
+          {c.return.status === 'accepted' && c.role !== 'buyer' ? (
+            <div style={{ fontSize: 13, color: '#555', lineHeight: 1.45 }}>Waiting for the buyer to ship the item back and add tracking. You can still refund them now if you don't need the item returned.</div>
+          ) : null}
+          {(c.return.status === 'shipped' || c.return.tracking_number) && c.return.status !== 'accepted' ? (
+            <div style={{ fontSize: 13, color: '#555', lineHeight: 1.45, marginBottom: c.return.status === 'shipped' && c.role === 'seller' ? 8 : 0 }}>
+              Tracking {c.return.tracking_url ? <a href={c.return.tracking_url} target="_blank" rel="noreferrer" style={{ color: '#1b6b45' }}>{c.return.tracking_number}</a> : <b>{c.return.tracking_number}</b>}
+              {c.return.carrier ? ` (${c.return.carrier})` : ''}.
+              {c.return.status === 'shipped' && c.role === 'seller' ? ' Confirm you received it to refund the buyer.' : ''}
+              {c.return.status === 'refunded' ? ' The buyer has been refunded.' : ''}
+            </div>
+          ) : null}
+          {c.return.status === 'shipped' && c.role === 'seller' ? (
+            <button type="button" disabled={busy} onClick={() => { if (!confirm('Confirm you received the returned item? This refunds the buyer and closes the claim.')) return; postReturn('receive') }} style={{ padding: '10px 14px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Confirm return received</button>
+          ) : null}
         </div>
       )}
       <div style={{ maxHeight: 320, overflowY: 'auto', padding: 12 }}>
