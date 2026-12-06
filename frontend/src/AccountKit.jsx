@@ -8,15 +8,37 @@ import { lotPhotoAlt } from '../../shared/notify-prefs.js'
 import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
 import {
-  API, IMG_ORIGIN, authHeaders, getToken, apiFetch, apiJson,
-  StarRating, RatingLabel, CATS, PLACEHOLDERS, lotImageSrc, lotImageList,
-  MAX_PHOTOS, parseTiers, tierPct, tierText, fmtAway, AwayNotice,
-  LIMIT, useMedia, useLockBody, useFocusTrap, LotGrid, LotCard,
-  DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
-  Countdown, PriceView, PriceSuggest, money, timeAgo, lotThumb, StatTile,
-  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig, PriceNudgeCard, refreshLabel
+  API,
+  IMG_ORIGIN,
+  authHeaders,
+  apiFetch,
+  apiJson,
+  StarRating,
+  lotImageSrc,
+  lotImageList,
+  MAX_PHOTOS,
+  useMedia,
+  useLockBody,
+  useFocusTrap,
+  detectCarrier,
+  trackingUrl,
+  returnPolicyLabel,
+  formatShipAddr,
+  PACKAGE_PRESETS,
+  PriceSuggest,
+  money,
+  timeAgo,
+  lotThumb,
+  StatTile,
+  miniBtn,
+  miniBtnDark,
+  NotificationList,
+  defaultSearchName,
+  usePublicConfig,
+  PriceNudgeCard,
+  refreshLabel,
 } from './lib.jsx'
-import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
+import { SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
 import { ShopSalePanel } from './ShopSale58.jsx'
 import { US_STATES, US_EXTRA_STATES, normalizeUsState, normalizeZip, isUsCountry, MAX_SAVED_ADDRESSES } from '../../shared/address.js'
 import { checkZipState } from '../../shared/zip-state.js'
@@ -24,13 +46,13 @@ import { ShipFromCard, ShipFromNote, useShipFrom, ReplyLine } from './Away45.jsx
 import { ReplyQueue } from './ReplyQueue47.jsx'
 import { LabelPreviewButton } from './LabelPreview47.jsx'
 import { AutoReplyEditor, CombinedShippingCard } from './Away46.jsx'
-import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets, presetSummary } from './ShippingPresets.jsx'
+import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets } from './ShippingPresets.jsx'
 import { BuyerChip } from './Trust44.jsx'
 import { StockEditor, initialStock } from './Variations.jsx'
 import { ReservePanel } from './Reserve.jsx'
 import { CartCheckoutSummary, CartTotals, RemovedNotes } from './Cart60.jsx'
 import { BuyerProtections, SecondChanceSection, SecondChanceThread, SalesExport } from './Protections.jsx'
-import { SubRatingInputs, SubRatingLine, ScheduleFields, initialSchedule, scheduleBody, fmtWhen } from './Listing42.jsx'
+import { SubRatingInputs, SubRatingLine, ScheduleFields, initialSchedule, fmtWhen } from './Listing42.jsx'
 import { CONDITIONS, COLORS, MATERIALS, usesMaterial, sizeSetForCategory, SIZE_SETS, CATALOG_BRANDS, normalizeCondition } from './catalog.js'
 
 export function RelistModal({ lot, onClose, onConfirm }) {
@@ -2765,6 +2787,13 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
   )
 }
 
+function updatedAgo(ts) {
+  const t = timeAgo(ts)
+  if (!t) return ''
+  if (t === 'now') return 'Updated just now'
+  return /^\d+[mhd]$/.test(t) ? `Updated ${t} ago` : `Updated ${t}`
+}
+
 export const CLAIM_REASONS = [
   ['not_received', "Item didn't arrive"],
   ['not_as_described', 'Not as described'],
@@ -2849,7 +2878,7 @@ export function ClaimList({ claims, loaded, onOpen }) {
             <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.lot_title}</div>
             <ClaimBadge status={c.status} />
           </div>
-          <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>{c.role === 'seller' ? `Claim by ${c.buyer_name || 'buyer'}` : `Your claim vs ${c.seller_name || 'seller'}`} · {String(c.reason).replace(/_/g, ' ')} · {timeAgo(c.updated_at)}</div>
+          <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>{c.role === 'seller' ? `Claim by ${c.buyer_name || 'buyer'}` : `Your claim vs ${c.seller_name || 'seller'}`} · {(CLAIM_REASONS.find((r) => r[0] === c.reason) || [])[1] || String(c.reason).replace(/_/g, ' ')} · {updatedAgo(c.updated_at)}</div>
           {c.needs_action && <div style={{ fontSize: 12, color: '#8a6100', fontWeight: 600, marginTop: 4 }}>Needs your response →</div>}
         </div>
       ))}

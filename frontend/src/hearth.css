@@ -87,7 +87,6 @@
   letter-spacing: -0.04em;
   color: #F8F0E4;
 }
-[data-theme="hearth"] .site-tagline { display: none; }
 
 [data-theme="hearth"] .btn-sell,
 [data-theme="hearth"] .btn-signin {
@@ -97,15 +96,6 @@
   border-radius: var(--btn-radius) !important;
   font-weight: 700 !important;
 }
-[data-theme="hearth"] .btn-ghost {
-  border-color: #6B5344 !important;
-  color: #E8D5C2 !important;
-  border-radius: var(--btn-radius) !important;
-}
-[data-theme="hearth"] .header-nav button {
-  border-radius: 8px;
-}
-[data-theme="hearth"] .header-nav button.is-active { color: #F8F0E4 !important; }
 
 /* ---- Hero ---- */
 [data-theme="hearth"] .hero-band {
@@ -543,17 +533,6 @@
   60% { transform: scale(0.94); }
   100% { transform: scale(1); }
 }
-[data-theme="hearth"] .featured-card {
-  background: var(--card-bg) !important;
-  border: 1px solid var(--card-border) !important;
-  border-radius: var(--card-radius) !important;
-  box-shadow: var(--card-shadow);
-}
-[data-theme="hearth"] .featured-label {
-  color: var(--accent) !important;
-  letter-spacing: 0.12em;
-  font-weight: 700;
-}
 
 [data-theme="hearth"] .filter-pill {
   border-radius: var(--chip-radius) !important;
@@ -898,12 +877,6 @@
 }
 [data-theme="hearth"] .conv-unread { background: var(--accent); color: #FFF8F2; border-radius: 10px; min-width: 20px; height: 20px;
   padding: 0 6px; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
-[data-theme="hearth"] .nav-msg-btn { position: relative; background: none; border: none; color: #CDB8A2; cursor: pointer; min-width: 36px; min-height: 36px; padding: 4px; }
-[data-theme="hearth"] .nav-msg-btn svg { display: block; }
-[data-theme="hearth"] .nav-msg-badge {
-  position: absolute; top: -2px; right: -4px; background: #9E3B12; color: #FFF8F2;
-  border-radius: 8px; padding: 0 5px; font-size: 10px; font-weight: 700; min-width: 16px; text-align: center;
-}
 [data-theme="hearth"] .pwa-hint {
   position: fixed; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   z-index: 360; background: #2A1C12; color: #F8F0E4; border-radius: 14px; padding: 14px 16px;

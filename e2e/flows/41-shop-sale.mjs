@@ -23,6 +23,7 @@ test('shop-wide sale: sale prices on cards and the item page, checkout, offers, 
   await goto(page, t.base, '/account/listings')
   await text(page, /Start a shop sale/)
   if (sh) await page.screenshot({ path: sh + `/listings-sale-form-${t.project}.png`, fullPage: true })
+  await page.locator('.open-sale-btn').click() // the form starts collapsed so the listings stay on top
   await page.locator('.sale-percent').selectOption('20')
   await page.locator('.sale-days').selectOption('7')
   await page.locator('.sale-floor').fill('18')

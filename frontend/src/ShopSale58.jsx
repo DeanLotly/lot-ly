@@ -13,6 +13,7 @@ export function ShopSalePanel({ lots, onChanged }) {
   const [floor, setFloor] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [open, setOpen] = useState(false)
 
   const load = () => apiFetch('/api/shop/sale', { headers: authHeaders() })
     .then((r) => r.json())
@@ -52,7 +53,8 @@ export function ShopSalePanel({ lots, onChanged }) {
     if (onChanged) onChanged()
   }
 
-  if (!loaded) return null
+  // Reserve the collapsed height while the sale status loads, so the listings below do not jump.
+  if (!loaded) return <div aria-hidden="true" style={{ minHeight: 70, marginBottom: 14 }} />
 
   if (sale) {
     return (
@@ -66,6 +68,18 @@ export function ShopSalePanel({ lots, onChanged }) {
         <div style={{ marginTop: 10 }}>
           <button type="button" className="end-sale-btn" disabled={busy} onClick={end} style={miniBtn}>{busy ? 'Ending…' : 'End sale'}</button>
         </div>
+      </section>
+    )
+  }
+
+  if (!open) {
+    return (
+      <section className="shop-sale-panel is-collapsed" aria-label="Start a shop sale" style={{ background: '#fff', border: '1px solid #E6D4BE', borderRadius: 12, padding: '10px 14px', marginBottom: 14, minHeight: 70, boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: '#22180F' }}>Start a shop sale</div>
+          <div style={{ fontSize: 13, color: '#5C4A3A', marginTop: 2 }}>Take a percent off everything for a few days.</div>
+        </div>
+        <button type="button" className="open-sale-btn" onClick={() => setOpen(true)} style={{ ...miniBtn, flex: '0 0 auto', minHeight: 44 }}>Set up</button>
       </section>
     )
   }
