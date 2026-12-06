@@ -15,6 +15,7 @@ import { normalizeCondition, normalizeColor, normalizeMaterial, extractStructure
 import { hashPassword, verifyPassword, dummyVerify, passwordError, normalizeEmail, validEmail, bearerToken, createSession, loadSession, revokeSession, revokeAllSessions, listSessions, corsHeaders, sniffImage, imageSize, MIN_PASSWORD } from "./auth.js";
 import { parseImageDims, recordImageMeta, syncLotImageDims } from "./image-dims.js";
 import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHandlingDays, RETURN_REASONS, saveLotPackage, parsePackageFields, isUspsCarrier, PACKAGE_PRESETS } from "./shipping.js";
+import { planClaimReturn, shapeClaimReturn, claimNeedsAction, CLAIM_RETURN_SELECT } from "./claim-returns.js";
 import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
 import { labelsEnabled, createLabelProvider } from "./labels.js";
 import {
@@ -4004,17 +4005,46 @@ const handleRequest = async (request, env, ctx) => {
           CASE WHEN o.item_count > 1 THEN l.title || ' + ' || (o.item_count - 1) || ' more' ELSE l.title END AS lot_title,
           l.image_keys AS lot_image_keys, o.item_count AS item_count,
           o.status AS order_status, o.amount AS order_amount, o.fee AS order_fee, o.total AS order_total, o.delivered_at AS order_delivered_at,
-          bu.name AS buyer_name, su.name AS seller_name
+          bu.name AS buyer_name, su.name AS seller_name,
+          ${CLAIM_RETURN_SELECT}
         FROM claims c
         JOIN orders o ON o.id = c.order_id
         JOIN lots l ON l.id = c.lot_id
         LEFT JOIN users bu ON bu.id = c.buyer_id
-        LEFT JOIN users su ON su.id = c.seller_id`;
-      const shapeClaim = (c, role) => ({
-        ...c, photo_urls: (() => { try { return JSON.parse(c.photo_urls || "[]"); } catch { return []; } })(),
-        role, actions: claimActions(c, role),
-        needs_action: (role === "seller" && c.status === "open") || (role === "buyer" && c.status === "return_offered") || (role === "admin" && c.status === "escalated"),
-      });
+        LEFT JOIN users su ON su.id = c.seller_id
+        LEFT JOIN returns ret ON ret.order_id = c.order_id`;
+      const shapeClaim = (c, role) => {
+        const ret = shapeClaimReturn(c);
+        return {
+          ...c, photo_urls: (() => { try { return JSON.parse(c.photo_urls || "[]"); } catch { return []; } })(),
+          role, actions: claimActions(c, role), return: ret,
+          needs_action: claimNeedsAction(role, c.status, ret && ret.status),
+        };
+      };
+      const openReturnForClaim = async (claimRow) => {
+        const existing = await env.DB.prepare("SELECT * FROM returns WHERE order_id = ?").bind(claimRow.order_id).first();
+        const plan = planClaimReturn(existing, claimRow, now, crypto.randomUUID());
+        if (plan.error) return null;
+        if (plan.action === "insert") {
+          const r = plan.row;
+          await env.DB.prepare(
+            `INSERT INTO returns (id, order_id, lot_id, buyer_id, seller_id, status, reason, claim_id, source, requested_at, accepted_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(r.id, r.order_id, r.lot_id, r.buyer_id, r.seller_id, r.status, r.reason, r.claim_id, r.source, r.requested_at, r.accepted_at, r.updated_at).run();
+          return r.id;
+        }
+        if (plan.action === "update") {
+          await env.DB.prepare(
+            "UPDATE returns SET status = ?, accepted_at = COALESCE(accepted_at, ?), claim_id = ?, source = COALESCE(source, 'claim'), declined_at = NULL, decline_reason = NULL, updated_at = ? WHERE id = ?"
+          ).bind(plan.status, now, plan.claim_id, now, plan.id).run();
+          return plan.id;
+        }
+        return plan.row && plan.row.id;
+      };
+      const closeLinkedReturn = async (orderId, status, extraSets = "", extraBinds = []) => {
+        const sets = `status = ?, updated_at = ?${extraSets}`;
+        await env.DB.prepare(`UPDATE returns SET ${sets} WHERE order_id = ? AND status NOT IN ('refunded', 'received')`).bind(status, now, ...extraBinds, orderId).run();
+      };
       const addClaimMsg = (claimId, userId, role, kind, body) =>
         env.DB.prepare("INSERT INTO claim_messages (id, claim_id, user_id, role, kind, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), claimId, userId, role, kind, body.slice(0, 2000), now);
       const roleIn = async (c, userId) => (c.seller_id === userId ? "seller" : c.buyer_id === userId ? "buyer" : (await isAdmin(userId)) ? "admin" : null);
@@ -4132,8 +4162,14 @@ const handleRequest = async (request, env, ctx) => {
           if (sub === "action") {
             const action = body.action;
             if (!claimActions(claim, role).includes(action)) return json({ error: `You can't do "${action}" while the claim is ${claim.status}` }, role === "admin" ? 403 : 409);
-            if (action === "withdraw") ok = await setStatus("withdrawn", ["open", "return_offered", "return_accepted", "disputed"], "The buyer withdrew the claim. Payout is no longer on hold.", ", resolved_at = " + now);
-            else if (action === "accept_return") ok = await setStatus("return_accepted", ["return_offered"], "The buyer accepted the return offer. The seller can refund once the item is back.");
+            if (action === "withdraw") {
+              ok = await setStatus("withdrawn", ["open", "return_offered", "return_accepted", "disputed"], "The buyer withdrew the claim. Payout is no longer on hold.", ", resolved_at = " + now);
+              if (ok) await closeLinkedReturn(claim.order_id, "declined", ", decline_reason = ?", ["The buyer withdrew the claim."]);
+            }
+            else if (action === "accept_return") {
+              ok = await setStatus("return_accepted", ["return_offered"], "The buyer accepted the return offer. Add return tracking here, and the seller will refund once the item is back.");
+              if (ok) await openReturnForClaim(claim);
+            }
             else if (action === "offer_return") ok = await setStatus("return_offered", ["open", "disputed"], "The seller offered a return: send the item back and you'll be refunded.");
             else if (action === "dispute") ok = await setStatus("disputed", ["open", "return_offered"], "The seller disputed the claim.");
             else if (action === "escalate") ok = await setStatus("escalated", ["open", "return_offered", "return_accepted", "disputed"], `${role === "buyer" ? "The buyer" : "The seller"} escalated the claim to Lot-ly review.`, ", escalated_at = ?");
@@ -4147,6 +4183,7 @@ const handleRequest = async (request, env, ctx) => {
                 return json({ error: "Order can no longer be refunded" }, 409);
               }
               await addClaimMsg(claimId, userId, "system", "event", withNote(`The seller accepted a full refund of $${(orderRow.total / 100).toFixed(2)}.`)).run();
+              await closeLinkedReturn(claim.order_id, "refunded", ", refunded_at = ?", [now]);
               ok = true;
             }
             if (!ok) return conflict();
@@ -5579,6 +5616,10 @@ const handleRequest = async (request, env, ctx) => {
             const url = resolved.tracking_url ? " Track: " + resolved.tracking_url : "";
             await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_shipped", title: "The return is on the way", body: `Tracking ${resolved.tracking_number}${resolved.carrier ? " (" + resolved.carrier + ")" : ""}.` + url, link: "/account/returns", entityType: "return", entityId: ret.id, eventKey: `return_shipped:${ret.id}` });
             await postOrderThreadEvent(env, now, { id: ret.order_id, lot_id: ret.lot_id, buyer_id: ret.buyer_id, seller_id: ret.seller_id, carrier: resolved.carrier, tracking_number: resolved.tracking_number }, "return_shipped");
+            if (ret.claim_id) {
+              await env.DB.prepare("INSERT INTO claim_messages (id, claim_id, user_id, role, kind, body, created_at) VALUES (?, ?, ?, 'system', 'event', ?, ?)").bind(crypto.randomUUID(), ret.claim_id, userId, `The buyer shipped the return. Tracking ${resolved.tracking_number}${resolved.carrier ? " (" + resolved.carrier + ")" : ""}.`, now).run();
+              await env.DB.prepare("UPDATE claims SET updated_at = ? WHERE id = ?").bind(now, ret.claim_id).run();
+            }
           } else if (action === "receive") {
             if (!isSeller) return json({ error: "Only the seller can confirm return receipt" }, 403);
             if (ret.status !== "shipped" && ret.status !== "accepted") return json({ error: "This return isn't waiting to be received" }, 409);
@@ -5593,6 +5634,18 @@ const handleRequest = async (request, env, ctx) => {
             await returnNotify(env, now, { userId: ret.buyer_id, actorId: userId, type: "return_refunded", title: "Your return was refunded", body: `A refund of ${moneyText(orderRow.total)} was ${orderRow.payment_method === "stripe" ? "sent back to your card." : "added to your Lot-ly balance."}`, link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_refunded:${ret.id}` });
             await returnNotify(env, now, { userId: ret.seller_id, actorId: userId, type: "return_received", title: "Return received and refunded", body: "You confirmed the returned item. The order was refunded to the buyer.", link: "/account/orders", entityType: "return", entityId: ret.id, eventKey: `return_received:${ret.id}` });
             await postOrderThreadEvent(env, now, orderRow, "return_refunded");
+            if (ret.claim_id) {
+              const closedClaim = await env.DB.prepare(`UPDATE claims SET status = 'resolved_refund', resolution = 'refund', resolved_by = ?, resolved_at = ?, updated_at = ? WHERE id = ? AND status IN ${ACTIVE_CLAIM}`).bind(userId, now, now, ret.claim_id).run();
+              if (closedClaim.meta.changes) {
+                await env.DB.prepare("INSERT INTO claim_messages (id, claim_id, user_id, role, kind, body, created_at) VALUES (?, ?, ?, 'system', 'event', ?, ?)").bind(crypto.randomUUID(), ret.claim_id, userId, `The seller confirmed the return arrived. The buyer was refunded $${(orderRow.total / 100).toFixed(2)}.`, now).run();
+                await notify(env, now, {
+                  userId: ret.buyer_id, actorId: userId, type: "claim_resolved",
+                  title: "A claim was resolved", body: "A buyer-protection claim on your order was closed.",
+                  link: "/account/claims", entityType: "claim", entityId: ret.claim_id,
+                  eventKey: `claim_resolved:${ret.claim_id}:confirm_return`,
+                });
+              }
+            }
           } else if (action === "escalate") {
             if (!isBuyer) return json({ error: "Only the buyer can escalate a declined return" }, 403);
             if (ret.status !== "declined") return json({ error: "You can escalate after the seller declines the return" }, 409);
