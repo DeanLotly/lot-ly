@@ -12,8 +12,11 @@ test('make an offer, counter, accept, then check out', { quick: true, quickMobil
   const bp = await t.page(buyer)
   await goto(bp, t.base, '/item/' + lotId)
   await text(bp, new RegExp(title.slice(0, 18)))
-  await bp.getByPlaceholder('Your offer').fill('70')
-  await bp.getByRole('button', { name: 'Offer', exact: true }).click()
+  await bp.getByRole('button', { name: 'Make an offer', exact: true }).click()
+  const dlg = bp.getByRole('dialog', { name: 'Make an offer' })
+  await dlg.waitFor({ timeout: 15000 })
+  await dlg.getByLabel('Your offer', { exact: true }).fill('70')
+  await dlg.getByRole('button', { name: /^Send offer/ }).click()
   const first = await until(() => call('/api/offers', { token: seller.token }).then((r) => r.data.offers || []), (o) => o.length > 0, { what: 'offer received' })
   eq(first[0].amount, 7000)
 

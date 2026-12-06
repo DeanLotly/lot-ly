@@ -26,8 +26,8 @@ test('sales: its own entry first under Selling, a to-ship badge in the avatar me
     const menuBtn = sp.getByRole('button', { name: /Account menu/ })
     await sp.waitForFunction(() => document.querySelector('.account-avatar-dot'), null, { timeout: 25000 })
     await menuBtn.click()
-    const sellingItem = sp.getByRole('menuitem', { name: /^Selling/ })
-    eq((await sellingItem.innerText()).replace(/\s+/g, ' ').trim(), 'Selling 2', 'avatar menu: Selling carries the to-ship count')
+    const sellingItem = sp.getByRole('menuitem', { name: /^Sales/ })
+    eq((await sellingItem.innerText()).replace(/\s+/g, ' ').trim(), 'Sales 2', 'avatar menu: Sales carries the to-ship count')
     if (sh) await sp.screenshot({ path: sh + '/avatar-menu-badge-desktop.png', clip: { x: 700, y: 0, width: 580, height: 330 } })
     await sellingItem.click(); await sp.waitForURL(/\/account\/sales$/, { timeout: 15000 })
     // Sidebar: Selling is open, Sales is the first entry and carries the badge.
@@ -125,8 +125,14 @@ test('saved searches: alerts and the opt-in email digest are per search, matches
     await goto(bp, t.base, '/account/searches')
     await bp.locator('.saved-search-card', { hasText: `Lamps ${w}` }).getByText(/Last match (just now|\d+m ago|on )/).waitFor({ timeout: 20000 })
     const nbp = await t.page(buyer)
-    await goto(nbp, t.base, '/account/notifications')
-    ok((await nbp.getByText('New listing matches your search').count()) >= 1, 'the alert shows in the notification list')
+    // The match step runs on the minute cron, so give it a couple of reloads instead of one look.
+    let seen = 0
+    for (let i = 0; i < 4 && !seen; i++) {
+      await goto(nbp, t.base, '/account/notifications')
+      await nbp.getByText('New listing matches your search').first().waitFor({ timeout: 8000 }).catch(() => {})
+      seen = await nbp.getByText('New listing matches your search').count()
+    }
+    ok(seen >= 1, 'the alert shows in the notification list')
   }
 })
 

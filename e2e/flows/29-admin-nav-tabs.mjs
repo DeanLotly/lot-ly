@@ -22,7 +22,7 @@ test('account navigation: avatar menu and a plain sidebar on desktop, a drill-do
     const menuBtn = page.getByRole('button', { name: 'Account menu' })
     await menuBtn.click()
     const items = await page.locator('.account-menu-panel [role="menuitem"]').allInnerTexts()
-    eq(items.map((x) => x.replace(/\d+$/, '').trim()).join('|'), 'Purchases|Selling|Messages|Favorites|Wallet|Settings|Log out', 'avatar menu entries (no Admin for ordinary users)')
+    eq(items.map((x) => x.replace(/\d+$/, '').trim()).join('|'), 'Purchases|Sales|Following|Favorites|Wallet|Settings|Log out', 'avatar menu entries (no Admin for ordinary users)')
     if (sh) await page.screenshot({ path: sh + '/nav-avatar-menu-desktop.png', clip: { x: 0, y: 0, width: page.viewportSize().width, height: 420 } })
     await page.keyboard.press('Escape')
     eq(await page.locator('.account-menu-panel').count(), 0, 'Escape closes the menu')
@@ -31,7 +31,7 @@ test('account navigation: avatar menu and a plain sidebar on desktop, a drill-do
     const side = page.locator('.account-sidebar')
     eq(await side.locator('.account-side-link').count(), 7, 'seven top-level entries')
     ok(!/^[A-Z ]{4,}$/.test((await side.locator('.account-side-link').allInnerTexts()).join('\n').split('\n').find((x) => /^[A-Z ]{4,}$/.test(x)) || ''), 'no all-caps labels')
-    eq((await side.locator('.account-side-sublink').allInnerTexts()).join('|'), 'Orders|Bids|Offers|Returns|Claims', 'Purchases lists its sections')
+    eq((await side.locator('.account-side-sublink').allInnerTexts()).join('|'), 'Orders|Bids|Returns|Claims', 'Purchases lists its sections')
     const pos1 = await side.boundingBox(); const content1 = await page.locator('.account-content').boundingBox()
     if (sh) await page.screenshot({ path: sh + '/nav-sidebar-desktop.png' })
     await side.getByRole('button', { name: 'Selling', exact: true }).click(); await waitPath(/\/account\/sales/)
@@ -57,7 +57,7 @@ test('account navigation: avatar menu and a plain sidebar on desktop, a drill-do
     if (sh) await page.screenshot({ path: sh + '/nav-list-menu-mobile.png' })
     await menu.getByRole('button', { name: /Purchases/ }).click(); await waitPath(/\/account\/purchases/)
     await page.locator('.account-hub').waitFor({ timeout: 10000 })
-    eq(await page.locator('.account-hub .account-list-row').count(), 5, 'Purchases drills into five sections')
+    eq(await page.locator('.account-hub .account-list-row').count(), 4, 'Purchases drills into four sections')
     ok((await page.getByRole('button', { name: 'Back to Account' }).count()) === 1, 'back arrow names where it goes')
     if (sh) await page.screenshot({ path: sh + '/nav-drilldown-mobile.png' })
     await page.locator('.account-hub').getByRole('button', { name: /Orders/ }).click(); await waitPath(/\/account\/orders/)
@@ -73,18 +73,25 @@ test('account navigation: avatar menu and a plain sidebar on desktop, a drill-do
   }
 })
 
-test('admin: top-nav link, action-first Overview with a Needs attention list, four headline numbers, the rest behind More stats', { quick: true }, async (t) => {
+test('admin: avatar-menu / Profile entry, action-first Overview with a Needs attention list, four headline numbers, the rest behind More stats', { quick: true }, async (t) => {
   if (!ADMIN_TOKEN) { t.note && t.note('no E2E_ADMIN_TOKEN: skipped'); return }
   const sh = shots()
   const page = await t.page({ name: 'e2e-admin', token: ADMIN_TOKEN }, 'admin')
   await goto(page, t.base, '/')
-  const link = page.locator('.nav-admin')
-  await link.waitFor({ timeout: 25000 })
-  if (sh) await page.screenshot({ path: sh + `/admin-nav-link-${t.project}.png`, clip: { x: 0, y: 0, width: page.viewportSize().width, height: 150 } })
-  await page.getByRole('button', { name: 'Account menu' }).click()
-  ok((await page.getByRole('menuitem', { name: 'Admin' }).count()) === 1, 'Admin is in the avatar menu for admins')
-  await page.keyboard.press('Escape')
-  await link.click()
+  eq(await page.locator('.nav-admin').count(), 0, 'no Admin text link in the header any more')
+  if (t.project === 'mobile') {
+    await page.locator('.tabbar .tab-item', { hasText: 'Profile' }).click()
+    await page.locator('.account-list-menu').waitFor({ timeout: 20000 })
+    if (sh) await page.screenshot({ path: sh + '/admin-entry-mobile.png' })
+    await page.locator('.account-list-menu').getByRole('button', { name: /Admin/ }).click()
+  } else {
+    const menu = page.getByRole('button', { name: 'Account menu' })
+    await menu.waitFor({ timeout: 25000 })
+    await menu.click()
+    ok((await page.getByRole('menuitem', { name: 'Admin' }).count()) === 1, 'Admin is in the avatar menu for admins')
+    if (sh) await page.screenshot({ path: sh + '/admin-entry-desktop.png', clip: { x: 700, y: 0, width: 580, height: 420 } })
+    await page.getByRole('menuitem', { name: 'Admin' }).click()
+  }
   await page.waitForURL(/\/account\/admin/, { timeout: 15000 })
   await page.locator('.admin-attention').waitFor({ timeout: 25000 })
   // Needs attention: either the calm all-clear, or rows that each have a count and lead to a queue.

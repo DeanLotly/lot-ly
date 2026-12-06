@@ -114,7 +114,7 @@ test('reserve: thread control, others see Reserved and cannot buy, the held buye
   await goto(yp, t.base, '/item/' + a)
   await yp.locator('.reserved-note').waitFor({ state: 'visible', timeout: 25000 })
   eq(await yp.getByRole('button', { name: 'Buy', exact: true }).count(), 0, 'no Buy button for others')
-  eq(await yp.getByRole('button', { name: 'Offer', exact: true }).count(), 0, 'no Offer button for others')
+  eq(await yp.getByRole('button', { name: 'Make an offer', exact: true }).count(), 0, 'no Make an offer button for others')
   if (sh) await yp.screenshot({ path: sh + `/reserved-for-others-${t.project}.png` })
   // The held buyer sees the banner and can buy.
   const xp = await t.page(x)
