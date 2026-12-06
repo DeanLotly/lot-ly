@@ -1542,3 +1542,20 @@ body.item-overlay-open .site-footer {
   height: 100%;
   display: block;
 }
+
+/* ---- Feature 56: Follow on the item-page seller card, and the public shop Sold tab ---- */
+[data-theme="hearth"] .item-follow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+[data-theme="hearth"] .item-follow .shop-btn { min-width: 108px; }
+[data-theme="hearth"] .item-follow-count { font-size: 13px; color: #5C4A3A; }
+[data-theme="hearth"] .shop-sold-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+[data-theme="hearth"] .shop-sold-item { width: 100%; display: flex; gap: 12px; align-items: center; text-align: left; min-height: 88px; padding: 10px 12px; border: 1px solid var(--card-border, #E0CDB6); border-radius: 14px; background: var(--card-bg, #FBF6EE); color: inherit; cursor: pointer; box-sizing: border-box; }
+[data-theme="hearth"] .shop-sold-item:hover { border-color: #CDB8A2; }
+[data-theme="hearth"] .shop-sold-item:focus-visible { outline: 3px solid var(--accent, #9E3B12); outline-offset: 2px; }
+[data-theme="hearth"] .shop-sold-item img, [data-theme="hearth"] .shop-sold-ph { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; flex: none; background: #E8C98A; display: block; }
+[data-theme="hearth"] .shop-sold-copy { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+[data-theme="hearth"] .shop-sold-title { font-size: 15px; font-weight: 700; color: #22180F; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; }
+[data-theme="hearth"] .shop-sold-meta { font-size: 13px; color: #5C4A3A; }
+@media (max-width: 600px) {
+  [data-theme="hearth"] .item-follow { width: 100%; }
+  [data-theme="hearth"] .item-follow .shop-btn { flex: 1; }
+}

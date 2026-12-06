@@ -657,7 +657,7 @@ export function parsePath(pathname, search) {
   if (seo && seo.name === 'item') return { name: 'item', id: seo.param, param: seo.param }
   if (seo && (seo.name === 'shop' || seo.name === 'seller')) {
     const tab = new URLSearchParams(search || '').get('tab')
-    return { name: seo.name, id: seo.id, shopTab: (tab === 'reviews' || tab === 'about') ? tab : 'listings' }
+    return { name: seo.name, id: seo.id, shopTab: (tab === 'reviews' || tab === 'about' || tab === 'sold') ? tab : 'listings' }
   }
   if (seo && seo.name === 'category') return { name: 'category', category: seo.category, id: seo.category }
   let m
@@ -1061,15 +1061,22 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState(() => (shopTab === 'reviews' || shopTab === 'about' ? shopTab : 'listings'))
+  const [tab, setTab] = useState(() => (shopTab === 'reviews' || shopTab === 'about' || shopTab === 'sold' ? shopTab : 'listings'))
   const [shopFilters, setShopFilters] = useState({ ...DEFAULT_FILTERS })
   const [bundleMode, setBundleMode] = useState(false)
   const [picked, setPicked] = useState([])
   const [cursor, setCursor] = useState(null)
   const [hasMore, setHasMore] = useState(false)
+  const [soldLots, setSoldLots] = useState([])
+  const [soldCursor, setSoldCursor] = useState(null)
+  const [soldHasMore, setSoldHasMore] = useState(false)
+  const [soldLoading, setSoldLoading] = useState(false)
+  const [soldTotal, setSoldTotal] = useState(null)
   const { cols: colCount, width, gutter, narrow } = useLayoutMedia()
   const usingAppBundle = typeof onToggleBundleItem === 'function'
   useEffect(() => { setBundleMode(false); setPicked([]) }, [sellerId])
+  useEffect(() => { setSoldLots([]); setSoldCursor(null); setSoldHasMore(false); setSoldTotal(null) }, [sellerId])
+
   useEffect(() => {
     if (bundleSeed && (bundleSeed.sellerId === sellerId || (data && data.seller && bundleSeed.sellerId === data.seller.id))) {
       setBundleMode(true)
@@ -1081,7 +1088,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
     if (usingAppBundle && bundle && data && data.seller && bundle.sellerId === data.seller.id) setBundleMode(true)
   }, [usingAppBundle, bundle, data && data.seller && data.seller.id])
   useEffect(() => {
-    if (shopTab === 'reviews' || shopTab === 'about' || shopTab === 'listings') setTab(shopTab)
+    if (shopTab === 'reviews' || shopTab === 'about' || shopTab === 'listings' || shopTab === 'sold') setTab(shopTab)
   }, [shopTab])
   const applyTab = (next) => {
     setTab(next)
@@ -1113,6 +1120,25 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       .catch(() => setErr('Could not load this shop'))
   }
   useEffect(() => { setData(null); setErr(''); setCursor(null); setHasMore(false); load(shopFilters, false) }, [sellerId])
+  const loadSold = (append) => {
+    setSoldLoading(true)
+    const qs = new URLSearchParams({ limit: '24' })
+    if (append && soldCursor) qs.set('cursor', soldCursor)
+    return apiFetch('/api/sellers/' + encodeURIComponent(sellerId) + '/sold?' + qs.toString(), { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.error) { if (!append) setSoldTotal(0); return }
+        setSoldLots((prev) => (append ? [...prev, ...(d.lots || [])] : (d.lots || [])))
+        setSoldCursor(d.next_cursor || null)
+        setSoldHasMore(!!d.has_more)
+        setSoldTotal(d.total != null ? d.total : 0)
+      })
+      .catch(() => { if (!append) setSoldTotal((n) => (n == null ? 0 : n)) })
+      .finally(() => setSoldLoading(false))
+  }
+  useEffect(() => {
+    if (tab === 'sold' && sellerId && soldTotal == null && !soldLoading) loadSold(false)
+  }, [tab, sellerId, soldTotal, soldLoading])
   const onFilters = (next) => { setShopFilters(next); setCursor(null); load(next, false) }
   const seller = data && data.seller
   const follow = async () => {
@@ -1250,7 +1276,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             <dt>{seller.rating_count > 0 ? <button type="button" className="shop-stat-link" onClick={() => applyTab('reviews')}>{seller.rating_count} review{seller.rating_count === 1 ? '' : 's'}</button> : 'No reviews'}</dt>
             <dd>{seller.rating_count > 0 ? <><span className="shop-star" aria-hidden="true">★</span> {Number(seller.rating_avg).toFixed(1)}</> : '—'}</dd>
           </div>
-          <div className="shop-stat"><dt>sold</dt><dd>{sold}</dd></div>
+          <div className="shop-stat"><dt>{sold > 0 ? <button type="button" className="shop-stat-link" onClick={() => applyTab('sold')}>sold</button> : 'sold'}</dt><dd>{sold}</dd></div>
           <div className="shop-stat"><dt>follower{(seller.follower_count || 0) === 1 ? '' : 's'}</dt><dd>{seller.follower_count || 0}</dd></div>
           <div className="shop-stat"><dt>listed</dt><dd>{data.active_count != null ? data.active_count : (data.lots || []).length}</dd></div>
         </dl>
@@ -1268,6 +1294,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
       </div>
       <div className="shop-tabs" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '16px 0' }}>
         {tabBtn('listings', 'Listings', data.active_count)}
+        {tabBtn('sold', 'Sold', soldTotal != null ? soldTotal : sold)}
         {tabBtn('reviews', 'Reviews', seller.rating_count || reviews.length)}
         {tabBtn('about', 'About')}
       </div>
@@ -1285,6 +1312,34 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             </div>
           ) : <div style={{ padding: '24px 0', color: '#6b6b6b' }}>No listings match those filters.</div>}
         </>
+      ) : null}
+      {tab === 'sold' ? (
+        <div className="shop-sold">
+          {soldLoading && !soldLots.length ? <div style={{ padding: '24px 0', color: '#6b6b6b' }}>Loading sold items…</div> : null}
+          {!soldLoading && !soldLots.length ? <div className="shop-review-empty"><b>No sold items yet</b><span>{mine ? 'When something from your shop sells, it shows up here.' : "This shop hasn't sold anything yet."}</span></div> : null}
+          {soldLots.length ? (
+            <ul className="shop-sold-list">
+              {soldLots.map((lot) => {
+                const src = lotImageSrc(lot.image_keys, 0, { w: 200 })
+                const when = lot.sold_at ? new Date(lot.sold_at * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''
+                const price = lot.sold_price != null ? money(lot.sold_price) : null
+                const meta = [price ? 'Sold for ' + price : 'Sold', when].filter(Boolean).join(' · ')
+                return (
+                  <li key={lot.id}>
+                    <button type="button" className="shop-sold-item" onClick={() => onOpenLot && onOpenLot(lot)}>
+                      {src ? <img src={src} alt="" width={72} height={72} /> : <span className="shop-sold-ph" aria-hidden="true" />}
+                      <span className="shop-sold-copy">
+                        <span className="shop-sold-title">{lot.title}</span>
+                        <span className="shop-sold-meta">{meta}</span>
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+          {soldHasMore ? <button type="button" onClick={() => loadSold(true)} disabled={soldLoading} style={{ display: 'block', margin: '16px auto 0', padding: '12px 20px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{soldLoading ? 'Loading…' : 'Load more'}</button> : null}
+        </div>
       ) : null}
       {tab === 'reviews' ? (
         <div>
@@ -1444,6 +1499,9 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const touchX = useRef(null)
   const [zoomOpen, setZoomOpen] = useState(false)
   const swiped = useRef(false)
+  const [followOn, setFollowOn] = useState(() => !!(lot && lot.seller_following))
+  const [followCount, setFollowCount] = useState(() => (lot && lot.seller_follower_count != null ? Number(lot.seller_follower_count) : 0))
+  const [followBusy, setFollowBusy] = useState(false)
   const { narrow, width } = useMedia()
   const desktop = width >= 900
   const photoCount = lot ? lotImageList(lot.image_keys).length : 0
@@ -1452,7 +1510,12 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   useFocusTrap(!!lot, overlayRef, { onEscape: onClose })
   const [liveLot, setLiveLot] = useState(null)
   const [bidHistory, setBidHistory] = useState([])
-  useEffect(() => { setIdx(0); setZoomOpen(false); setLiveLot(null); setBidHistory([]); setAmount(''); setPicked([]); setBuyQty(1); setPickErr('') }, [lot && lot.id])
+  useEffect(() => { setIdx(0); setZoomOpen(false); setLiveLot(null); setBidHistory([]); setAmount(''); setPicked([]); setBuyQty(1); setPickErr(''); setFollowBusy(false) }, [lot && lot.id])
+  useEffect(() => {
+    setFollowOn(!!(lot && lot.seller_following))
+    if (lot && lot.seller_follower_count != null) setFollowCount(Number(lot.seller_follower_count))
+  }, [lot && lot.id, lot && lot.seller_following, lot && lot.seller_follower_count])
+
   useEffect(() => {
     if (typeof document === 'undefined') return
     const photo = document.getElementById('item-boot-photo')
@@ -1690,6 +1753,25 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
     </section>
   )
 
+  const toggleFollowSeller = async (e) => {
+    if (e) { e.preventDefault(); e.stopPropagation() }
+    if (!lot || !lot.seller_id) return
+    if (!user) { onNeedAuth && onNeedAuth(); return }
+    if (followBusy) return
+    setFollowBusy(true)
+    try {
+      const res = followOn
+        ? await apiFetch('/api/follows/' + encodeURIComponent(lot.seller_id), { method: 'DELETE', headers: authHeaders() })
+        : await apiFetch('/api/follows', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ seller_id: lot.seller_id }) })
+      const d = await res.json()
+      if (d && typeof d.following === 'boolean') {
+        setFollowOn(!!d.following)
+        if (d.follower_count != null) setFollowCount(Number(d.follower_count))
+      }
+    } catch (_e) { /* keep the last known state */ }
+    setFollowBusy(false)
+  }
+  const followCountLabel = followCount === 1 ? '1 follower' : (Number(followCount) || 0) + ' followers'
   const sellerCard = (
     <section style={{ margin: '0 0 16px', padding: '12px 14px', border: '1px solid #eee', borderRadius: 12, background: '#fff' }}>
       <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 4 }}>Seller</div>
@@ -1702,6 +1784,14 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         <SellerBadges fast={lot.seller_fast_shipper} top={lot.seller_top_rated} />
       </div>
       <SubRatingBars items={lot.seller_sub_ratings} />
+      {lot.seller_id && !(user && user.id === lot.seller_id) ? (
+        <div className="item-follow">
+          <button type="button" className={'shop-btn' + (followOn ? '' : ' is-primary')} disabled={followBusy} onClick={toggleFollowSeller} aria-pressed={!!followOn}>{followOn ? 'Following' : 'Follow'}</button>
+          <span className="item-follow-count">{followCountLabel}</span>
+        </div>
+      ) : lot.seller_id ? (
+        <div className="item-follow-count" style={{ marginTop: 10 }}>{followCountLabel}</div>
+      ) : null}
     </section>
   )
 
