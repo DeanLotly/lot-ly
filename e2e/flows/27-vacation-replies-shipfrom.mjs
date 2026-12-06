@@ -167,7 +167,7 @@ test('seller replies: one per review, public, moderated, editable for 7 days, th
   eq((await call(`/api/reviews/${rid}/reply`, { method: 'POST', token: seller.token, json: { reply: 'Trying again' } })).status, 403)
 })
 
-test('ship-from: a default ZIP and address on the profile fills presets and listings; bundle checkout uses saved addresses', { quick: true, quickMobile: true, timeout: 300000 }, async (t) => {
+test('ship-from: a default ZIP and address on the profile fills presets and listings; cart checkout uses saved addresses', { quick: true, quickMobile: true, timeout: 300000 }, async (t) => {
   const seller = await t.user('sfseller'), buyer = await t.user('sfbuyer')
   t.allowErrors(/status of 400.*\/api\/(seller-settings|shipping-presets|bundles?)/)
   const w = word(t, 'sfrz')
@@ -224,7 +224,7 @@ test('ship-from: a default ZIP and address on the profile fills presets and list
   match(await note.first().innerText(), /97201/)
   if (sh) await sp.screenshot({ path: sh + `/listing-form-ship-from-${t.project}.png` })
 
-  // Bundle checkout uses saved addresses just like a single item.
+  // Cart checkout of two items from one seller uses saved addresses just like a single item.
   await call('/api/addresses', { method: 'POST', token: buyer.token, json: { name: 'Bun Buyer', line1: '1 Home St', city: 'Salem', state: 'OR', zip: '97301', label: 'Home' } })
   await call('/api/addresses', { method: 'POST', token: buyer.token, json: { name: 'Bun Buyer', line1: '2 Work Ave', city: 'Eugene', state: 'OR', zip: '97401', label: 'Work' } })
   const quote = await call('/api/bundles/quote', { method: 'POST', token: buyer.token, json: { lot_ids: [l1, l2], seller_id: seller.id } })
@@ -235,20 +235,21 @@ test('ship-from: a default ZIP and address on the profile fills presets and list
   for (const id of [l1, l2]) {
     await goto(bp, t.base, '/item/' + id)
     await text(bp, /E2E sfrz|E2E .* lamp/)
-    await bp.getByRole('button', { name: /Add to bundle/ }).click()
+    await bp.locator('.btn-add-cart').click()
+    await bp.getByRole('button', { name: /In your cart/ }).waitFor({ timeout: 10000 })
     await bp.getByRole('button', { name: /^Close$/ }).last().click()
     await bp.waitForFunction(() => !location.pathname.startsWith('/item/'), null, { timeout: 15000 })
   }
-  const tray = bp.getByRole('dialog', { name: 'Bundle' })
-  await tray.waitFor({ state: 'visible', timeout: 20000 })
-  await tray.getByRole('button', { name: /Check ?out/i }).click()
+  await goto(bp, t.base, '/cart')
+  await text(bp, /Your cart/)
+  await bp.getByRole('button', { name: /^Check out · \$/ }).click()
   const group = bp.getByRole('radiogroup', { name: 'Saved addresses' })
   await group.waitFor({ state: 'visible', timeout: 20000 })
   match(await group.locator('.saved-addr.is-picked').innerText(), /Home/); match(await group.locator('.saved-addr.is-picked').innerText(), /Default/)
   if (sh) await bp.screenshot({ path: sh + `/bundle-checkout-addresses-${t.project}.png` })
   await group.locator('.saved-addr', { hasText: 'Eugene' }).click()
   match(await group.locator('.saved-addr.is-picked').innerText(), /Work/)
-  await bp.getByRole('button', { name: /^(Confirm|Continue to payment) ·/ }).click()
+  await bp.getByRole('button', { name: /^Place order · \$/ }).click()
   await bp.getByText('Checkout', { exact: true }).waitFor({ state: 'detached', timeout: 20000 })
   const ord = (await orders(buyer))[0]
   ok(ord, 'bundle order exists'); eq(ord.ship_city, 'Eugene'); eq(ord.ship_zip, '97401')

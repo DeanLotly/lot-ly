@@ -22,18 +22,18 @@ test('item page: more from this seller with a bundle prompt; price drop alert fo
   await waitBody(page, /More from E2E moreseller/)
   const prompt = section.locator('.bundle-prompt')
   await prompt.waitFor({ timeout: 10000 })
-  ok(/Bundle and save: 2\+ items 10% off/.test(await prompt.innerText()), 'prompt lists the tiers: ' + await prompt.innerText())
+  ok(/Save when you buy more from this seller: 2\+ items 10% off/.test(await prompt.innerText()), 'prompt lists the tiers: ' + await prompt.innerText())
   eq(await section.getByRole('listitem').count(), 2, 'the other two listings, not this one')
-  const bowlBtn = section.getByRole('button', { name: '+ Bundle' }).first()
-  ok((await bowlBtn.boundingBox()).height >= 44, 'bundle button is a 44px target')
+  const bowlBtn = section.getByRole('button', { name: 'Add to cart' }).first()
+  ok((await bowlBtn.boundingBox()).height >= 44, 'add-to-cart tile is a 44px target')
   if (dir) { await section.scrollIntoViewIfNeeded(); await page.screenshot({ path: dir + `/more-from-seller-${t.project}.png` }) }
 
-  // Put this item in the bundle from the main button, then one tile: the prompt follows the count.
-  await page.getByRole('button', { name: /Add to bundle/ }).click()
-  await until(() => prompt.innerText(), (s) => /1 in your bundle. Add 1 more for 10% off/.test(s), { what: 'prompt after one item' })
+  // Put this item in the cart from the main button, then one tile: the prompt follows the count.
+  await page.locator('.btn-add-cart').click()
+  await until(() => prompt.innerText(), (s) => /Add 1 more from this seller and save 10%/.test(s), { what: 'prompt after one item' })
   await bowlBtn.click()
-  await until(() => prompt.innerText(), (s) => /2 in your bundle: 10% off. Add 1 more for 15%/.test(s), { what: 'prompt after two items' })
-  eq(await section.getByRole('button', { name: 'In bundle ✓' }).count(), 1)
+  await until(() => prompt.innerText(), (s) => /You're saving 10%. Add 1 more from this seller and save 15%/.test(s), { what: 'prompt after two items' })
+  eq(await section.getByRole('button', { name: 'In cart ✓' }).count(), 1)
   if (dir) { await section.scrollIntoViewIfNeeded(); await page.screenshot({ path: dir + `/more-from-seller-bundle-${t.project}.png` }) }
 
   // Price drop: favorite the plate, the seller lowers it, the buyer gets an in-app alert and a Favorites cue.
