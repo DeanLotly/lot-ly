@@ -7,9 +7,9 @@ import { useEffect, useRef, useState } from 'react'
 
 export const ACCOUNT_AREAS = [
   { id: 'overview', label: 'Overview', landing: 'overview', items: ['overview'] },
-  { id: 'purchases', label: 'Purchases', hub: 'purchases', landing: 'orders', items: ['orders', 'bids', 'offers', 'returns', 'claims'], blurb: 'Orders, bids, offers and returns' },
+  { id: 'purchases', label: 'Purchases', hub: 'purchases', landing: 'orders', items: ['orders', 'bids', 'returns', 'claims'], blurb: 'Orders, bids and returns' },
   { id: 'selling', label: 'Selling', hub: 'selling', landing: 'sales', items: ['sales', 'dashboard', 'listings', 'settings'], blurb: 'Sales to ship, dashboard, listings and seller settings' },
-  { id: 'messages', label: 'Messages', landing: 'messages', items: ['messages'] },
+  { id: 'messages', label: 'Messages', landing: 'messages', items: ['messages', 'offers'], blurb: 'Messages and offers' },
   { id: 'saved', label: 'Favorites', hub: 'saved', landing: 'favorites', items: ['favorites', 'following', 'recent', 'searches'], blurb: 'Favorites, followed sellers and saved searches' },
   { id: 'wallet', label: 'Wallet', landing: 'wallet', items: ['wallet'] },
   { id: 'settings', label: 'Settings', hub: 'settings-menu', landing: 'settings-menu', items: ['preferences', 'notifications', 'email', 'security', 'addresses', 'support'], blurb: 'Feed, notifications, email, security and addresses' },
@@ -38,7 +38,7 @@ const kids = (area) => area.items.filter((s) => s !== area.landing || area.items
 
 /** Badge counts per section and per area. */
 export const badgeMaps = (counts) => {
-  const bySection = { sales: counts.toShip || 0, messages: counts.messages || 0, claims: counts.claims || 0, notifications: counts.notifications || 0, admin: counts.admin || 0 }
+  const bySection = { sales: counts.toShip || 0, messages: counts.messages || 0, claims: counts.claims || 0, offers: counts.offersPending || 0, notifications: counts.notifications || 0, admin: counts.admin || 0 }
   const byArea = {}
   for (const a of ACCOUNT_AREAS) byArea[a.id] = a.items.reduce((n, s) => n + (bySection[s] || 0), 0)
   return { bySection, byArea }
@@ -183,8 +183,8 @@ export function AccountMenu({ user, go, onLogout, unreadMessages = 0, toShip = 0
       {open && (
         <div className="account-menu-panel" role="menu" aria-label="Account" onKeyDown={onMenuKey}>
           {item('Purchases', '/account/orders')}
-          {item('Selling', '/account/sales', <Badge n={toShip} />)}
-          {item('Messages', '/account/messages', <Badge n={unreadMessages} />)}
+          {item('Sales', '/account/sales', <Badge n={toShip} />)}
+          {item('Following', '/account/following')}
           {item('Favorites', '/account/favorites')}
           {item('Wallet', '/account/wallet')}
           {item('Settings', '/account/settings-menu')}

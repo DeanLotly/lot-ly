@@ -6,13 +6,16 @@ import { memberSinceLabel } from '../../shared/shop.js'
 import { BIDDING_HELP, BUYER_PROTECTION_HELP, FEE_HELP, parseHelpPath } from '../../shared/help.js'
 import { lotPhotoAlt, groupNotifications } from '../../shared/notify-prefs.js'
 import { buildChart, shortDate } from '../../shared/insights.js'
-import { findVariant, unitPriceOf } from '../../shared/variants.js'
+import { findVariant, unitPriceOf, variantLabel } from '../../shared/variants.js'
 import { VariantPicker, QuantitySelect } from './Variations.jsx'
 import { SubRatingBars, SubRatingLine, fmtWhen } from './Listing42.jsx'
 import { BidNotice, BuyerChip } from './Trust44.jsx'
 import { ReplyBox } from './Away45.jsx'
 import { CombinedShipNote } from './Away46.jsx'
 import { combineShipping, rulesOf as combinedRulesOf } from '../../shared/combined-shipping.js'
+import { Icons } from './HeaderNav50.jsx'
+import { OfferModal } from './OfferModal50.jsx'
+import { acceptsOffers } from '../../shared/offers.js'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -308,7 +311,7 @@ export const CARD_ASPECT_MIN = 3 / 4
 export const CARD_ASPECT_MAX = 4 / 3
 export const CARD_ASPECT_FALLBACK = 4 / 5
 export const MASONRY_GAP = 10
-export const MASONRY_META = 114
+export const MASONRY_META = 133 // text block under the photo, including the always-present 19px flag row (Offers welcome / Bundle discount)
 
 /** Width/height for a card photo box. Unknown ratios fall back to 4:5; extremes clamp to 3:4–4:3. */
 export function lotCardAspect(lot) {
@@ -420,7 +423,7 @@ export function LotRail({ title, lots, onOpen, subtitle, sold }) {
   )
 }
 
-export function SearchBox({ value, onChange, onSubmit, onPickLot, onPickFilters, recent, onClearRecent }) {
+export function SearchBox({ value, onChange, onSubmit, onPickLot, onPickFilters, recent, onClearRecent, inline }) {
   const [open, setOpen] = useState(false)
   const [suggestions, setSuggestions] = useState([])
   const wrap = useRef(null)
@@ -441,12 +444,12 @@ export function SearchBox({ value, onChange, onSubmit, onPickLot, onPickFilters,
     return () => document.removeEventListener('mousedown', onDoc)
   }, [])
   const typed = (value || '').trim()
-  const show = open && (suggestions.length || (recent && recent.length && !typed))
+  const show = !!(open && (suggestions.length || (recent && recent.length && !typed)))
   return (
-    <div ref={wrap} style={{ marginTop: 16, background: '#1c1c1c', borderRadius: 12, padding: '12px 16px', position: 'relative' }}>
+    <div ref={wrap} className={'site-search' + (inline ? ' is-inline' : '')} role="search" style={inline ? { background: '#1c1c1c', borderRadius: 12, padding: '9px 16px', position: 'relative', flex: '1 1 auto', minWidth: 0, maxWidth: 640, margin: '0 auto' } : { marginTop: 12, background: '#1c1c1c', borderRadius: 12, padding: '12px 16px', position: 'relative' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span style={{ color: '#666' }}>🔍</span>
-        <input placeholder="Search listings..." value={value} onChange={e => onChange(e.target.value)} onFocus={() => setOpen(true)}
+        <input id="site-search" aria-label="Search listings" placeholder="Search listings..." value={value} onChange={e => onChange(e.target.value)} onFocus={() => setOpen(true)}
           onKeyDown={e => { if (e.key === 'Enter') { setOpen(false); onSubmit(value) } if (e.key === 'Escape') setOpen(false) }}
           style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 16, outline: 'none', minWidth: 0 }}
           autoComplete="off" />
@@ -1335,8 +1338,9 @@ function BuyItNow({ lot, onBuy }) {
 // Feature 48: the full-screen photo viewer (zoom, pan, swipe, arrows) is loaded the first time someone opens a photo.
 const PhotoZoom48 = lazy(() => import('./PhotoZoom48.jsx'))
 
-export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
+export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth }) {
   const [amount, setAmount] = useState('')
+  const [offerOpen, setOfferOpen] = useState(false)
   const [idx, setIdx] = useState(0)
   const [relisting, setRelisting] = useState(false)
   const [likerOpen, setLikerOpen] = useState(false)
@@ -1735,10 +1739,11 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         {vDims ? <VariantPicker lot={{ ...item, variants: vList }} picked={picked} onPick={onPickVariant} /> : null}
         {stocked && !(user && user.id === lot.seller_id) && stockLeft > 1 ? <QuantitySelect stock={stockLeft} value={qtyNow} onChange={setBuyQty} /> : null}
         {pickErr ? <div role="alert" className="variant-error" style={{ fontSize: 13, color: '#A33B24', marginBottom: 8 }}>{pickErr}</div> : null}
-        {reservedOut ? null : <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+        {reservedOut || isOwnerView ? null : <div className="buy-row" style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
           <button onClick={() => { if (needPick()) return; onPurchase && onPurchase(lot, { variantId: chosen ? chosen.id : undefined, quantity: qtyNow }) }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>{qtyNow > 1 ? `Buy ${qtyNow}` : 'Buy'}</button>
-          <button onClick={() => { if (amount && needPick()) return; onOffer && onOffer(lot.id, amount, chosen ? { variantId: chosen.id } : undefined); setAmount('') }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Offer</button>
+          <button type="button" className="btn-make-offer" onClick={() => { if (!user) { onNeedAuth && onNeedAuth(); return } if (needPick()) return; setOfferOpen(true) }} style={{ flex: 1, padding: '14px 16px', minHeight: 44, background: '#fff', color: '#22180F', border: '2px solid #22180F', borderRadius: 12, fontSize: 16, fontWeight: 700 }}>Make an offer</button>
         </div>}
+        {offerOpen && acceptsOffers(item) ? <OfferModal lot={item} priceCents={unitCents} variantLabel={chosen ? variantLabel(vDims, chosen) : ''} onClose={() => setOfferOpen(false)} onSend={(amt, extra) => onOffer ? onOffer(lot.id, amt, { ...(chosen ? { variantId: chosen.id } : {}), ...(extra || {}) }) : false} /> : null}
         </>
       ) : active && !lot.seller_is_demo && !lot.seller_away ? (
         <div className="bid-panel" style={{ marginBottom: 8 }}>
@@ -1765,7 +1770,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         </div>
       ) : null)}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {active && !reservedOut && !lot.seller_is_demo && !lot.seller_away && <input type="number" step="0.01" placeholder={lot.listing_type === 'fixed' ? 'Your offer' : 'Your max bid'} value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
+        {active && !reservedOut && !lot.seller_is_demo && !lot.seller_away && lot.listing_type !== 'fixed' && <input type="number" step="0.01" aria-label="Your max bid" placeholder="Your max bid" value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
         <ShareButton title={lot.title ? lot.title + ' on Lot-ly' : 'Lot-ly'} text={lot.title || ''} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + itemPath(lot)} />
         <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
         {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
@@ -1891,7 +1896,10 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
           {lot.sold_out ? <div className="lot-sold-out" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Sold out</div> : lot.reserved && lot.status === 'active' ? <div className="lot-reserved" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Reserved</div> : lot.status === 'sold' ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>{isFixed ? 'Bought' : 'Won'}</div> : isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
         <div className="lot-seller" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
-        {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <div className="lot-bundle-flag" style={{ fontSize: 11, color: '#7a6a3a', marginTop: 3 }}>Bundle discount available</div> : null}
+        <div className="lot-flag" style={{ fontSize: 11, marginTop: 3, height: 16, lineHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#5C4A3A' }}>
+          {acceptsOffers(lot) ? <span className="lot-offers-tag" style={{ color: '#9E3B12', fontWeight: 600, fontFamily: 'var(--font-body, inherit)' }}>Offers welcome</span> : null}
+          {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <span className="lot-bundle-flag">{acceptsOffers(lot) ? ' · ' : ''}Bundle discount</span> : null}
+        </div>
         {lot.feed_explain && lot.feed_explain.reasons && lot.feed_explain.reasons.length > 0 && (
           <div className="feed-explain">{lot.feed_explain.reasons.join(' · ')}</div>
         )}
@@ -2045,9 +2053,9 @@ export function NotificationBell({ unread, items, loaded, onToggle, open, onOpen
   const label = unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" aria-label={label} aria-expanded={open} aria-haspopup="dialog" onClick={() => onToggle(!open)} style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: 20, cursor: 'pointer', padding: '10px 10px', position: 'relative', lineHeight: 1, minWidth: 44, minHeight: 44 }}>
-        🔔
-        {unread > 0 && <span aria-hidden="true" style={{ position: 'absolute', top: -4, right: -4, background: '#A33B24', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700, minWidth: 16, textAlign: 'center' }}>{unread > 99 ? '99+' : unread}</span>}
+      <button type="button" className={'hdr-icon hdr-bell' + (open ? ' is-active' : '')} title="Notifications" aria-label={label} aria-expanded={open} aria-haspopup="dialog" onClick={() => onToggle(!open)}>
+        {Icons.bell}
+        {unread > 0 && <span className="hdr-badge" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
       </button>
       {open && (
         <div role="dialog" aria-modal="true" aria-label="Notifications" style={{ position: 'absolute', right: 0, top: '100%', marginTop: 8, width: 340, maxWidth: 'calc(100vw - 24px)', background: '#fff', color: '#22180F', borderRadius: 14, border: '1px solid #E0CDB6', boxShadow: '0 12px 40px rgba(34,24,15,0.25)', zIndex: 80, overflow: 'hidden' }}>

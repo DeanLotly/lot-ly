@@ -6099,14 +6099,21 @@ const handleRequest = async (request, env, ctx) => {
         const has_more = page * limit < total;
         // Feature 48: the seller's paid-and-not-shipped count for the nav badge, answered from idx_orders_seller_pending (no row reads).
         let toShip = 0;
+        let offersPending = 0;
         if (page === 1 && !unreadOnly) {
           const sr = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'pending'").bind(userId).first();
           toShip = (sr && sr.n) || 0;
+          // Feature 50: offers waiting on this member (buyer offers on their listings, seller counters on their offers) for the Inbox badge.
+          const [so, bo] = await Promise.all([
+            env.DB.prepare("SELECT COUNT(*) AS n FROM lots l JOIN offers o ON o.lot_id = l.id WHERE l.seller_id = ? AND l.status = 'active' AND o.status = 'pending' AND o.from_role = 'buyer'").bind(userId).first(),
+            env.DB.prepare("SELECT COUNT(*) AS n FROM offers WHERE buyer_id = ? AND status = 'pending' AND from_role = 'seller'").bind(userId).first(),
+          ]);
+          offersPending = ((so && so.n) || 0) + ((bo && bo.n) || 0);
         }
         return json({
           notifications: results || [],
           unread_count: (unreadRow && unreadRow.n) || 0,
-          ...(page === 1 && !unreadOnly ? { to_ship: toShip } : {}),
+          ...(page === 1 && !unreadOnly ? { to_ship: toShip, offers_pending: offersPending } : {}),
           total, limit, page, has_more, next_page: has_more ? page + 1 : null,
         });
       }
