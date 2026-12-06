@@ -1,6 +1,7 @@
 // Feature 52: cheap signed-in home rails — "Because you favorited…".
 // At most three queries: recent favorites, similar by category, optional similar by brand.
 import { qaHideSql } from "./qa-hide.js";
+import { hydrateSales } from "./shop-sale.js";
 import { becauseYouTitle, pickBecauseSeed } from "../../shared/home-personal.js";
 
 const SAFE_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -63,6 +64,7 @@ export const loadHomePersonal = async (env, userId, { listSelect, publicizeLots,
     return { because: null };
   }
   if (!rows.length) return { because: null };
+  try { await hydrateSales(env, rows, Math.floor(Date.now() / 1000)); } catch (_e) { /* sale tags are optional */ }
   return {
     because: {
       title: becauseYouTitle(seed),

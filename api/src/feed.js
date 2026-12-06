@@ -3,6 +3,7 @@
 
 import { lotMatchesFilters } from "./catalog.js";
 import { publicizeLots } from "./auction.js";
+import { hydrateSales } from "./shop-sale.js";
 import { qaHideSql } from "./qa-hide.js";
 
 export const FEED_CACHE_TTL = 60;
@@ -525,7 +526,9 @@ export const serveForYouFeed = async (env, { userId, now, url, explain = false, 
     await writeRankingCache(userId, fkey, ranked, now);
   }
   const page = pageFeed(ranked, { limit, cursor });
-  const presented = publicizeLots(page.items.map((i) => i.lot), userId);
+  const feedLots = page.items.map((i) => i.lot);
+  try { await hydrateSales(env, feedLots, now); } catch (_e) { /* sale tags are optional */ }
+  const presented = publicizeLots(feedLots, userId);
   const lots = presented.map((lot, i) => publicizeFeedItem({
     lot, score: page.items[i].score, reasons: page.items[i].reasons,
   }, { explain }));

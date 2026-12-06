@@ -58,6 +58,7 @@ import { withQaView, qaHideSql } from "./qa-hide.js";
 import { loadHomePersonal } from "./home-personal.js";
 import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
 import { NEWEST_SORT_SQL, NEWEST_SORT_EXPR, attachRefresh, countRecentRefreshes, refreshListing } from "./listing-refresh.js";
+import { checkoutUnitPrice, currentShopSale, endShopSale, hydrateSales, loadActiveSale, publicSale, startShopSale } from "./shop-sale.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
@@ -1291,6 +1292,11 @@ const bundleQuote = async (env, now, buyerId, body) => {
       l._unit = pick.unit;
     }
   }
+  const sale = await loadActiveSale(env, sellerId, now);
+  for (const l of lots) {
+    l._list = Number(l.current_bid) || 0;
+    l._unit = checkoutUnitPrice(l, sale, now, l._unit);
+  }
   const tiers = bundleTiersOf(seller);
   const subtotal = lots.reduce((n, l) => n + l._unit, 0);
   const pct = bundleDiscountPct(tiers, lots.length);
@@ -1340,10 +1346,10 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
     // Only inserts if the lot is STILL active, fixed-price, same seller and at the quoted price.
     stmts.push(env.DB.prepare(
       `INSERT INTO order_items (id, order_id, lot_id, price, position, title, image_keys, created_at)
-       SELECT ?, ?, l.id, l.current_bid, ?, l.title, l.image_keys, ? FROM lots l
+       SELECT ?, ?, l.id, ?, ?, l.title, l.image_keys, ? FROM lots l
        WHERE l.id = ? AND l.status = 'active' AND l.listing_type = 'fixed' AND l.seller_id = ? AND l.current_bid = ?
          AND NOT EXISTS (SELECT 1 FROM reservations r WHERE r.lot_id = l.id AND r.status = 'active' AND r.expires_at > ? AND r.buyer_id != ?)`
-    ).bind(crypto.randomUUID(), orderId, i, now, l.id, seller.id, l.current_bid, now, buyerId));
+    ).bind(crypto.randomUUID(), orderId, l._unit, i, now, l.id, seller.id, (l._list != null ? l._list : l.current_bid), now, buyerId));
   });
   // Guard: if any lot was sold/changed meanwhile, this violates NOT NULL and aborts + rolls back the whole batch.
   stmts.push(env.DB.prepare(
@@ -1680,6 +1686,7 @@ const listLots = async (env, url, userId = null) => {
     } catch (_e) { /* auction_maxes may not exist during rollout */ }
   }
   for (const l of lots) { if (l && "newest_at" in l) delete l.newest_at; }
+  try { await hydrateSales(env, lots, Math.floor(Date.now() / 1000)); } catch (_e) { /* sale tags are optional on a list */ }
   return {
     lots: publicizeLots(lots, userId), total, limit,
     page: useCursor ? null : page,
@@ -2440,6 +2447,7 @@ const handleRequest = async (request, env, ctx) => {
         try { resv = await reservationView(env, lot, variantRows, viewer, now); } catch (_e) { resv = null; }
       }
       if (variantRows.length) lot.variants = variantRows.map((v) => ({ ...publicVariant(v), held: v.held || 0 }));
+      try { await hydrateSales(env, [lot, ...similar, ...more_from_seller], now); } catch (_e) { /* sale tags are optional */ }
       const presented = publicizeLot(lot, viewer);
       if (resv) { presented.reserved = resv.reserved; presented.reservation = { held_others: resv.held_others, mine: resv.mine, reservations: resv.reservations }; }
       presented.seller_sub_ratings = subRatingSummary({ sub_item_avg: lot.seller_sub_item_avg, sub_item_n: lot.seller_sub_item_n, sub_ship_avg: lot.seller_sub_ship_avg, sub_ship_n: lot.seller_sub_ship_n, sub_comm_avg: lot.seller_sub_comm_avg, sub_comm_n: lot.seller_sub_comm_n });
@@ -2754,7 +2762,7 @@ const handleRequest = async (request, env, ctx) => {
       if (!listUrl.searchParams.get("status")) listUrl.searchParams.set("status", "active");
       try {
         const result = await listLots(env, listUrl, viewer);
-        const [counts, rating, followRow, followingRow, blockedRow, reviewPage, shopMeta] = await Promise.all([
+        const [counts, rating, followRow, followingRow, blockedRow, reviewPage, shopMeta, shopSale] = await Promise.all([
           env.DB.prepare("SELECT SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) AS sold FROM lots WHERE seller_id = ?").bind(resolvedSellerId).first(),
           ratingSummary(env, resolvedSellerId),
           env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(resolvedSellerId).first(),
@@ -2767,6 +2775,7 @@ const handleRequest = async (request, env, ctx) => {
             LEFT JOIN lots l ON l.id = o.lot_id
             WHERE r.reviewee_id = ? AND r.hidden_at IS NULL AND r.role = 'buyer' ${showDemo(env) ? "" : "AND COALESCE(r.is_demo, 0) = 0"} ORDER BY r.created_at DESC LIMIT 30`).bind(resolvedSellerId).all(),
           shopStats(env, resolvedSellerId, now),
+          loadActiveSale(env, resolvedSellerId, now),
         ]);
         return json({
           seller: {
@@ -2785,6 +2794,7 @@ const handleRequest = async (request, env, ctx) => {
             cancellation: (shopMeta && shopMeta.cancellation) || null,
             badge_fast_shipper: !!seller.badge_fast_shipper, badge_top_rated: !!seller.badge_top_rated,
             away: isAwayRow(seller, now), away_until: isAwayRow(seller, now) ? seller.vacation_until : null,
+            sale: publicSale(shopSale, now),
             bundle_tiers: bundleTiersOf(seller), bundle_shipping_cents: seller.bundle_shipping_cents != null ? seller.bundle_shipping_cents : null, combined_ship: rulesOf(seller.combined_ship),
             ...rating, follower_count: followRow?.n || 0, following: !!(followingRow && followingRow.ok), blocked: !!(blockedRow && blockedRow.ok),
           },
@@ -3212,6 +3222,33 @@ const handleRequest = async (request, env, ctx) => {
       else await env.DB.prepare("DELETE FROM recent_searches WHERE user_id = ?").bind(userId).run();
       return json({ ok: true });
     }
+    if (path === "/api/shop/sale" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      return json(await currentShopSale(env, { userId, now }));
+    }
+    if (path === "/api/shop/sale" && request.method === "POST") {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        const body = await request.json().catch(() => ({}));
+        const out = await startShopSale(env, {
+          userId, body, now,
+          onPriceDrop: (lot, oldP, newP) => notifyPriceDropFavoriters(env, now, lot, oldP, newP),
+        });
+        if (out.error) return json({ error: out.error, sale: out.sale || undefined }, out.status || 400);
+        return json(out);
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
+    if ((path === "/api/shop/sale" && request.method === "DELETE") || (path === "/api/shop/sale/end" && request.method === "POST")) {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const out = await endShopSale(env, { userId, now });
+      if (out.error) return json({ error: out.error }, out.status || 400);
+      return json(out);
+    }
     if (path === "/api/my-lots" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
@@ -3252,6 +3289,7 @@ const handleRequest = async (request, env, ctx) => {
       }
       let usage = { used: 0, oldest: null };
       try { usage = await countRecentRefreshes(env, userId, now); } catch (_e) { /* optional */ }
+      try { await hydrateSales(env, lots, now); } catch (_e) { /* sale tags are optional */ }
       const mine = publicizeLots(lots, userId);
       for (const l of mine) attachRefresh(l, usage, now);
       return json({ lots: mine });
@@ -3536,7 +3574,7 @@ const handleRequest = async (request, env, ctx) => {
         const body = await request.json().catch(() => ({}));
         const amount = Math.round(parseFloat(body.amount) * 100);
         if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter a valid offer amount" }, 400);
-        const price = Number(lot.current_bid) || 0;
+        const price = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now);
         const maxOffer = Math.floor(price * 0.9);
         if (amount > maxOffer || amount >= price) return json({ error: "Offer must be at least 10% below the listing price" }, 400);
         const hours = [24, 48, 72].includes(Number(body.expires_hours)) ? Number(body.expires_hours) : 48;
@@ -3694,6 +3732,7 @@ const handleRequest = async (request, env, ctx) => {
           offerLabel = pick.label;
           offerPrice = pick.unit;
         }
+        offerPrice = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now, offerPrice);
         if (amount >= offerPrice) return json({ error: "Offer must be below the price" }, 400);
         const existing = await env.DB.prepare(
           "SELECT * FROM offers WHERE lot_id = ? AND buyer_id = ? AND status = 'pending' AND COALESCE(variant_id, '') = ? ORDER BY created_at DESC LIMIT 1"
@@ -4586,6 +4625,11 @@ const handleRequest = async (request, env, ctx) => {
           if (q.error) return json({ error: q.error, conflict: q.status === 409, lot_id: q.lot_id, unavailable_ids: q.unavailable_ids }, q.status || 409);
           bundleNow = q;
           offer.list_price = q.quote.item_price;
+        } else {
+          const sale = await loadActiveSale(env, offer.seller_id, now);
+          offer.list_price = checkoutUnitPrice({
+            seller_id: offer.seller_id, status: offer.lot_status, listing_type: offer.listing_type, current_bid: offer.list_price,
+          }, sale, now);
         }
 
         if (isCounter) {
@@ -4749,6 +4793,8 @@ const handleRequest = async (request, env, ctx) => {
         const pick = await pickStock(env, lot, body.variant_id, body.quantity, { buyerId: userId, now });
         if (pick.error) return json({ error: pick.error, code: pick.code, stock: pick.stock }, pick.status || 400);
         const stripeOn = stripeEnabled(env);
+        // Feature 58: checkout uses the server sale price, never a client-supplied amount.
+        pick.unit = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now, pick.unit);
         const order = await createStockOrder(env, now, { lot, variant: pick.variant, qty: pick.qty, unit: pick.unit, buyerId: userId, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn });
         if (!order) return json({ error: pick.qty > 1 ? "There aren't that many left. Lower the quantity and try again." : "Sorry, that just sold out.", code: "out_of_stock" }, 409);
         const quote = { ...checkoutQuote(lot, order.amount), quantity: pick.qty, unit_price: pick.unit, variant_id: order.variant_id, variant_label: order.variant_label };
@@ -4766,7 +4812,8 @@ const handleRequest = async (request, env, ctx) => {
         await postOrderThreadEvent(env, now, { ...order, lot_id: lot.id, buyer_id: userId, seller_id: lot.seller_id, status: "pending" }, "paid");
         return json({ status: "purchased", order_id: order.id, itemPrice: order.amount, ...quote, address });
       }
-      const itemPrice = lot.current_bid;
+      // Feature 58: the paid amount is the live sale price computed here. A client amount is ignored.
+      const itemPrice = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now);
       const quote = checkoutQuote(lot, itemPrice);
       const sold = await env.DB.prepare(`UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active' AND ${NOT_RESERVED_BY_OTHERS_SQL}`).bind(lot.id, now, userId).run();
       if (!sold.meta.changes) {
@@ -4826,7 +4873,7 @@ const handleRequest = async (request, env, ctx) => {
         { const gr = await gateResponse(env, now, { actorId: userId, otherId: lot.seller_id, action: "buy", lot }); if (gr) return gr; }
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
         { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
-        amount = lot.current_bid;
+        amount = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now);
         if (!isStocked(lot)) {
           const held = await reservationBlock(env, lot, userId, now);
           if (held) return json({ error: held.error, code: held.code }, 409);
@@ -4834,6 +4881,7 @@ const handleRequest = async (request, env, ctx) => {
         if (isStocked(lot)) {
           const pick = await pickStock(env, lot, url.searchParams.get("variant_id"), url.searchParams.get("quantity"), { buyerId: userId, now });
           if (pick.error) return json({ error: pick.error, code: pick.code, stock: pick.stock }, pick.status || 400);
+          pick.unit = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now, pick.unit);
           amount = pick.unit * pick.qty;
           stockQuote = { quantity: pick.qty, unit_price: pick.unit, variant_id: pick.variant ? pick.variant.id : null, variant_label: pick.label, stock: pick.stock };
         }
@@ -5089,6 +5137,7 @@ const handleRequest = async (request, env, ctx) => {
         WHERE f.user_id = ? ${demoSql}
         ORDER BY f.created_at DESC LIMIT 200
       `).bind(userId).all();
+      try { await hydrateSales(env, results, now); } catch (_e) { /* sale tags are optional */ }
       return json({ lots: publicizeLots(results, userId), total: results.length });
     }
     if (path === "/api/favorites" && request.method === "POST") {
