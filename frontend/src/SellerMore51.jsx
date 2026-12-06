@@ -58,7 +58,11 @@ export function MoreFromSeller({ lot, items, bundle, onToggleBundle, onOpen, onS
 /** Favorites page rows: a photo, the price, and a clear "price dropped" cue; dropped items first. */
 export function FavoriteRows({ lots, onOpen, nowSec }) {
   const now = nowSec || Math.floor(Date.now() / 1000)
-  const dropped = (l) => Number(l.price_dropped_at) > 0 && Number(l.previous_price) > Number(l.current_bid) && now - Number(l.price_dropped_at) < 7 * 86400 && l.status === 'active'
+  const dropped = (l) => {
+    if (l.status && l.status !== 'active') return false
+    if (l.on_sale && Number(l.sale_price) > 0 && Number(l.sale_price) < Number(l.original_price || l.current_bid) && Number(l.sale_ends_at) > now) return true
+    return Number(l.price_dropped_at) > 0 && Number(l.previous_price) > Number(l.current_bid) && now - Number(l.price_dropped_at) < 7 * 86400
+  }
   const sorted = [...(lots || [])].sort((a, b) => Number(dropped(b)) - Number(dropped(a)))
   const nDrops = sorted.filter(dropped).length
   return (
@@ -67,7 +71,10 @@ export function FavoriteRows({ lots, onOpen, nowSec }) {
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 8 }}>
         {sorted.map((l) => {
           const d = dropped(l)
-          const off = d ? Math.round(((l.previous_price - l.current_bid) / l.previous_price) * 100) : 0
+          const saleOn = !!(l.on_sale && Number(l.sale_price) > 0 && Number(l.sale_price) < Number(l.original_price || l.current_bid))
+          const was = saleOn ? (l.original_price || l.current_bid) : l.previous_price
+          const nowP = saleOn ? l.sale_price : l.current_bid
+          const off = d ? Math.round(((was - nowP) / was) * 100) : 0
           const gone = l.status && l.status !== 'active'
           return (
             <li key={l.id}>
@@ -77,7 +84,7 @@ export function FavoriteRows({ lots, onOpen, nowSec }) {
                   <span style={{ display: 'block', fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title}</span>
                   <span style={{ display: 'block', fontSize: 13, color: '#4a3d30' }}>
                     {gone ? (l.status === 'sold' ? 'Sold' : 'No longer available') : (
-                      <>{d ? <s style={{ color: '#6b6b6b', marginRight: 6 }}>{money(l.previous_price)}</s> : null}<b>{money(l.current_bid)}</b></>
+                      <>{d ? <s style={{ color: '#6b6b6b', marginRight: 6 }}>{money(was)}</s> : null}<b>{money(nowP)}</b></>
                     )}
                   </span>
                 </span>
