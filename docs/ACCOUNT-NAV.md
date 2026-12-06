@@ -28,6 +28,12 @@ Written for Feature 46. One page; sources linked at the end.
 * **Account page (phone):** `/account` is a list menu (one row per area, with a help line, unread badges and Log out). A row drills into an area (`/account/purchases`, `/selling`, `/saved`, `/settings-menu`), each page has a back arrow that names its parent ("‹ Account", "‹ Purchases").
 * **Admin home:** unchanged from the earlier F46 work: a *Needs attention* list, four headline numbers, everything else behind *More stats*.
 
+## Sales and the to-ship badge (F48)
+
+* **Sales** is its own page, `/account/sales`, and the first entry under Selling (Sales, Dashboard, My listings, Seller settings). It used to be a tab on Purchases > Orders. Purchases is now only what you bought (`/account/orders`), each page links to the other.
+* Old links keep working: `/account/orders?view=selling` and `?view=sales` redirect to `/account/sales`, and seller notifications (item sold, late shipment, cancel requested) now link straight to Sales.
+* **Needs shipping badge:** the number of your sales still waiting to be shipped shows on the Selling entry in the avatar menu and the sidebar and the mobile list, and as a small dot on the avatar. It comes from `to_ship` on page 1 of `GET /api/notifications` (already polled), which is one indexed count (`idx_orders_seller_pending`, partial on `status='pending'`). No extra polling.
+
 ## Compatibility
 
 All 22 earlier section URLs (`/account/orders`, `/account/security`, ...) still work and open with the right area highlighted. Four new URLs exist only for the drill-down lists: `/account/purchases`, `/account/selling`, `/account/saved`, `/account/settings-menu` (on a desktop the last one is the Settings page). Routes are path based, so there are no hash links to keep.

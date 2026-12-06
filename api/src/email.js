@@ -354,51 +354,93 @@ export const flushEmailOutbox = async (env, now) => {
 };
 
 export const SAVED_SEARCH_DIGEST_SECS = 86400;
+/** Feature 48: waiting hits older than this are dropped (the listing is probably gone and the email would be stale). */
+export const DIGEST_HIT_MAX_AGE = 3 * 86400;
+const DIGEST_DONE_KEEP = 14 * 86400;
+const DIGEST_BATCH = 300;
 
-/** Email at most one saved-search digest per user per day, from recent in-app matches. */
-export const sendSavedSearchDigests = async (env, now) => {
-  const since = now - SAVED_SEARCH_DIGEST_SECS;
-  const { results: rows } = await env.DB.prepare(
-    `SELECT n.user_id, n.body, n.link, n.entity_id, n.created_at, n.title, n.type
-     FROM notifications n
-     WHERE n.type IN ('saved_search_match', 'followed_seller_listing') AND n.created_at > ?
-     ORDER BY n.created_at DESC
-     LIMIT 600`
-  ).bind(since).all();
-  const byUser = new Map();
-  for (const r of rows || []) {
-    if (!byUser.has(r.user_id)) byUser.set(r.user_id, []);
-    const list = byUser.get(r.user_id);
-    if (list.length < 8 && !list.some((x) => x.entity_id === r.entity_id)) list.push(r);
+/** The digest runs from the per-minute cron, but only twice an hour, so it reads the waiting rows twice an hour and no more. */
+export const digestPassDue = (now) => Math.floor(now / 60) % 30 === 3;
+
+const hitMoney = (cents) => (Number.isFinite(Number(cents)) && Number(cents) > 0 ? ` · $${(Number(cents) / 100).toFixed(2)}` : "");
+
+/** Pure: turns waiting saved-search hits and follower notices into the email's lines and first link. */
+export const buildDigestContent = (hits, follows, site) => {
+  const items = [];
+  const seen = new Set();
+  for (const h of hits || []) {
+    if (seen.has("l:" + h.lot_id)) continue;
+    seen.add("l:" + h.lot_id);
+    items.push({ line: `${h.title || "A new listing"}${hitMoney(h.price_cents)} (matches “${h.search_name || "your search"}”)`, link: "/item/" + encodeURIComponent(h.lot_id), kind: "search" });
   }
-  for (const [userId, items] of byUser) {
-    if (!items.length) continue;
+  for (const f of follows || []) {
+    const key = "l:" + (f.entity_id || f.link);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({ line: f.body || f.title || "There's something new on Lot-ly.", link: f.link || "", kind: "follow" });
+  }
+  const shown = items.slice(0, 10);
+  const more = items.length - shown.length;
+  const lines = shown.map((it) => it.line);
+  if (more > 0) lines.push(`…and ${more} more on Lot-ly.`);
+  const searchOnly = shown.length > 0 && shown.every((it) => it.kind === "search");
+  const heading = shown.length === 1 && searchOnly ? "A new listing matches your saved search"
+    : searchOnly ? `${items.length} new listings match your saved searches`
+    : shown.length === 1 ? (follows && follows[0] && follows[0].title) || "Something new on Lot-ly"
+    : "Today on Lot-ly";
+  const first = shown[0] && shown[0].link ? (String(shown[0].link).startsWith("http") ? shown[0].link : `${site}${shown[0].link}`) : site;
+  return { heading, lines, firstLink: first, count: items.length };
+};
+
+/**
+ * Email at most one saved-search / followed-seller digest per user per day.
+ * Saved-search matches come from saved_search_hits (only searches the member opted into), read through a partial index so the
+ * cost follows what is waiting, not what happened in the last day. Follower notices still come from the notifications index.
+ */
+export const sendSavedSearchDigests = async (env, now, opts = {}) => {
+  if (!opts.force && !digestPassDue(now)) return { skipped: true };
+  const since = now - SAVED_SEARCH_DIGEST_SECS;
+  // Stale first, so an old match is never emailed.
+  await env.DB.prepare("DELETE FROM saved_search_hits WHERE emailed_at IS NULL AND created_at < ?").bind(now - DIGEST_HIT_MAX_AGE).run();
+  const { results: hitRows } = await env.DB.prepare(
+    `SELECT search_id, lot_id, user_id, search_name, title, price_cents, created_at FROM saved_search_hits
+      WHERE emailed_at IS NULL ORDER BY created_at LIMIT ?`
+  ).bind(DIGEST_BATCH).all();
+  const { results: followRows } = await env.DB.prepare(
+    `SELECT n.user_id, n.body, n.link, n.entity_id, n.created_at, n.title
+     FROM notifications n WHERE n.type = 'followed_seller_listing' AND n.created_at > ?
+     ORDER BY n.created_at DESC LIMIT ?`
+  ).bind(since, DIGEST_BATCH).all();
+  const byUser = new Map();
+  const slot = (u) => { if (!byUser.has(u)) byUser.set(u, { hits: [], follows: [], maxHit: 0 }); return byUser.get(u); };
+  for (const h of hitRows || []) { const e = slot(h.user_id); e.hits.push(h); e.maxHit = Math.max(e.maxHit, h.created_at); }
+  for (const f of followRows || []) { const e = slot(f.user_id); if (e.follows.length < 8) e.follows.push(f); }
+  const stats = { users: byUser.size, sent: 0, consumed: 0 };
+  const consume = async (userId, e) => {
+    if (!e.hits.length) return;
+    await env.DB.prepare("UPDATE saved_search_hits SET emailed_at = ? WHERE user_id = ? AND emailed_at IS NULL AND created_at <= ?").bind(now, userId, e.maxHit).run();
+    stats.consumed += e.hits.length;
+  };
+  for (const [userId, e] of byUser) {
     const already = await env.DB.prepare(
       `SELECT 1 AS ok FROM email_log
         WHERE user_id = ? AND type IN ('saved_search_match', 'saved_search_digest')
           AND status IN ('queued', 'sent') AND created_at > ? LIMIT 1`
     ).bind(userId, since).first();
-    if (already) continue;
+    if (already) continue;                                                  // one a day: leave the rows for tomorrow's pass
     const user = await env.DB.prepare("SELECT id, email, name, is_demo, email_verified_at FROM users WHERE id = ?").bind(userId).first();
-    if (!user || user.is_demo || !user.email_verified_at) continue;
+    if (!user || user.is_demo || !user.email_verified_at) { if (!user) await consume(userId, e); continue; }
     const prefs = await emailPrefsFor(env, user.id);
-    if (prefs.unsub_all) continue;
     const nprefs = await loadNotifyPrefs(env, user.id);
-    if (inQuietHours(now, nprefs.quiet_hours)) continue;
-    const searchItems = items.filter((it) => it.type !== "followed_seller_listing");
-    const followItems = items.filter((it) => it.type === "followed_seller_listing");
-    const wantSearch = searchItems.length && prefs.types.saved_search_match !== false && channelEnabled(nprefs, "saved_search_match", "email_digest");
-    const wantFollow = followItems.length && prefs.types.followed_seller_listing !== false && channelEnabled(nprefs, "followed_seller_listing", "email_digest");
-    if (!wantSearch && !wantFollow) continue;
-    if (undeliverableEmail(user.email) || isReservedTestEmail(user.email)) continue;
+    const wantSearch = e.hits.length && !prefs.unsub_all && prefs.types.saved_search_match !== false && channelEnabled(nprefs, "saved_search_match", "email_digest");
+    const wantFollow = e.follows.length && !prefs.unsub_all && prefs.types.followed_seller_listing !== false && channelEnabled(nprefs, "followed_seller_listing", "email_digest");
+    if (!wantSearch && !wantFollow) { await consume(userId, e); continue; }   // the member said no: drop the rows, don't keep reading them
+    if (undeliverableEmail(user.email) || isReservedTestEmail(user.email)) { await consume(userId, e); continue; }
+    if (inQuietHours(now, nprefs.quiet_hours)) continue;                    // try again on a later pass
     const links = await unsubLinks(env, user.id, wantSearch ? "saved_search_match" : "followed_seller_listing");
     if (!links) continue;
-    const included = [...(wantSearch ? searchItems : []), ...(wantFollow ? followItems : [])].slice(0, 10);
-    const heading = included.length === 1
-      ? (included[0].title || "Something new on Lot-ly")
-      : "Today on Lot-ly";
-    const lines = included.map((it) => it.body || it.title || "There's something new on Lot-ly.");
-    const firstLink = included[0].link ? (String(included[0].link).startsWith("http") ? included[0].link : `${siteUrl(env)}${included[0].link}`) : siteUrl(env);
+    const { heading, lines, firstLink } = buildDigestContent(wantSearch ? e.hits : [], wantFollow ? e.follows : [], siteUrl(env));
+    if (!lines.length) { await consume(userId, e); continue; }
     const { html, text } = renderEmail(env, {
       preheader: heading, heading, lines,
       cta: { label: "View on Lot-ly", url: firstLink },
@@ -417,9 +459,12 @@ export const sendSavedSearchDigests = async (env, now) => {
       headers: { "List-Unsubscribe": `<${links.oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
       idempotencyKey: `digest-search-${user.id}-${Math.floor(now / 86400)}`,
     });
-    if (r.ok) await logUpdate(env, id, "sent", r.id);
+    if (r.ok) { await logUpdate(env, id, "sent", r.id); stats.sent += 1; await consume(userId, e); }
     else await logUpdate(env, id, "failed", null, r.error);
   }
+  // Housekeeping: old finished rows.
+  await env.DB.prepare("DELETE FROM saved_search_hits WHERE emailed_at IS NOT NULL AND emailed_at < ?").bind(now - DIGEST_DONE_KEEP).run();
+  return stats;
 };
 
 const deliverNotification = async (env, now, rec) => {

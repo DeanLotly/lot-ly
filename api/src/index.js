@@ -122,11 +122,14 @@ const notifyEnabled = async (env, userId, type) => {
 };
 
 /** Insert an in-app notification. Idempotent on (user_id, event_key). Never throws to the caller. */
+// Feature 48: the seller's order list moved from Purchases > Orders to Selling > Sales, so seller-side notices open it directly.
+const SELLER_ORDER_TYPES = new Set(["item_sold", "late_shipment", "order_cancel_requested"]);
 const notify = async (env, now, rec) => {
   try {
     const userId = rec && rec.userId;
     const type = rec && rec.type;
     if (!userId || !type) return false;
+    if (SELLER_ORDER_TYPES.has(type) && rec.link === "/account/orders") rec = { ...rec, link: "/account/sales" };
     if (rec.actorId && rec.actorId === userId) return false;
     if (!(await notifyEnabled(env, userId, type))) return false;
     const eventKey = rec.eventKey || `${type}:${rec.entityId || rec.entityType || "x"}`;
@@ -414,7 +417,7 @@ const autoConfirmDue = async (env, now) => {
     if (ok) {
       const title = "Order auto-confirmed";
       const body = "This order was automatically confirmed after the buyer-protection window, and the seller has been paid.";
-      await notify(env, now, { userId: o.seller_id, type: "order_confirmed", title, body, link: "/account/orders", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
+      await notify(env, now, { userId: o.seller_id, type: "order_confirmed", title, body, link: "/account/sales", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
       await notify(env, now, { userId: o.buyer_id, type: "order_confirmed", title, body, link: "/account/orders", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
     }
   }
@@ -766,19 +769,31 @@ const escapeLikeSafe = (s) => String(s || "").replace(/[\\%_]/g, (ch) => "\\" + 
 
 const lotMatchesSavedFilters = (lot, filters) => lotMatchesFilters(lot, filters);
 
+/** Feature 48: how many saved searches one new listing is checked against. Searches with a different category are never read. */
+const SAVED_SEARCH_SCAN = 400;
+
 const notifySavedSearchMatches = async (env, now, lot) => {
   try {
     if (!lot || !lot.id) return;
     if (lot.status && lot.status !== "active") return;
     if (!showDemo(env) && (await isDemoSeller(env, lot.seller_id))) return;
     if (await sellerIsAway(env, lot.seller_id, now)) return;
-    const { results } = await env.DB.prepare("SELECT id, user_id, name, filters FROM saved_searches LIMIT 500").all();
+    // Only searches that want alerts and could match this category (a search with no category matches any). One indexed read.
+    const { results } = await env.DB.prepare(
+      "SELECT id, user_id, name, filters, email_digest FROM saved_searches WHERE alerts = 1 AND category IN ('', ?) AND user_id != ? LIMIT ?"
+    ).bind(String(lot.category || ""), lot.seller_id, SAVED_SEARCH_SCAN).all();
+    const matched = [];
     for (const s of results || []) {
-      if (s.user_id === lot.seller_id) continue;
-      if (await blockedPair(env, s.user_id, lot.seller_id)) continue;
       let filters = {};
       try { filters = JSON.parse(s.filters || "{}"); } catch { filters = {}; }
+      // The cheap in-memory check first; the block lookup (a D1 read) only for searches that really match.
       if (!lotMatchesSavedFilters(lot, filters)) continue;
+      matched.push(s);
+    }
+    const blockedCache = new Map();
+    for (const s of matched) {
+      if (!blockedCache.has(s.user_id)) blockedCache.set(s.user_id, await blockedPair(env, s.user_id, lot.seller_id));
+      if (blockedCache.get(s.user_id)) continue;
       await notify(env, now, {
         userId: s.user_id, actorId: lot.seller_id, type: "saved_search_match",
         title: "New listing matches your search",
@@ -786,6 +801,12 @@ const notifySavedSearchMatches = async (env, now, lot) => {
         link: "/item/" + encodeURIComponent(lot.id),
         entityType: "lot", entityId: lot.id, eventKey: `saved_search_match:${s.id}:${lot.id}`,
       });
+      if (s.email_digest) {
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO saved_search_hits (search_id, lot_id, user_id, search_name, title, price_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        ).bind(s.id, lot.id, s.user_id, String(s.name || "").slice(0, 80), String(lot.title || "").slice(0, 120), Number(lot.current_bid) || null, now).run();
+      }
+      await env.DB.prepare("UPDATE saved_searches SET last_match_at = ? WHERE id = ?").bind(now, s.id).run();
     }
   } catch (_e) { /* don't fail the listing write */ }
 };
@@ -6076,9 +6097,16 @@ const handleRequest = async (request, env, ctx) => {
            FROM notifications WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
         ).bind(userId, limit, (page - 1) * limit).all();
         const has_more = page * limit < total;
+        // Feature 48: the seller's paid-and-not-shipped count for the nav badge, answered from idx_orders_seller_pending (no row reads).
+        let toShip = 0;
+        if (page === 1 && !unreadOnly) {
+          const sr = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'pending'").bind(userId).first();
+          toShip = (sr && sr.n) || 0;
+        }
         return json({
           notifications: results || [],
           unread_count: (unreadRow && unreadRow.n) || 0,
+          ...(page === 1 && !unreadOnly ? { to_ship: toShip } : {}),
           total, limit, page, has_more, next_page: has_more ? page + 1 : null,
         });
       }
@@ -6103,11 +6131,11 @@ const handleRequest = async (request, env, ctx) => {
           return out;
         };
         if (!searchId && request.method === "GET") {
-          const { results } = await env.DB.prepare("SELECT id, name, filters, created_at, updated_at FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC LIMIT 50").bind(userId).all();
+          const { results } = await env.DB.prepare("SELECT id, name, filters, alerts, email_digest, last_match_at, created_at, updated_at FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC LIMIT 50").bind(userId).all();
           const searches = (results || []).map((r) => {
             let filters = {};
             try { filters = JSON.parse(r.filters || "{}"); } catch { filters = {}; }
-            return { ...r, filters };
+            return { ...r, filters, alerts: !!r.alerts, email_digest: !!r.email_digest };
           });
           return json({ searches });
         }
@@ -6118,8 +6146,10 @@ const handleRequest = async (request, env, ctx) => {
           const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM saved_searches WHERE user_id = ?").bind(userId).first();
           if (n && n.n >= SAVED_SEARCH_LIMIT) return json({ error: `You can save up to ${SAVED_SEARCH_LIMIT} searches` }, 409);
           const id = crypto.randomUUID();
-          await env.DB.prepare("INSERT INTO saved_searches (id, user_id, name, filters, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, userId, name, JSON.stringify(filters), now, now).run();
-          return json({ search: { id, name, filters, created_at: now } }, 201);
+          const alerts = body.alerts === false ? 0 : 1;
+          const emailDigest = body.email_digest === true && alerts ? 1 : 0;
+          await env.DB.prepare("INSERT INTO saved_searches (id, user_id, name, filters, category, alerts, email_digest, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, name, JSON.stringify(filters), String(filters.category || ""), alerts, emailDigest, now, now).run();
+          return json({ search: { id, name, filters, alerts: !!alerts, email_digest: !!emailDigest, created_at: now } }, 201);
         }
         if (searchId && (request.method === "PUT" || request.method === "PATCH")) {
           const row = await env.DB.prepare("SELECT * FROM saved_searches WHERE id = ? AND user_id = ?").bind(searchId, userId).first();
@@ -6130,12 +6160,19 @@ const handleRequest = async (request, env, ctx) => {
           try { filters = JSON.parse(row.filters || "{}"); } catch { filters = {}; }
           if (body.name != null) name = String(body.name).trim().slice(0, 80) || name;
           if (body.filters != null || body.q != null || body.category != null) filters = { ...filters, ...cleanFilters(body) };
-          await env.DB.prepare("UPDATE saved_searches SET name = ?, filters = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(name, JSON.stringify(filters), now, searchId, userId).run();
-          return json({ search: { id: searchId, name, filters, updated_at: now } });
+          let alerts = row.alerts ? 1 : 0;
+          let emailDigest = row.email_digest ? 1 : 0;
+          if (typeof body.alerts === "boolean") alerts = body.alerts ? 1 : 0;
+          if (typeof body.email_digest === "boolean") emailDigest = body.email_digest ? 1 : 0;
+          if (!alerts) emailDigest = 0; // the digest is built from alerts, so it can't outlive them
+          await env.DB.prepare("UPDATE saved_searches SET name = ?, filters = ?, category = ?, alerts = ?, email_digest = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(name, JSON.stringify(filters), String(filters.category || ""), alerts, emailDigest, now, searchId, userId).run();
+          if (!emailDigest) await env.DB.prepare("DELETE FROM saved_search_hits WHERE search_id = ? AND emailed_at IS NULL").bind(searchId).run();
+          return json({ search: { id: searchId, name, filters, alerts: !!alerts, email_digest: !!emailDigest, updated_at: now } });
         }
         if (searchId && request.method === "DELETE") {
           const r = await env.DB.prepare("DELETE FROM saved_searches WHERE id = ? AND user_id = ?").bind(searchId, userId).run();
           if (!r.meta.changes) return json({ error: "Saved search not found" }, 404);
+          await env.DB.prepare("DELETE FROM saved_search_hits WHERE search_id = ?").bind(searchId).run();
           return json({ deleted: true });
         }
         return json({ error: "Method not allowed" }, 405);
