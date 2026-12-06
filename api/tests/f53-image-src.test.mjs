@@ -12,11 +12,13 @@ test("variant keys keep the original filename and add width plus format", () => 
 test("srcset only includes widths that fit the stored photo", () => {
   assert.deepEqual(widthsFor(400), [320, 400]);
   assert.deepEqual(widthsFor(640), [320, 400, 640]);
-  assert.deepEqual(widthsFor(0), [320, 400, 640, 960, 1280]);
+  assert.deepEqual(widthsFor(0), []);
   assert.deepEqual(widthsFor(240), []);
   const set = srcSetFor("https://img.lot-ly.com", "abc.jpg", "avif", 800);
   assert.equal(set.includes("abc.jpg__w320.avif 320w"), true);
   assert.equal(set.includes("w640.avif 640w"), true);
   assert.equal(set.includes("w960"), false);
   assert.equal(imageUrl("https://img.lot-ly.com", "abc.jpg"), "https://img.lot-ly.com/abc.jpg");
+  assert.equal(srcSetFor("https://img.lot-ly.com", "abc.jpg", "avif", 0), "");
+  assert.equal(srcSetFor("https://img.lot-ly.com", "tiny.png", "avif", 240), "");
 });

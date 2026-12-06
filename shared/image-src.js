@@ -25,8 +25,11 @@ export const imageUrl = (origin, key) => {
 
 export const widthsFor = (naturalWidth, widths = VARIANT_WIDTHS) => {
   const n = Number(naturalWidth) || 0;
-  // Unknown width: list every size so the browser can pick; tiny photos (under the smallest size) use the original only.
-  return widths.filter((w) => !n || w <= n + 16);
+  // Only advertise variants when we know the stored width. Unknown or tiny photos
+  // (under the smallest size) keep the original, so the browser does not request
+  // files that were never generated (a 404 HTML body from the public R2 domain trips ORB).
+  if (!n) return [];
+  return widths.filter((w) => w <= n + 16);
 };
 
 export const srcSetFor = (origin, key, format, naturalWidth, widths = VARIANT_WIDTHS) => {
