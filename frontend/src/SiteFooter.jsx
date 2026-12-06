@@ -41,7 +41,7 @@ export function SiteFooter({ onGo }) {
             {link('/privacy', 'Privacy')}
           </div>
         </div>
-        <div className="footer-note">Lot-ly is a secondhand marketplace. {cardMode ? 'Card payments are processed securely by Stripe.' : 'Checkout today records orders on a ledger; card payments are not charged yet.'}</div>
+        <div className="footer-note">Lot-ly is a secondhand marketplace. {cardMode ? 'Card payments are processed securely by Stripe.' : 'Card payments aren't available yet. Checkout records your order, but you won't be charged.'}</div>
       </footer>
     </div>
   )

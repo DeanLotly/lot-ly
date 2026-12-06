@@ -79,6 +79,7 @@ export default function App() {
   const [myBids, setMyBids] = useState([])
   const [offers, setOffers] = useState([])
   const [orders, setOrders] = useState([])
+  const [ordersLoaded, setOrdersLoaded] = useState(false)
   const [convs, setConvs] = useState([])
   const [convsLoaded, setConvsLoaded] = useState(false)
   const [unreadTotal, setUnreadTotal] = useState(0)
@@ -177,6 +178,7 @@ export default function App() {
       setWatch([])
       setWatchLots([])
       setOrders([])
+      setOrdersLoaded(false)
       setOffers([])
       setMyLots([])
       setMyBids([])
@@ -200,6 +202,7 @@ export default function App() {
     return () => sessionListeners.delete(onClear)
   }, [])
   const [authMode, setAuthMode] = useState('login')
+  const [authIntent, setAuthIntent] = useState('default')
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [authName, setAuthName] = useState('')
@@ -575,7 +578,7 @@ export default function App() {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
     apiFetch('/api/orders', { headers: { Authorization: 'Bearer ' + token } })
-      .then(r => r.json()).then(d => { const list = d.orders || []; setOrders(list); setToShip(list.filter(o => o.role === 'seller' && o.status === 'pending').length) }).catch(() => {})
+      .then(r => r.json()).then(d => { const list = d.orders || []; setOrders(list); setToShip(list.filter(o => o.role === 'seller' && o.status === 'pending').length); setOrdersLoaded(true) }).catch(() => { setOrdersLoaded(true) })
     loadStats()
   }
 
@@ -1247,14 +1250,16 @@ export default function App() {
 
   const placePurchase = (lot, opts = {}) => {
     const token = localStorage.getItem('lotly-token')
-    if (!token) { setShowAuth(true); return }
+    if (!token) { setAuthIntent('checkout'); setShowAuth(true); return }
     const id = typeof lot === 'string' ? lot : lot.id
+    setToast('')
     setCheckout({ lotId: id, variantId: opts.variantId || undefined, quantity: opts.quantity > 1 ? opts.quantity : undefined })
   }
 
   const openCheckout = (opts) => {
     const token = localStorage.getItem('lotly-token')
-    if (!token) { setShowAuth(true); return }
+    if (!token) { setAuthIntent('checkout'); setShowAuth(true); return }
+    setToast('')
     setCheckout(opts)
   }
 
@@ -1421,7 +1426,7 @@ export default function App() {
                 {!phone && <AccountMenu user={user} go={go} onLogout={logout} toShip={toShip} showName={false} />}
               </>
             ) : (
-              <button className="btn-signin" onClick={() => { setShowAuth(true); setAuthMode('login') }}>Sign in</button>
+              <button className="btn-signin" onClick={() => { setAuthIntent('default'); setShowAuth(true); setAuthMode('login') }}>Sign in</button>
             )}
           </div>
         </div>
@@ -1639,7 +1644,8 @@ export default function App() {
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selling ? 'Sales' : 'Purchases'} ({mine.length})</h2>
                 {selling && toShipNow > 0 && <span className="sales-to-ship" style={{ fontSize: 13, fontWeight: 600, color: '#9E3B12' }}>{toShipNow} to ship</span>}
               </div>
-              {mine.length === 0 && (selling
+              {mine.length === 0 && !ordersLoaded && <div role="status" style={{ padding: '24px 0', color: '#5C4A3A', fontSize: 14 }}>{selling ? 'Loading sales…' : 'Loading purchases…'}</div>}
+              {mine.length === 0 && ordersLoaded && (selling
                 ? <AccountEmpty title="Nothing sold yet" body="When something sells it shows up here, ready to ship. Clear photos and an honest description help it sell." primary={{ label: 'Sell an item', onClick: () => setShowCreate(true) }} secondary={{ label: 'See your listings', onClick: () => go('/account/listings') }} />
                 : <AccountEmpty title="No purchases yet" body="When you buy something you can follow it here, from payment to your doorstep." primary={{ label: 'Browse listings', onClick: () => go('/') }} secondary={{ label: 'Check your offers', onClick: () => go('/account/offers') }} />)}
               {selling && mine.length > 0
@@ -1803,7 +1809,7 @@ export default function App() {
             </div>
           </div>
         )}
-        {tab === 'cart' && <CartPage user={user} cart={cart} onOpenLot={(id) => openLot(id)} onSeller={(id) => openSeller(id)} onCheckout={() => openCheckout({ cart: true })} onNeedAuth={() => { setAuthMode('login'); setShowAuth(true) }} onBrowse={() => go('/')} />}
+        {tab === 'cart' && <CartPage user={user} cart={cart} onOpenLot={(id) => openLot(id)} onSeller={(id) => openSeller(id)} onCheckout={() => openCheckout({ cart: true })} onNeedAuth={() => { setAuthIntent('checkout'); setAuthMode('login'); setShowAuth(true) }} onBrowse={() => go('/')} />}
         {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
         {tab === 'following' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Following</div>}
         {false && tab === 'home' && !filtersActive(filters) && browseLots[0] && (
@@ -1839,7 +1845,7 @@ export default function App() {
             body={filters.type === 'sold' ? 'Completed sales show up here, with their sold price and date. Try a broader search or another category.' : filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : (usingForYou ? 'Like a few items, follow a shop, or tune your feed to help us pick items for you. Newest is still just below.' : 'Be the first to list something with a past.')}
             action={filtersActive(filters)
               ? <button onClick={() => applyFilters(DEFAULT_FILTERS)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Clear filters</button>
-              : <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>List a lot</button>}
+              : <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>List an item</button>}
           />
         )}
         {tab === 'watchlist' && watchLots.length === 0 && (
@@ -1894,7 +1900,7 @@ export default function App() {
         </div>
       )}
       <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} cart={cart} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
-      {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
+      {toast && !checkout && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
           <span>New version available, reload</span>
@@ -1903,7 +1909,7 @@ export default function App() {
       )}
       <InstallHint />
       <FeedOnboardingSheet
-        open={!!showOnboarding && !!user}
+        open={!!showOnboarding && !!user && !checkout && tab !== 'cart'}
         initial={user && user.feed_prefs}
         onClose={() => setShowOnboarding(false)}
         onSaved={(prefs) => { setUser((u) => u ? { ...u, feed_prefs: prefs } : u); loadFeed({ append: false }) }}
@@ -1911,8 +1917,8 @@ export default function App() {
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
           <div ref={authRef} className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
-            <div id="auth-title" style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
-            <div style={{ fontSize: 14, color: '#6b6b6b', marginBottom: 20 }}>{authMode === 'forgot' ? "Enter your email and we'll send a reset link." : authMode === 'login' ? 'Sign in to bid and list' : 'Join Lot-ly'}</div>
+            <div id="auth-title" style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? (authIntent === 'checkout' ? 'Sign in to check out' : 'Sign in') : (authIntent === 'checkout' ? 'Create an account to check out' : 'Create account')}</div>
+            <div style={{ fontSize: 14, color: '#6b6b6b', marginBottom: 20 }}>{authMode === 'forgot' ? "Enter your email and we'll send a reset link." : authMode === 'login' ? (authIntent === 'checkout' ? 'Your cart is saved. Create an account if you are new.' : 'Sign in to buy and sell') : (authIntent === 'checkout' ? 'Your cart comes with you.' : 'Join to buy and sell')}</div>
             {authMode === 'register' && (
               <input placeholder="Name" aria-label="Name" value={authName} onChange={e => setAuthName(e.target.value)} style={{ width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15 }} />
             )}
@@ -2003,7 +2009,7 @@ export default function App() {
           return created
         }
         setShowCreate(false)
-        setToast(draft ? 'Draft saved' : (createSb ? 'Listing scheduled' : 'Lot listed'))
+        setToast(draft ? 'Draft saved' : (createSb ? 'Listing scheduled' : 'Your item is listed'))
         setTimeout(() => setToast(''), 2000)
         loadMyLots()
         loadLots({ append: false })

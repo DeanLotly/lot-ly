@@ -235,7 +235,7 @@ export function CartTotals({ totals }) {
       <div style={row}><span>Shipping</span><span>{totals.shipping ? money(totals.shipping) : 'Free'}</span></div>
       <div style={row}><span>Buyer Protection fee</span><span>{money(totals.fee)}</span></div>
       <div className="cart-grand" style={row}><span>Total</span><span>{money(totals.total)}</span></div>
-      <div className="cart-sub-note">{totals.order_count > 1 ? `${totals.order_count} orders, one for each seller.` : 'One order.'} No real money is collected yet.</div>
+      <div className="cart-sub-note">{totals.order_count > 1 ? `${totals.order_count} orders, one for each seller.` : 'One order.'} You won't be charged yet.</div>
     </div>
   )
 }
@@ -345,7 +345,7 @@ export function CartPage({ user, cart, onOpenLot, onSeller, onCheckout, onNeedAu
             <div className="cart-totals">
               <div className="cart-sub-note">Sign in to see shipping and your total. Your cart is saved and comes with you.</div>
             </div>
-            <button type="button" className="cart-checkout" onClick={onNeedAuth}>Sign in to check out</button>
+            <button type="button" className="cart-checkout" onClick={onNeedAuth}>Sign in or create an account</button>
           </aside>
         </div>
       </div>

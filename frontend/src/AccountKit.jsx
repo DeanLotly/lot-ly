@@ -398,7 +398,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
     <div ref={modalRef} role="dialog" aria-modal="true" aria-label={editing ? 'Edit listing' : 'Create listing'} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
       <form onSubmit={submit} onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'auto', padding: '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-          <div style={{ fontSize: 20, fontWeight: 700 }}>{editing ? (lot.status === 'draft' ? 'Edit draft' : lot.status === 'scheduled' ? 'Edit scheduled listing' : 'Edit listing') : 'List a lot'}</div>
+          <div style={{ fontSize: 20, fontWeight: 700 }}>{editing ? (lot.status === 'draft' ? 'Edit draft' : lot.status === 'scheduled' ? 'Edit scheduled listing' : 'Edit listing') : 'List an item'}</div>
           <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#999' }}>×</button>
         </div>
         {limits && limits.new_account && (
@@ -605,7 +605,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
             </button>
           )}
           <button type="submit" disabled={uploading} style={{ padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
-            {uploading ? 'Uploading...' : (sched.on ? (wasScheduled ? 'Save schedule' : 'Schedule listing') : wasScheduled ? 'Move to drafts' : (editing ? ((lot && lot.status === 'draft') ? 'Publish' : 'Save changes') : 'List lot'))}
+            {uploading ? 'Uploading...' : (sched.on ? (wasScheduled ? 'Save schedule' : 'Schedule listing') : wasScheduled ? 'Move to drafts' : (editing ? ((lot && lot.status === 'draft') ? 'Publish' : 'Save changes') : 'List item'))}
           </button>
         </div>
       </form>
@@ -1162,7 +1162,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
     await onAction(order.id, action, body)
     setBusy(false)
   }
-  const btn = { padding: '10px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+  const btn = { padding: '10px 16px', minHeight: 44, background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }
   const input = { flex: 1, minWidth: 0, padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 13 }
   return (
     <div style={{ background: '#fff', borderRadius: 12, padding: 14, marginBottom: 10, border: '1px solid #eee' }}>
@@ -1368,7 +1368,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       <ReturnPanel order={order} isSeller={isSeller} onReload={onReload} />
       {!isSeller && order.can_claim && onClaim && (
         <div style={{ marginTop: 8 }}>
-          <button onClick={() => onClaim(order)} style={{ padding: '6px 12px', background: '#fff', border: '1px solid #ddd', borderRadius: 8, fontSize: 12, cursor: 'pointer' }}>🛡 Open a claim{order.claim_deadline ? ` (until ${fmtDate(order.claim_deadline)})` : ''}</button>
+          <button type="button" onClick={() => onClaim(order)} style={{ padding: '10px 16px', minHeight: 44, background: '#fff', border: '1px solid #D7C0A6', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Open a claim{order.claim_deadline ? ` (until ${fmtDate(order.claim_deadline)})` : ''}</button>
           <div style={{ fontSize: 12, color: '#666', marginTop: 6 }}>Questions about the window or photos? <a href={CLAIM_HELP} style={{ color: '#1b6b45' }}>Opening a claim</a></div>
         </div>
       )}
@@ -1526,12 +1526,13 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
     if (a) setAddr({ name: a.name, line1: a.line1, line2: a.line2 || '', city: a.city, state: a.state, zip: a.zip, country: a.country || 'US' })
   }
   return (
-    <div ref={modalRef} role="dialog" aria-modal="true" aria-label="Checkout" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 400, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
-      <div style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'auto', padding: '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))' }} onClick={e => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+    <div ref={modalRef} role="dialog" aria-modal="true" aria-label="Checkout" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 500, display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 0, overflow: 'hidden' }} onClick={onClose}>
+      <div style={{ background: '#fff', borderRadius: 0, maxWidth: 440, width: '100%', maxHeight: '100dvh', height: '100dvh', overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: 0 }} onClick={e => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, padding: '20px 20px 0' }}>
           <div style={{ fontSize: 20, fontWeight: 700 }}>Checkout</div>
           <button type="button" onClick={onClose} aria-label="Close checkout" style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: '#5C4A3A', minWidth: 44, minHeight: 44 }}>×</button>
         </div>
+        <div style={{ flex: '1 1 auto', overflow: 'auto', padding: '0 20px 16px' }}>
         {error && <div role="alert" style={{ color: '#A33B24', fontSize: 13, marginBottom: 10 }}>{error}</div>}
         {quote && (
           <>
@@ -1632,8 +1633,13 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
             )}
               </>
             )}
-            <button type="button" disabled={busy} onClick={cartMode && !cartReady ? onClose : submit} style={{ width: '100%', marginTop: 16, padding: '14px 16px', background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : (cartMode ? (cartReady ? 'Place ' + (cartGroups.length > 1 ? cartGroups.length + ' orders' : 'order') + ' · ' + money(quote.totals.total) : 'Back to your cart') : ((quote.payment_method === 'card' ? 'Continue to payment · ' : 'Confirm · ') + money(quote.total)))}</button>
           </>
+        )}
+        </div>
+        {quote && (
+          <div style={{ flex: 'none', padding: '12px 20px calc(16px + env(safe-area-inset-bottom, 0px))', borderTop: '1px solid #F0E6D8', background: '#fff' }}>
+            <button type="button" disabled={busy} onClick={cartMode && !cartReady ? onClose : submit} style={{ width: '100%', padding: '14px 16px', minHeight: 48, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Working…' : (cartMode ? (cartReady ? 'Place ' + (cartGroups.length > 1 ? cartGroups.length + ' orders' : 'order') + ' · ' + money(quote.totals.total) : 'Back to your cart') : ((quote.payment_method === 'card' ? 'Continue to payment · ' : 'Confirm · ') + money(quote.total)))}</button>
+          </div>
         )}
       </div>
     </div>
