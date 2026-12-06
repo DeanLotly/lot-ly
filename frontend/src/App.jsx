@@ -2,6 +2,7 @@ import { SalesTabs } from './SalesTabs49.jsx'
 import { rulesOf } from '../../shared/combined-shipping.js'
 import { MoreFromSeller, FavoriteRows } from './SellerMore51.jsx'
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
+import { flushSync } from 'react-dom'
 import { InstallHint, registerServiceWorker, reloadWithWaitingWorker } from './pwa.jsx'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
@@ -154,6 +155,10 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [gridMinH, setGridMinH] = useState(0)
   const gridSlotRef = useRef(null)
+  const holdLotsRef = useRef(null)
+  const browseLotsRef = useRef([])
+  const useFeedRef = useRef(false)
+  const [holdRev, setHoldRev] = useState(0)
   const feedCursorRef = useRef(null)
   const feedSeq = useRef(0)
   const [showAuth, setShowAuth] = useState(false)
@@ -241,9 +246,21 @@ export default function App() {
 
   const applyFilters = (next, replace = false) => {
     const f = { ...DEFAULT_FILTERS, ...next }
-    setFilters(f)
-    setSearchInput(f.q || '')
-    go(browsePath(f), replace)
+    const jump = tab === 'home' && filtersActive(filters) !== filtersActive(f)
+    const apply = () => {
+      setFilters(f)
+      setSearchInput(f.q || '')
+      go(browsePath(f), replace)
+    }
+    if (jump) {
+      if (gridSlotRef.current) setGridMinH(gridSlotRef.current.offsetHeight)
+      holdLotsRef.current = browseLotsRef.current
+      if (filtersActive(f)) feedSeq.current += 1 // ignore any in-flight For you response
+      flushSync(apply)
+      window.scrollTo(0, 0)
+    } else {
+      apply()
+    }
   }
 
   useEffect(() => {
@@ -284,8 +301,17 @@ export default function App() {
     if (route.name === 'home' || route.name === 'search' || route.name === 'category') {
       const f = filtersFromSearch(loc.includes('?') ? loc.slice(loc.indexOf('?')) : '')
       if (route.name === 'category') f.category = route.category || ''
-      setFilters(f)
-      setSearchInput(f.q || '')
+      const jump = (route.name === 'home' || route.name === 'search' || route.name === 'category') && filtersActive(filters) !== filtersActive(f)
+      if (jump) {
+        if (gridSlotRef.current) setGridMinH(gridSlotRef.current.offsetHeight)
+        holdLotsRef.current = browseLotsRef.current
+        if (filtersActive(f)) feedSeq.current += 1
+        flushSync(() => { setFilters(f); setSearchInput(f.q || '') })
+        window.scrollTo(0, 0)
+      } else {
+        setFilters(f)
+        setSearchInput(f.q || '')
+      }
     }
   }, [loc, route.name, route.category])
 
@@ -679,6 +705,11 @@ export default function App() {
     if (seq === lotSeq.current) {
       setLotsLoading(false)
       setLotsLoadingMore(false)
+      if (!append && holdLotsRef.current && !useFeedRef.current) {
+        holdLotsRef.current = null
+        setHoldRev((n) => n + 1)
+        setGridMinH(0)
+      }
     }
   }
 
@@ -726,6 +757,10 @@ export default function App() {
     if (seq === feedSeq.current) {
       setFeedLoading(false)
       setFeedLoadingMore(false)
+      if (!append && holdLotsRef.current && useFeedRef.current) {
+        holdLotsRef.current = null
+        setHoldRev((n) => n + 1)
+      }
       setGridMinH(0)
     }
   }
@@ -916,6 +951,7 @@ export default function App() {
     if (!getToken()) return
     if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item' || tab === 'following' || tab === 'cart') return
     if (filters.type === 'sold') return // sold history comes from the plain list, not the personalised feed
+    if (filtersActive(filters)) return // category and search use the catalog list, not For you
     loadFeed({ append: false })
   }, [filters.q, filters.category, filters.min_price, filters.max_price, filters.condition, filters.size, filters.brand, filters.color, filters.material, filters.type, tab, user && user.id, user && user.is_admin])
 
@@ -1089,12 +1125,13 @@ export default function App() {
   }, [route.name, user && user.id])
 
   useEffect(() => {
-    const more = (tab === 'home' && user && homeFeed === 'for_you' && filters.type !== 'sold') ? feedHasMore : lotHasMore
-    const loading = (tab === 'home' && user && homeFeed === 'for_you' && filters.type !== 'sold') ? (feedLoading || feedLoadingMore) : (lotsLoading || lotsLoadingMore)
+    const personal = tab === 'home' && user && homeFeed === 'for_you' && filters.type !== 'sold' && !filtersActive(filters)
+    const more = personal ? feedHasMore : lotHasMore
+    const loading = personal ? (feedLoading || feedLoadingMore) : (lotsLoading || lotsLoadingMore)
     if (!more || loading || (tab !== 'home' && tab !== 'following')) return
     const el = sentinelRef.current
     if (!el) return
-    const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) { if (tab === 'home' && user && homeFeed === 'for_you' && filters.type !== 'sold') loadFeed({ append: true }); else loadLots({ append: true }) } }, { rootMargin: '500px' })
+    const io = new IntersectionObserver((entries) => { if (entries[0].isIntersecting) { if (personal) loadFeed({ append: true }); else loadLots({ append: true }) } }, { rootMargin: '500px' })
     io.observe(el)
     return () => io.disconnect()
   }, [lotHasMore, lotsLoading, lotsLoadingMore, lots.length, feedHasMore, feedLoading, feedLoadingMore, feedLots.length, tab, homeFeed, user])
@@ -1392,10 +1429,17 @@ export default function App() {
     }
   }
 
-  const usingForYou = tab === 'home' && !!user && homeFeed === 'for_you' && filters.type !== 'sold'
+  const usingForYou = tab === 'home' && !!user && homeFeed === 'for_you' && filters.type !== 'sold' && !filtersActive(filters)
+  useFeedRef.current = usingForYou
+  const browsing = filtersActive(filters)
+  const rawLots = tab === 'watchlist' ? watchLots : (usingForYou ? feedLots : lots)
+  const heldLots = holdLotsRef.current
+  void holdRev
+  const holding = !!(heldLots && heldLots.length && (lotsLoading || feedLoading))
+  const browseLots = tab === 'watchlist' ? watchLots : (holding ? heldLots : rawLots)
+  browseLotsRef.current = rawLots
   // One element reserves the grid space while the first page loads, so swapping in cards never pushes the footer.
-  const gridLoading = tab === 'home' && (usingForYou ? (feedLoading && !feedLots.length) : (lotsLoading && !lots.length))
-  const browseLots = tab === 'watchlist' ? watchLots : (usingForYou ? feedLots : lots)
+  const gridLoading = tab === 'home' && !holding && (usingForYou ? (feedLoading && !feedLots.length) : (lotsLoading && !lots.length))
   const { cols: colCount, narrow, phone, gutter, width } = useLayoutMedia()
   const cols = (tab === 'home' || tab === 'watchlist' || tab === 'following')
     ? packMasonry(browseLots, colCount, { width, gutter })
@@ -1490,11 +1534,12 @@ export default function App() {
       <HearthStickyChips
         visible={showChips}
         floating={chipsFloating}
+        pinned={tab === 'home' && filtersActive(filters)}
         active={cat}
         onPick={(c) => applyFilters({ ...DEFAULT_FILTERS, ...(tab === 'home' ? filters : {}), category: c.id === 'All' ? '' : (c.slugs[0] || '') })}
       />
 
-      <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px', paddingTop: showTiles ? (phone ? 16 : 0) : 56 }}>
+      <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning') + (browsing ? ' is-results' : '')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px', paddingTop: showTiles ? (phone ? 16 : 0) : 56 }}>
         {tab === 'home' && !filtersActive(filters) && (
           <HearthMarketSections lots={lots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} recentLots={user ? recentLots : []} because={user ? becauseRail : null} />
         )}
@@ -1803,23 +1848,31 @@ export default function App() {
           <SellerPage sellerId={route.id} shopTab={route.shopTab} onShopTab={(next) => { const path = window.location.pathname; go(path + (next && next !== 'listings' ? '?tab=' + next : ''), true) }} onOpenLot={openLot} watched={watch} onWatch={toggleWatch} user={user} myLots={myLots} onRelist={openRelist} onNeedAuth={() => setShowAuth(true)} onReport={openReport} onBlock={toggleBlock} bundleSeed={bundleSeed} onBundleSeedUsed={() => setBundleSeed(null)} bundle={shopBundleCart} onToggleBundleItem={toggleBundleItem} onStartBundle={startSellerBundle} onBundleCheckout={(sellerId, lotIds) => openCheckout({ bundle: { sellerId, lotIds } })} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} onMessage={(seller, lot) => { if (lot && lot.id) sendMessage({ ...lot, seller_id: seller.id }); else { setToast('This shop has no active listings to message about yet.'); setTimeout(() => setToast(''), 2500) } }} onResolved={(seller) => { const want = shopPath(seller); const q = (route.shopTab && route.shopTab !== 'listings') ? '?tab=' + route.shopTab : ''; if (window.location.pathname + window.location.search !== want + q) go(want + q, true) }} />
         )}
         {(tab === 'home') && (
-          <div style={{ minHeight: 88 }}>
-          <FilterBar filters={filters} total={usingForYou ? (feedLoading ? undefined : feedTotal) : (lotsLoading && !lots.length ? undefined : lotTotal)} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} />
+          <div className={'browse-toolbar' + (browsing ? ' is-results' : '')} id={browsing ? 'hearth-market' : undefined}>
+            {browsing && (
+              <h2 className="browse-toolbar-title">{filters.type === 'sold' ? 'Recently sold' : 'Matching items'}</h2>
+            )}
+            <FilterBar
+              filters={filters}
+              total={usingForYou ? (feedLoading ? undefined : feedTotal) : (lotsLoading && browsing ? undefined : (lotsLoading && !lots.length && !holding ? undefined : lotTotal))}
+              onChange={(f) => applyFilters(f)}
+              onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })}
+              saveSlot={browsing ? (
+                <SaveSearchButton
+                  filters={filters}
+                  searches={savedSearches}
+                  signedIn={!!user}
+                  onNeedAuth={() => setShowAuth(true)}
+                  onSave={saveSearch}
+                />
+              ) : null}
+            />
           </div>
         )}
-        {tab === 'home' && (
+        {tab === 'home' && !browsing && (
           <div className="market-feed-head" id="hearth-market">
-            <h2>{filters.type === 'sold' ? 'Recently sold' : filtersActive(filters) ? 'Matching items' : 'In the market'}</h2>
+            <h2>In the market</h2>
             <div className="market-feed-actions">
-            {filtersActive(filters) && (
-              <SaveSearchButton
-                filters={filters}
-                searches={savedSearches}
-                signedIn={!!user}
-                onNeedAuth={() => setShowAuth(true)}
-                onSave={saveSearch}
-              />
-            )}
             {user && filters.type !== 'sold' && (
               <div className="home-feed-tabs">
                 <button type="button" className={'home-feed-tab' + (homeFeed === 'for_you' ? ' is-on' : '')} onClick={() => switchHomeFeed('for_you')}>For you</button>

@@ -300,6 +300,12 @@
   z-index: 45;
   box-shadow: 0 8px 20px rgba(42, 28, 18, 0.1);
 }
+[data-theme="hearth"] .cat-bar-sticky.is-pinned {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  box-shadow: 0 8px 20px rgba(42, 28, 18, 0.08);
+}
 [data-theme="hearth"] .cat-bar {
   display: flex;
   gap: 8px;
@@ -971,6 +977,24 @@
    The awning is 56px with a -40px bottom margin at every breakpoint. */
 [data-theme="hearth"] .content-below-awning {
   padding-top: 56px;
+}
+[data-theme="hearth"] .bleed-cream.is-results {
+  overflow-anchor: none;
+}
+[data-theme="hearth"] .browse-toolbar.is-results {
+  margin: 0 0 12px;
+}
+[data-theme="hearth"] .browse-toolbar-title {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 1.2;
+  color: var(--ink, #2A1C12);
+}
+@media (max-width: 559px) {
+  [data-theme="hearth"] .browse-toolbar-title {
+    font-size: 20px;
+  }
 }
 @media (max-width: 767px) {
   [data-theme="hearth"] .content-below-awning {

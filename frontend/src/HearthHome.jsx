@@ -227,10 +227,10 @@ export function HearthCategoryTiles({ active, onPick }) {
   )
 }
 
-export function HearthStickyChips({ active, onPick, visible, floating }) {
+export function HearthStickyChips({ active, onPick, visible, floating, pinned }) {
   if (!visible) return null
   return (
-    <div className={'cat-bar-sticky bleed' + (floating ? ' is-floating' : '')}>
+    <div className={'cat-bar-sticky bleed' + (floating ? ' is-floating' : '') + (pinned ? ' is-pinned' : '')}>
       <div className="page-shell cat-bar">
         {CATS.map((c) => (
           <button

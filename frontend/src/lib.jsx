@@ -891,7 +891,7 @@ function FilterSection({ id, title, count, open, onToggle, children }) {
   )
 }
 
-export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
+export function FilterBar({ filters, total, onChange, onClear, onSaveSearch, saveSlot }) {
   const { phone } = useMedia()
   const [saveOpen, setSaveOpen] = useState(false)
   const [saveName, setSaveName] = useState('')
@@ -965,13 +965,14 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
     ? ('Show ' + total.toLocaleString() + (total === 1 ? ' result' : ' results'))
     : 'Show results'
   return (
-    <div style={{ marginBottom: 12 }}>
+    <div className="filter-bar" style={{ marginBottom: saveSlot ? 0 : 12 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', overflowX: 'auto', paddingBottom: 4, paddingRight: 4, maxWidth: '100%', WebkitOverflowScrolling: 'touch' }}>
         {pill(open || chips.some(c => c.key !== 'sort' && c.key !== 'type'), () => setOpen(true), 'Filters')}
         {pill(filters.type === 'fixed', () => set('type', filters.type === 'fixed' ? '' : 'fixed'), 'Buy now')}
         {pill(filters.type === 'auction', () => set('type', filters.type === 'auction' ? '' : 'auction'), 'Auction')}
         {pill(filters.type === 'sold', () => set('type', filters.type === 'sold' ? '' : 'sold'), 'Sold')}
-        <div style={{ marginLeft: 'auto', flexShrink: 0 }}>
+        <div style={{ marginLeft: 'auto', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+          {saveSlot}
           <select className="filter-sort" aria-label="Sort" value={filters.sort || 'newest'} onChange={e => set('sort', e.target.value)} style={{ padding: '8px 10px', borderRadius: 20, border: '1px solid #ddd', background: '#fff', fontSize: 13, fontWeight: 600 }}>
             {SORT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
@@ -987,8 +988,8 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
       )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
         {typeof total === 'number' && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{total.toLocaleString()} {total === 1 ? 'item' : 'items'}</div>}
-        {onSaveSearch && !saveOpen && <button type="button" onClick={() => { setSaveName(defaultSearchName(filters)); setSaveOpen(true); setSaveMsg('') }} style={{ marginLeft: 'auto', padding: '6px 12px', borderRadius: 16, border: '1px solid #ddd', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Save search</button>}
-        {onSaveSearch && saveOpen && (
+        {onSaveSearch && !saveSlot && !saveOpen && <button type="button" onClick={() => { setSaveName(defaultSearchName(filters)); setSaveOpen(true); setSaveMsg('') }} style={{ marginLeft: 'auto', padding: '6px 12px', borderRadius: 16, border: '1px solid #ddd', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Save search</button>}
+        {onSaveSearch && !saveSlot && saveOpen && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap' }}>
             <input value={saveName} onChange={e => setSaveName(e.target.value)} placeholder="Name this search" style={{ padding: '6px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 13, minWidth: 140 }} />
             <button type="button" disabled={saveBusy} onClick={async () => { setSaveBusy(true); const ok = await onSaveSearch(saveName || defaultSearchName(filters), filters); setSaveBusy(false); if (ok !== false) { setSaveOpen(false); setSaveMsg('Saved'); setTimeout(() => setSaveMsg(''), 1500) } }} style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: '#111', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{saveBusy ? 'Saving…' : 'Save'}</button>
