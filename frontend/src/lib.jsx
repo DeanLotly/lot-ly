@@ -775,16 +775,16 @@ export function toggleFilterValue(current, id) {
   return joinFilter(hit ? cur.filter((x) => x.toLowerCase() !== String(id).toLowerCase()) : [...cur, id])
 }
 
-function FilterChipGroup({ label, options, value, onToggle }) {
+function FilterChipGroup({ label, options, value, onToggle, hideLabel }) {
   const selected = new Set(splitFilter(value).map((s) => s.toLowerCase()))
   return (
-    <div style={{ marginBottom: 14 }}>
-      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>{label}</div>
+    <div style={{ marginBottom: hideLabel ? 4 : 14 }}>
+      {hideLabel ? null : <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>{label}</div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {options.map(([id, lab]) => {
           const on = selected.has(String(id).toLowerCase())
           return (
-            <button key={id} type="button" className={'filter-chip' + (on ? ' is-active' : '')} onClick={() => onToggle(id)} style={{ padding: '6px 10px', borderRadius: 16, border: '1px solid ' + (on ? '#111' : '#ddd'), background: on ? '#111' : '#fff', color: on ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{lab}</button>
+            <button key={id} type="button" className={'filter-chip' + (on ? ' is-active' : '')} onClick={() => onToggle(id)} style={{ padding: '8px 12px', minHeight: 36, borderRadius: 16, border: '1px solid ' + (on ? '#111' : '#ddd'), background: on ? '#111' : '#fff', color: on ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{lab}</button>
           )
         })}
       </div>
@@ -792,37 +792,57 @@ function FilterChipGroup({ label, options, value, onToggle }) {
   )
 }
 
-function FilterSizeGroup({ category, value, onToggle }) {
+const COMMON_SIZES = {
+  clothing: ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'One size'],
+  shoes: ['US 7', 'US 7.5', 'US 8', 'US 8.5', 'US 9', 'US 9.5', 'US 10', 'US 10.5', 'US 11'],
+  kids: ['0-3m', '3-6m', '6-12m', '2Y', '4Y', '6Y', '8Y', '10Y'],
+}
+
+function FilterSizeGroup({ category, value, onToggle, hideLabel }) {
   const fromCat = sizeSetForCategory(category)
   const initial = fromCat || 'clothing'
   const [group, setGroup] = useState(initial)
-  useEffect(() => { setGroup(sizeSetForCategory(category) || 'clothing') }, [category])
+  const [showAll, setShowAll] = useState(false)
+  useEffect(() => {
+    const next = sizeSetForCategory(category) || 'clothing'
+    setGroup(next)
+    const common = COMMON_SIZES[next] || COMMON_SIZES.clothing
+    const selected = splitFilter(value)
+    setShowAll(selected.some((v) => !common.some((c) => c.toLowerCase() === v.toLowerCase())))
+  }, [category])
   const set = SIZE_SETS[group] || SIZE_SETS.clothing
+  const common = COMMON_SIZES[group] || COMMON_SIZES.clothing
   // Clothing sizes are a poor default on a lamp or general search. Only show them when the category uses sizes, or a size is already applied.
   if (!fromCat && !splitFilter(value).length) return null
+  const selected = splitFilter(value)
+  const visible = showAll ? set.sizes : set.sizes.filter((id) => common.some((c) => c.toLowerCase() === id.toLowerCase()) || selected.some((v) => v.toLowerCase() === id.toLowerCase()))
+  const hasMore = set.sizes.length > visible.length || (showAll && set.sizes.length > common.length)
   return (
-    <div style={{ marginBottom: 14 }}>
+    <div style={{ marginBottom: hideLabel ? 4 : 14 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: 13, fontWeight: 600 }}>Size</div>
-        <div style={{ display: 'flex', gap: 4 }}>
+        {hideLabel ? <div /> : <div style={{ fontSize: 13, fontWeight: 600 }}>Size</div>}
+        <div style={{ display: 'flex', gap: 4, marginLeft: 'auto' }}>
           {Object.values(SIZE_SETS).map((s) => (
-            <button key={s.id} type="button" onClick={() => setGroup(s.id)} style={{ padding: '8px 10px', minHeight: 36, borderRadius: 12, border: '1px solid ' + (group === s.id ? '#111' : '#ddd'), background: group === s.id ? '#111' : '#fff', color: group === s.id ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{s.label}</button>
+            <button key={s.id} type="button" onClick={() => { setGroup(s.id); setShowAll(false) }} style={{ padding: '8px 10px', minHeight: 36, borderRadius: 12, border: '1px solid ' + (group === s.id ? '#111' : '#ddd'), background: group === s.id ? '#111' : '#fff', color: group === s.id ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{s.label}</button>
           ))}
         </div>
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-        {set.sizes.map((id) => {
-          const on = splitFilter(value).some((x) => x.toLowerCase() === id.toLowerCase())
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {visible.map((id) => {
+          const on = selected.some((x) => x.toLowerCase() === id.toLowerCase())
           return (
-            <button key={id} type="button" className={'filter-chip' + (on ? ' is-active' : '')} onClick={() => onToggle(id)} style={{ padding: '6px 10px', borderRadius: 16, border: '1px solid ' + (on ? '#111' : '#ddd'), background: on ? '#111' : '#fff', color: on ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{id}</button>
+            <button key={id} type="button" className={'filter-chip' + (on ? ' is-active' : '')} onClick={() => onToggle(id)} style={{ padding: '8px 12px', minHeight: 36, borderRadius: 16, border: '1px solid ' + (on ? '#111' : '#ddd'), background: on ? '#111' : '#fff', color: on ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{id}</button>
           )
         })}
       </div>
+      {hasMore ? (
+        <button type="button" className="filter-show-all-sizes" onClick={() => setShowAll((v) => !v)} style={{ marginTop: 8, padding: '10px 4px', minHeight: 44, background: 'none', border: 'none', fontSize: 13, fontWeight: 600, color: '#5C4A3A', cursor: 'pointer', textDecoration: 'underline' }}>{showAll ? 'Show fewer sizes' : 'Show all sizes'}</button>
+      ) : null}
     </div>
   )
 }
 
-function BrandFilterField({ value, onChange, field }) {
+function BrandFilterField({ value, onChange, field, hideLabel }) {
   const [q, setQ] = useState('')
   const selected = splitFilter(value)
   const lower = q.trim().toLowerCase()
@@ -834,8 +854,8 @@ function BrandFilterField({ value, onChange, field }) {
     setQ('')
   }
   return (
-    <div style={{ marginBottom: 14 }}>
-      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Brand</div>
+    <div style={{ marginBottom: hideLabel ? 4 : 14 }}>
+      {hideLabel ? null : <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Brand</div>}
       {selected.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
           {selected.map((b) => (
@@ -859,6 +879,18 @@ function BrandFilterField({ value, onChange, field }) {
   )
 }
 
+function FilterSection({ id, title, count, open, onToggle, children }) {
+  return (
+    <div className="filter-section">
+      <button type="button" className="filter-section-head" aria-expanded={open} aria-controls={'filter-sec-' + id} onClick={onToggle}>
+        <span className="filter-section-title">{title}{count ? <span className="filter-section-count">{count}</span> : null}</span>
+        <span className="filter-section-chevron" aria-hidden="true">{open ? '−' : '+'}</span>
+      </button>
+      {open ? <div id={'filter-sec-' + id} className="filter-section-body">{children}</div> : null}
+    </div>
+  )
+}
+
 export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   const { phone } = useMedia()
   const [saveOpen, setSaveOpen] = useState(false)
@@ -870,7 +902,20 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
   const sheetRef = useRef(null)
   useFocusTrap(open, sheetRef, { onEscape: () => setOpen(false) })
   const [draft, setDraft] = useState(filters)
-  useEffect(() => { if (open) setDraft({ ...filters, min: filters.min_price ? String(Number(filters.min_price) / 100) : '', max: filters.max_price ? String(Number(filters.max_price) / 100) : '' }) }, [open, filters])
+  const [openSections, setOpenSections] = useState({ size: true, brand: false, condition: false, price: false, color: false })
+  useEffect(() => {
+    if (!open) return
+    const next = { ...filters, min: filters.min_price ? String(Number(filters.min_price) / 100) : '', max: filters.max_price ? String(Number(filters.max_price) / 100) : '' }
+    setDraft(next)
+    const sizeOn = !!(sizeSetForCategory(filters.category) || splitFilter(filters.size).length)
+    setOpenSections({
+      size: sizeOn,
+      brand: !!splitFilter(filters.brand).length,
+      condition: !!splitFilter(filters.condition).length,
+      price: !!(filters.min_price || filters.max_price),
+      color: !!splitFilter(filters.color).length,
+    })
+  }, [open, filters])
   const chips = []
   if (filters.type === 'fixed') chips.push({ key: 'type', label: 'Buy now' })
   if (filters.type === 'auction') chips.push({ key: 'type', label: 'Auction' })
@@ -907,6 +952,18 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
     setOpen(false)
   }
   const field = { width: '100%', padding: '12px 14px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, boxSizing: 'border-box' }
+  const showSize = !!(sizeSetForCategory(filters.category) || splitFilter(draft.size || filters.size).length)
+  const counts = {
+    size: splitFilter(draft.size).length,
+    brand: splitFilter(draft.brand).length,
+    condition: splitFilter(draft.condition).length,
+    price: (draft.min || draft.max) ? 1 : 0,
+    color: splitFilter(draft.color).length,
+  }
+  const toggleSec = (id) => setOpenSections((s) => ({ ...s, [id]: !s[id] }))
+  const resultLabel = typeof total === 'number'
+    ? ('Show ' + total.toLocaleString() + (total === 1 ? ' result' : ' results'))
+    : 'Show results'
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', overflowX: 'auto', paddingBottom: 4, paddingRight: 4, maxWidth: '100%', WebkitOverflowScrolling: 'touch' }}>
@@ -941,36 +998,95 @@ export function FilterBar({ filters, total, onChange, onClear, onSaveSearch }) {
         {saveMsg && <span style={{ fontSize: 12, color: '#1b6b45', fontWeight: 600 }}>{saveMsg}</span>}
       </div>
       {open && (
-        <div role="presentation" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: phone ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : 0, background: 'rgba(0,0,0,0.6)', zIndex: 260, display: 'flex', alignItems: phone ? 'flex-end' : 'center', justifyContent: 'center', padding: phone ? 0 : 24 }} onClick={() => setOpen(false)}>
-          <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Filters" onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: phone ? 560 : 480, borderRadius: phone ? '20px 20px 0 0' : 16, padding: phone ? '8px 20px calc(16px + env(safe-area-inset-bottom, 0px))' : 20, maxHeight: phone ? 'min(80vh, calc(100dvh - 56px - env(safe-area-inset-bottom, 0px)))' : 'min(80vh, 720px)', overflow: 'auto', boxShadow: '0 16px 48px rgba(0,0,0,0.2)' }}>
-            {phone && <div aria-hidden="true" style={{ width: 40, height: 4, borderRadius: 2, background: '#ccc', margin: '4px auto 12px' }} />}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <div role="presentation" className="filter-sheet-scrim" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: phone ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : 0, background: 'rgba(0,0,0,0.6)', zIndex: 260, display: 'flex', alignItems: phone ? 'flex-end' : 'center', justifyContent: 'center', padding: phone ? 0 : 24 }} onClick={() => setOpen(false)}>
+          <div ref={sheetRef} className="filter-sheet" role="dialog" aria-modal="true" aria-label="Filters" onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: phone ? 560 : 480, borderRadius: phone ? '20px 20px 0 0' : 16, padding: 0, maxHeight: phone ? 'min(80vh, calc(100dvh - 56px - env(safe-area-inset-bottom, 0px)))' : 'min(80vh, 720px)', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 16px 48px rgba(0,0,0,0.2)' }}>
+            {phone && <div aria-hidden="true" style={{ width: 40, height: 4, borderRadius: 2, background: '#ccc', margin: '8px auto 0', flexShrink: 0 }} />}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: phone ? '8px 20px 12px' : '16px 20px 12px', flexShrink: 0 }}>
               <div style={{ fontSize: 18, fontWeight: 700 }}>Filters</div>
-              <button type="button" aria-label="Close filters" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', minWidth: 36, minHeight: 36 }}>×</button>
+              <button type="button" aria-label="Close filters" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', minWidth: 44, minHeight: 44 }}>×</button>
             </div>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Price</div>
-            <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
-              <input type="number" min="0" step="1" placeholder="Min $" value={draft.min || ''} onChange={e => setDraft({ ...draft, min: e.target.value })} style={field} />
-              <input type="number" min="0" step="1" placeholder="Max $" value={draft.max || ''} onChange={e => setDraft({ ...draft, max: e.target.value })} style={field} />
+            <div className="filter-sheet-body" style={{ overflow: 'auto', flex: '1 1 auto', padding: '0 20px 8px', minHeight: 0 }}>
+              {showSize ? (
+                <FilterSection id="size" title="Size" count={counts.size} open={!!openSections.size} onToggle={() => toggleSec('size')}>
+                  <FilterSizeGroup category={filters.category} value={draft.size} hideLabel onToggle={(id) => setDraft((d) => ({ ...d, size: toggleFilterValue(d.size, id) }))} />
+                </FilterSection>
+              ) : null}
+              <FilterSection id="brand" title="Brand" count={counts.brand} open={!!openSections.brand} onToggle={() => toggleSec('brand')}>
+                <BrandFilterField value={draft.brand} hideLabel onChange={(v) => setDraft({ ...draft, brand: v })} field={field} />
+              </FilterSection>
+              <FilterSection id="condition" title="Condition" count={counts.condition} open={!!openSections.condition} onToggle={() => toggleSec('condition')}>
+                <FilterChipGroup label="Condition" hideLabel options={CONDITIONS.map((c) => [c.id, c.label])} value={draft.condition} onToggle={(id) => setDraft((d) => ({ ...d, condition: toggleFilterValue(d.condition, id) }))} />
+              </FilterSection>
+              <FilterSection id="price" title="Price" count={counts.price} open={!!openSections.price} onToggle={() => toggleSec('price')}>
+                <div style={{ display: 'flex', gap: 10, marginBottom: 8 }}>
+                  <input type="number" min="0" step="1" placeholder="Min $" value={draft.min || ''} onChange={e => setDraft({ ...draft, min: e.target.value })} style={field} />
+                  <input type="number" min="0" step="1" placeholder="Max $" value={draft.max || ''} onChange={e => setDraft({ ...draft, max: e.target.value })} style={field} />
+                </div>
+              </FilterSection>
+              <FilterSection id="color" title="Color" count={counts.color} open={!!openSections.color} onToggle={() => toggleSec('color')}>
+                <FilterChipGroup label="Color" hideLabel options={COLORS.map((c) => [c, c])} value={draft.color} onToggle={(id) => setDraft((d) => ({ ...d, color: toggleFilterValue(d.color, id) }))} />
+              </FilterSection>
+              <FilterChipGroup label="Material" options={MATERIALS.map((c) => [c, c])} value={draft.material} onToggle={(id) => setDraft((d) => ({ ...d, material: toggleFilterValue(d.material, id) }))} />
+              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Type</div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                {[['','Any'],['fixed','Buy now'],['auction','Auction'],['sold','Sold']].map(([v, l]) => (
+                  <button key={v || 'any'} type="button" onClick={() => setDraft({ ...draft, type: v })} style={{ flex: 1, padding: '10px 8px', minHeight: 44, borderRadius: 10, border: '1px solid ' + ((draft.type || '') === v ? '#111' : '#ddd'), background: (draft.type || '') === v ? '#111' : '#fff', color: (draft.type || '') === v ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{l}</button>
+                ))}
+              </div>
             </div>
-            <FilterChipGroup label="Condition" options={CONDITIONS.map((c) => [c.id, c.label])} value={draft.condition} onToggle={(id) => setDraft((d) => ({ ...d, condition: toggleFilterValue(d.condition, id) }))} />
-            <FilterSizeGroup category={filters.category} value={draft.size} onToggle={(id) => setDraft((d) => ({ ...d, size: toggleFilterValue(d.size, id) }))} />
-            <BrandFilterField value={draft.brand} onChange={(v) => setDraft({ ...draft, brand: v })} field={field} />
-            <FilterChipGroup label="Color" options={COLORS.map((c) => [c, c])} value={draft.color} onToggle={(id) => setDraft((d) => ({ ...d, color: toggleFilterValue(d.color, id) }))} />
-            <FilterChipGroup label="Material" options={MATERIALS.map((c) => [c, c])} value={draft.material} onToggle={(id) => setDraft((d) => ({ ...d, material: toggleFilterValue(d.material, id) }))} />
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Type</div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
-              {[['','Any'],['fixed','Buy now'],['auction','Auction'],['sold','Sold']].map(([v, l]) => (
-                <button key={v || 'any'} type="button" onClick={() => setDraft({ ...draft, type: v })} style={{ flex: 1, padding: '10px 8px', borderRadius: 10, border: '1px solid ' + ((draft.type || '') === v ? '#111' : '#ddd'), background: (draft.type || '') === v ? '#111' : '#fff', color: (draft.type || '') === v ? '#fff' : '#111', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{l}</button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="filter-sheet-foot" style={{ display: 'flex', gap: 8, padding: phone ? '12px 20px calc(12px + env(safe-area-inset-bottom, 0px))' : '12px 20px 16px', borderTop: '1px solid #eee', flexShrink: 0, background: '#fff' }}>
               <button type="button" onClick={() => { setDraft({ ...filters, min: '', max: '', condition: '', size: '', brand: '', color: '', material: '', type: '' }); onClear(); setOpen(false) }} style={{ flex: 1, padding: 14, minHeight: 44, borderRadius: 12, border: '1px solid #ddd', background: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Reset</button>
-              <button type="button" onClick={applyDraft} style={{ flex: 2, padding: 14, minHeight: 44, borderRadius: 12, border: 'none', background: '#111', color: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Show results</button>
+              <button type="button" onClick={applyDraft} style={{ flex: 2, padding: 14, minHeight: 44, borderRadius: 12, border: 'none', background: '#111', color: '#fff', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{resultLabel}</button>
             </div>
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+export function ListingSuccess({ lot, onView, onListAnother, onMyListings }) {
+  const boxRef = useRef(null)
+  const [shareMsg, setShareMsg] = useState('')
+  useLockBody(true)
+  useFocusTrap(true, boxRef, { onEscape: onView })
+  const share = async () => {
+    const path = itemPath(lot)
+    const url = window.location.origin + path
+    const data = { title: lot.title || 'My listing on Lot-ly', text: (lot.title || 'My listing') + ' is for sale on Lot-ly.', url }
+    if (typeof navigator.share === 'function') {
+      try { await navigator.share(data); return } catch (e) { if (e && e.name === 'AbortError') return }
+    }
+    try {
+      await navigator.clipboard.writeText(url)
+      setShareMsg('Link copied')
+      setTimeout(() => setShareMsg(''), 2500)
+    } catch {
+      setShareMsg(url)
+    }
+  }
+  const priceCents = lot.current_bid != null ? lot.current_bid : lot.starting_bid
+  const thumb = lotThumb(lot.image_keys || lot.image_key)
+  return (
+    <div className="listing-success-scrim">
+      <div ref={boxRef} className="listing-success" role="dialog" aria-modal="true" aria-labelledby="listing-success-title">
+        <h2 id="listing-success-title">Your item is live</h2>
+        <p className="listing-success-lead">Shoppers can find it now.</p>
+        <div className="listing-success-card">
+          {thumb ? <img src={thumb} alt="" width="88" height="88" /> : <div className="listing-success-ph" aria-hidden="true" />}
+          <div className="listing-success-meta">
+            <div className="listing-success-name">{lot.title}</div>
+            <div className="listing-success-price">{money(priceCents)}</div>
+          </div>
+        </div>
+        {shareMsg ? <div className="listing-success-share-msg" role="status">{shareMsg}</div> : null}
+        <div className="listing-success-actions">
+          <button type="button" className="listing-success-primary" onClick={onView}>View listing</button>
+          <button type="button" className="listing-success-secondary" onClick={share}>Share</button>
+          <button type="button" className="listing-success-secondary" onClick={onListAnother}>List another item</button>
+          <button type="button" className="listing-success-tertiary" onClick={onMyListings}>Go to my listings</button>
+        </div>
+      </div>
     </div>
   )
 }

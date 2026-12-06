@@ -16,7 +16,7 @@ import {
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
   parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, SaveSearchButton, uploadListingPhoto, browsePath,
   itemPath, shopPath, matchesItemParam,
-  FilterBar, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
+  FilterBar, ListingSuccess, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
   getCatalogNotice, subscribeCatalogNotice,
   BundleTray,
   groupOfferChains, useLockBody, useFocusTrap, pageShellStyle, packMasonry, useLayoutMedia,
@@ -137,6 +137,7 @@ export default function App() {
   const showChips = (tab === 'home' || tab === 'following' || tab === 'watchlist') && (filtersActive(filters) || !showTiles || pastTiles)
   const chipsFloating = showTiles && pastTiles
   const [showCreate, setShowCreate] = useState(false)
+  const [listingSuccess, setListingSuccess] = useState(null)
   const [relistTarget, setRelistTarget] = useState(null)
   const [editLot, setEditLot] = useState(null)
   const [savedSearches, setSavedSearches] = useState([])
@@ -736,8 +737,26 @@ export default function App() {
     try { sessionStorage.setItem('lotly-home-feed', next) } catch {}
   }
 
-  const maybeOnboard = (u) => {
-    if (u && u.feed_prefs && u.feed_prefs.onboarded === false) setShowOnboarding(true)
+  const maybeOnboard = (u, { justSignedUp } = {}) => {
+    if (!u || !u.feed_prefs || u.feed_prefs.onboarded !== false) return
+    // After a first signup, wait until the next visit so the covering sheet does not land on a new shopper.
+    if (justSignedUp) {
+      try { sessionStorage.setItem('lotly-signup-session', '1') } catch {}
+      return
+    }
+    try { if (sessionStorage.getItem('lotly-signup-session') === '1') return } catch {}
+    setShowOnboarding(true)
+  }
+
+  const showListed = (lot, extras = {}) => {
+    if (!lot || !lot.id) return
+    setListingSuccess({
+      id: lot.id,
+      title: lot.title || extras.title || '',
+      image_keys: lot.image_keys || lot.image_key || extras.image_keys || '',
+      current_bid: lot.current_bid != null ? lot.current_bid : (lot.starting_bid != null ? lot.starting_bid : extras.price),
+      starting_bid: lot.starting_bid != null ? lot.starting_bid : extras.price,
+    })
   }
 
   const openRelist = (lot) => setRelistTarget(lot)
@@ -833,10 +852,10 @@ export default function App() {
       if (lot.can_edit) setEditLot(lot)
       return
     }
-    toastMsg('Listing published')
     loadMyLots()
     loadLots({ append: false })
-    if (res.lot) openLot(res.lot)
+    if (res.lot) showListed(res.lot)
+    else toastMsg('Listing published')
   }
 
   // Feature 50: Order details. The list is already loaded for Purchases; an order that isn't in it (older ones) is fetched on its own.
@@ -1113,7 +1132,7 @@ export default function App() {
     setShowAuth(false)
     setAuthEmail(''); setAuthPassword(''); setAuthName('')
     migrateAndLoadFavorites(data.token)
-    maybeOnboard(data.user)
+    maybeOnboard(data.user, { justSignedUp: authMode === 'register' })
     if (tab === 'home') loadFeed({ append: false })
   }
 
@@ -1124,6 +1143,7 @@ export default function App() {
     setUser(null)
     setFeedLots([])
     setShowOnboarding(false)
+    setListingSuccess(null)
     setWatch([])
     setWatchLots([])
     setNotifOpen(false)
@@ -1908,6 +1928,14 @@ export default function App() {
         </div>
       )}
       <InstallHint />
+      {listingSuccess && (
+        <ListingSuccess
+          lot={listingSuccess}
+          onView={() => { const lot = listingSuccess; setListingSuccess(null); openLot(lot) }}
+          onListAnother={() => { setListingSuccess(null); setShowCreate(true) }}
+          onMyListings={() => { setListingSuccess(null); go('/account/listings') }}
+        />
+      )}
       <FeedOnboardingSheet
         open={!!showOnboarding && !!user && !checkout && tab !== 'cart'}
         initial={user && user.feed_prefs}
@@ -1980,11 +2008,16 @@ export default function App() {
             return updated
           }
           setEditLot(null)
-          setToast(publish ? 'Listing published' : (sb ? 'Listing scheduled' : (wasScheduled ? 'Moved to drafts' : 'Listing updated')))
-          setTimeout(() => setToast(''), 2000)
           loadMyLots()
           loadLots({ append: false })
-          if (updated.lot) setSelected(updated.lot)
+          if (publish) {
+            const keysJoined = keys.join(',')
+            showListed(updated.lot || { id: lotId }, { title, image_keys: keysJoined, price: Math.round(parseFloat(bid) * 100) || 0 })
+          } else {
+            setToast(sb ? 'Listing scheduled' : (wasScheduled ? 'Moved to drafts' : 'Listing updated'))
+            setTimeout(() => setToast(''), 2000)
+            if (updated.lot) setSelected(updated.lot)
+          }
           return updated
         }
         const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
@@ -2009,12 +2042,16 @@ export default function App() {
           return created
         }
         setShowCreate(false)
-        setToast(draft ? 'Draft saved' : (createSb ? 'Listing scheduled' : 'Your item is listed'))
-        setTimeout(() => setToast(''), 2000)
         loadMyLots()
         loadLots({ append: false })
-        if (created.id && !draft && !createSb) openLot(created.id)
-        else if (draft || createSb) go('/account/listings')
+        if (created.id && !draft && !createSb) {
+          const keysJoined = keys.join(',')
+          showListed(created, { title, image_keys: keysJoined || created.image_keys, price: Math.round(parseFloat(bid) * 100) || 0 })
+        } else {
+          setToast(draft ? 'Draft saved' : 'Listing scheduled')
+          setTimeout(() => setToast(''), 2000)
+          if (draft || createSb) go('/account/listings')
+        }
         return created
       }} />}
       </Suspense>
