@@ -37,10 +37,10 @@ test('Fashion filters are calmer, and drafts or edits skip the listed screen', {
   await dlg.getByRole('button', { name: 'Condition' }).click()
   await dlg.getByRole('button', { name: 'Very good' }).click()
   ok(await dlg.locator('.filter-section-count').first().isVisible(), 'applied count on a section')
-  ok(await dlg.getByRole('button', { name: /Show (\\d+ )?results?/ }).isVisible(), 'sticky results button')
+  ok(await dlg.getByRole('button', { name: /Show (\d+ )?results?/ }).isVisible(), 'sticky results button')
   if (sh) await page.screenshot({ path: sh + `/filters-fashion-${t.project}.png` })
 
-  await dlg.getByRole('button', { name: /Show (\\d+ )?results?/ }).click()
+  await dlg.getByRole('button', { name: /Show (\d+ )?results?/ }).click()
   await dlg.waitFor({ state: 'hidden', timeout: 10000 })
 
   // Category chips are at least 44px tall on a phone, without wrapping the bar.
