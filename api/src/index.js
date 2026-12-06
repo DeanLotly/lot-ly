@@ -54,6 +54,8 @@ import { handleE2eRoutes } from "./e2e-admin.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
+import { checkReplyReport, fileReplyReport, listReplyQueue, removeReply, restoreReply, closeReplyReports, countReplyReports, QUEUE_FILTERS, cleanNote as cleanModNote } from "./reply-moderation.js";
+import { buildLabelPreview } from "../../shared/label-preview.js";
 import { SHIP_FROM_SELECT, shipFromOf, parseShipFrom, sellerShipFromZip, presetWithDefaultZip } from "./ship-from.js";
 import { checkReplyText, replyPublic, canEditReply, shapeReviewReplies } from "./review-replies.js";
 import { isLegacyHost, legacyHostAllows, bodyTooLarge, validImageKey, turnstileEnabled, verifyTurnstile, isQaRequest, TURNSTILE_ERROR } from "./abuse.js";
@@ -1381,6 +1383,16 @@ const createBundleOrder = async (env, now, { lots, seller, buyerId, quote, addre
   for (const l of lots) await completeReservation(env, now, l.id, buyerId);
   try { await logEvent(env, { name: EVENT_CHECKOUT, lotId: lots[0] && lots[0].id, at: now }); } catch (_e) { /* analytics is best-effort */ }
   return { id: orderId };
+};
+
+// Feature 47: the lines of an order with the package facts the label preview needs.
+const loadLabelLines = async (env, orderId) => {
+  const { results } = await env.DB.prepare(
+    `SELECT COALESCE(l.title, oi.title) AS title, oi.variant_label, COALESCE(oi.quantity, 1) AS quantity,
+            l.package_weight_oz AS weight_oz, l.package_length_in AS length_in, l.package_width_in AS width_in, l.package_height_in AS height_in, l.package_preset
+     FROM order_items oi LEFT JOIN lots l ON l.id = oi.lot_id WHERE oi.order_id = ? ORDER BY oi.position`
+  ).bind(orderId).all();
+  return results || [];
 };
 
 const attachOrderItems = async (env, orders) => {
@@ -4186,7 +4198,7 @@ const handleRequest = async (request, env, ctx) => {
       return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
-      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm|pickup|cancel|cancel-request|cancel-decline|cancel-unpaid))?$/);
+      const m = path.match(/^\/api\/orders\/([^/]+)(?:\/(ship|deliver|confirm|pickup|cancel|cancel-request|cancel-decline|cancel-unpaid|label-preview))?$/);
       if (m) {
         try {
           const userId = await userIdFromRequest();
@@ -4201,6 +4213,17 @@ const handleRequest = async (request, env, ctx) => {
             if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
             const [one] = await attachShipment(env, await attachOrderItems(env, await attachReviews(env, now, [order], userId)));
             return json({ order: withRole(one, userId) });
+          }
+          if (action === "label-preview") {
+            if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+            if (!isSeller) return json({ error: "Only the seller can preview the label" }, 403);
+            if (order.shipping_type === "pickup") return json({ error: "This is a local pickup order, so there is nothing to ship." }, 409);
+            if (!order.checkout_completed_at || !order.ship_line1) return json({ error: "The buyer hasn't checked out with a shipping address yet." }, 409);
+            if (!["pending", "shipped", "delivered"].includes(order.status)) return json({ error: "The label preview is available while an order is paid and on its way." }, 409);
+            const lines = await loadLabelLines(env, order.id);
+            const sellerRow = await env.DB.prepare(`SELECT name, ${SHIP_FROM_SELECT} FROM users WHERE id = ?`).bind(userId).first();
+            const preview = buildLabelPreview({ order, lines, shipFrom: shipFromOf(sellerRow), sellerName: sellerRow && sellerRow.name });
+            return json({ preview });
           }
           if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
           if (action === "cancel-unpaid") {
@@ -4837,18 +4860,35 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
     {
-      const re = path.match(/^\/api\/reviews\/([^/]+)\/(reply|remove-reply)$/);
-      if (re && (request.method === "PUT" || request.method === "PATCH" || (re[2] === "remove-reply" && request.method === "POST"))) {
+      const re = path.match(/^\/api\/reviews\/([^/]+)\/(reply|remove-reply|restore-reply)$/);
+      if (re && (request.method === "PUT" || request.method === "PATCH" || ((re[2] === "remove-reply" || re[2] === "restore-reply") && request.method === "POST"))) {
         const userId = await userIdFromRequest();
         if (!userId) return json({ error: "Sign in" }, 401);
         const review = await env.DB.prepare("SELECT * FROM reviews WHERE id = ?").bind(decodeURIComponent(re[1])).first();
         if (!review) return json({ error: "Review not found" }, 404);
+        if (re[2] === "restore-reply") {
+          if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+          const back = await restoreReply(env, now, review);
+          if (!back) return json({ error: "This reply can't be restored" }, 409);
+          try { await writeAudit(env, now, { adminId: userId, action: "restore_review_reply", targetType: "review", targetId: review.id, note: null }); } catch (_e) { /* audit is best-effort */ }
+          return json({ ok: true, restored: true, id: review.id });
+        }
         if (re[2] === "remove-reply") {
           if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
           if (!review.reply) return json({ error: "There is no reply to remove" }, 409);
           const body = await request.json().catch(() => ({}));
-          await env.DB.prepare("UPDATE reviews SET reply = NULL, reply_removed_at = ?, reply_removed_by = ? WHERE id = ?").bind(now, userId, review.id).run();
+          const gone = await removeReply(env, now, review, userId, body && body.note);
+          if (!gone) return json({ error: "There is no reply to remove" }, 409);
           try { await writeAudit(env, now, { adminId: userId, action: "remove_review_reply", targetType: "review", targetId: review.id, note: body && body.note }); } catch (_e) { /* audit is best-effort */ }
+          try {
+            const why = cleanModNote(body && body.note, 300);
+            await notify(env, now, {
+              userId: review.reviewee_id, actorId: userId, type: "safety_warning",
+              title: "A reply you wrote was removed",
+              body: "A moderator removed your public reply to a review because it broke Lot-ly's community rules." + (why ? " Note from the moderator: " + why : "") + " Replies must stay about the order, with no contact details, links or insults.",
+              link: "/help/account-safety/reviews-follows-and-safety", entityType: "review", entityId: review.id, eventKey: `reply_removed:${review.id}:${now}`,
+            });
+          } catch (_e) { /* the removal stands even if the notice fails */ }
           return json({ ok: true, removed: true, id: review.id });
         }
         if (review.reviewee_id !== userId) return json({ error: "Only the seller can edit this reply" }, 403);
@@ -5228,6 +5268,15 @@ const handleRequest = async (request, env, ctx) => {
       const body = await request.json();
       const subjectType = body.subject_type || body.type || (body.lot_id ? "listing" : (body.user_id ? "user" : ""));
       const subjectId = body.subject_id || body.lot_id || body.user_id;
+      if (subjectType === "review_reply") {
+        const rid = String(body.subject_id || body.review_id || "");
+        const rev = rid ? await env.DB.prepare("SELECT id, reviewee_id, reply, reply_removed_at FROM reviews WHERE id = ?").bind(rid).first() : null;
+        const chk = checkReplyReport(rev, userId, body.reason);
+        if (!chk.ok) return json({ error: chk.error, code: chk.code }, chk.status);
+        const filed = await fileReplyReport(env, now, { reviewId: rid, reporterId: userId, reason: body.reason, note: body.note });
+        if (filed.duplicate) return json({ error: "You already reported this reply. A moderator will take a look.", code: "duplicate" }, 409);
+        return json({ report: { id: filed.id, subject_type: "review_reply", subject_id: rid, status: "open" } }, 201);
+      }
       if (subjectType !== "listing" && subjectType !== "user") return json({ error: "Report a listing or a user" }, 400);
       if (!subjectId) return json({ error: "What are you reporting?" }, 400);
       const reason = (body.reason || "").toLowerCase();
@@ -5354,12 +5403,29 @@ const handleRequest = async (request, env, ctx) => {
         return json({ flag: await enrichFlag(env, fresh), action });
       }
     }
+    if (path === "/api/admin/review-replies" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+      const filter = QUEUE_FILTERS.includes(url.searchParams.get("filter")) ? url.searchParams.get("filter") : "reported";
+      return json({ filter, replies: await listReplyQueue(env, filter, now) });
+    }
+    {
+      const km = path.match(/^\/api\/admin\/review-replies\/([^/]+)\/keep$/);
+      if (km && request.method === "POST") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
+        const n = await closeReplyReports(env, now, decodeURIComponent(km[1]), userId, "dismissed", "Reply kept");
+        return json({ ok: true, closed: n });
+      }
+    }
     if (path === "/api/admin/reports" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
       if (!(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
       const status = (url.searchParams.get("status") || "open").toLowerCase();
-      const sqlStatus = status === "all" ? "" : "WHERE r.status = ?";
+      const sqlStatus = status === "all" ? "WHERE r.subject_type != 'review_reply'" : "WHERE r.subject_type != 'review_reply' AND r.status = ?";
       const binds = status === "all" ? [] : [status];
       const { results } = await env.DB.prepare(`
         SELECT r.*, u.name AS reporter_name,
@@ -5551,7 +5617,7 @@ const handleRequest = async (request, env, ctx) => {
             OR EXISTS (SELECT 1 FROM reports r WHERE r.subject_type = 'user' AND r.subject_id = u.id AND r.status = 'open'))`;
       const [claimsRow, reportsRow, flagsRow, returnsRow, ticketsRow, stuckRow, flaggedRow, payRow] = await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS n FROM claims WHERE status = 'escalated'").first(),
-        env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'").first(),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'open' AND subject_type != 'review_reply'").first(),
         env.DB.prepare("SELECT COUNT(*) AS n FROM moderation_flags WHERE status = 'open'").first(),
         env.DB.prepare("SELECT COUNT(*) AS n FROM returns WHERE status = 'escalated'").first(),
         env.DB.prepare(`SELECT COUNT(*) AS n FROM support_tickets t JOIN users tu ON tu.id = t.user_id WHERE t.status IN ('open', 'awaiting_user', 'awaiting_staff') AND NOT ${excludedUserSql("tu", false)}`).first(),
@@ -5559,7 +5625,10 @@ const handleRequest = async (request, env, ctx) => {
         env.DB.prepare(`SELECT COUNT(*) AS n FROM (${flaggedUsersSql})`).first(),
         stripeConfigured(env) ? env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE admin_flag IS NOT NULL").first() : Promise.resolve(null),
       ]);
+      let replyReports = 0;
+      try { replyReports = await countReplyReports(env); } catch (_e) { /* column or table not there yet during a rollout */ }
       const out = {
+        reply_reports: replyReports,
         claims: (claimsRow && claimsRow.n) || 0, reports: (reportsRow && reportsRow.n) || 0, moderation: (flagsRow && flagsRow.n) || 0,
         returns: (returnsRow && returnsRow.n) || 0, tickets: (ticketsRow && ticketsRow.n) || 0,
         stuck_orders: (stuckRow && stuckRow.n) || 0, flagged_users: (flaggedRow && flaggedRow.n) || 0,

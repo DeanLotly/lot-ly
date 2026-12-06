@@ -145,6 +145,7 @@ const ATTENTION = [
   { key: 'claims', label: 'Escalated claims', view: 'claims', one: 'claim' },
   { key: 'returns', label: 'Escalated returns', view: 'claims', one: 'return' },
   { key: 'reports', label: 'Open reports', view: 'reports', one: 'report' },
+  { key: 'reply_reports', label: 'Reported seller replies', view: 'replies', one: 'reply' },
   { key: 'moderation', label: 'Moderation queue', view: 'reports', one: 'flag' },
   { key: 'tickets', label: 'Open support tickets', view: 'tickets', one: 'ticket' },
   { key: 'flagged_users', label: 'Flagged users', view: 'users', one: 'user' },

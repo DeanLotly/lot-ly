@@ -58,6 +58,8 @@ export async function purgeE2eData(env, { run = "", keepUserId = "" } = {}) {
   const run1 = (sql, binds) => env.DB.prepare(sql).bind(...binds).run();
   const steps = [
     [`DELETE FROM moderation_audit WHERE admin_id IN (${U}) OR flag_id IN (SELECT id FROM moderation_flags WHERE user_id IN (${U}) OR subject_id IN (${U}) OR subject_id IN (${L}))`, [...ub, ...ub, ...ub, ...ub]],
+    // Feature 47: reply removals and restores are audited against the review; clear those for test reviews.
+    [`DELETE FROM moderation_audit WHERE target_type = 'review' AND target_id IN (SELECT id FROM reviews WHERE reviewer_id IN (${U}) OR reviewee_id IN (${U}))`, [...ub, ...ub]],
     [`DELETE FROM moderation_flags WHERE user_id IN (${U}) OR subject_id IN (${U}) OR subject_id IN (${L}) OR subject_id IN (SELECT id FROM messages WHERE from_user IN (${U}) OR to_user IN (${U}))`, [...ub, ...ub, ...ub, ...ub, ...ub]],
     [`DELETE FROM support_replies WHERE ticket_id IN (${T}) OR author_id IN (${U})`, [...ub, ...ub]],
     [`DELETE FROM support_tickets WHERE user_id IN (${U})`, ub],

@@ -2,6 +2,7 @@
 // preset forms use to pre-fill the ship-from ZIP. Colours follow the Hearth Market pages around them.
 import { useEffect, useState } from 'react'
 import { apiFetch, apiJson, authHeaders } from './lib.jsx'
+import { ReportReply } from './ReplyQueue47.jsx'
 import { checkZipState } from '../../shared/zip-state.js'
 import { normalizeUsState } from '../../shared/address.js'
 
@@ -92,7 +93,7 @@ const fmtDay = (secs) => new Date(secs * 1000).toLocaleDateString(undefined, { m
  * The seller's public reply under a review. Everyone sees the reply; the seller of the review (`mine`) can post one and
  * edit it for 7 days; an admin can remove it. `onChanged` reloads the list.
  */
-export function ReplyBox({ review, mine, isAdmin, onChanged }) {
+export function ReplyBox({ review, mine, isAdmin, canReport, onChanged }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -137,6 +138,7 @@ export function ReplyBox({ review, mine, isAdmin, onChanged }) {
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
             {canEdit ? <button type="button" className="reply-edit" onClick={() => { setText(review.reply); setEditing(true); setErr('') }} style={{ ...btn, minHeight: 36 }}>Edit reply</button> : null}
             {canEdit ? <span style={{ fontSize: 11, color: '#5C4A3A' }}>You can edit until {fmtDay(review.reply_edit_until)}</span> : null}
+            {canReport && !mine ? <ReportReply review={review} /> : null}
             {isAdmin ? <button type="button" className="reply-remove" disabled={busy} onClick={removeReply} style={{ background: 'none', border: 'none', color: '#6b6b6b', fontSize: 12, cursor: 'pointer', padding: 0 }}>Remove reply</button> : null}
           </div>
         )}
