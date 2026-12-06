@@ -67,7 +67,7 @@ test('shop page: Sold tab lists past sales and is not a checkout path', { quick:
   const page = await t.page(buyer)
   await goto(page, t.base, '/shop/' + seller.username)
   await text(page, new RegExp(liveTitle))
-  await page.getByRole('button', { name: /Sold/ }).click()
+  await page.locator('.shop-tabs').getByRole('button', { name: /^Sold/ }).click()
   await page.waitForURL(/tab=sold/, { timeout: 20000 })
   await text(page, new RegExp(soldTitle))
   match(await page.locator('.shop-sold').innerText(), /Sold for \$32\.00/)
