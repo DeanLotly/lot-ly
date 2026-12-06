@@ -84,8 +84,8 @@ try {
   ok('search canonical includes /search', /\/search/.test(search.canonical))
 
   const help = await metaOf('/help')
-  await page.getByRole('heading', { name: 'How Lot-ly works' }).waitFor({ timeout: 10000 })
-  ok('help page renders How Lot-ly works', await page.getByRole('heading', { name: 'How Lot-ly works' }).count() > 0)
+  await page.getByRole('heading', { name: 'Help Center' }).waitFor({ timeout: 10000 })
+  ok('help page renders Help Center', await page.getByRole('heading', { name: 'Help Center' }).count() > 0)
   ok('help canonical', help.canonical.endsWith('/help'))
   ok('help description present', /buying|selling|bundles/i.test(help.description))
 
