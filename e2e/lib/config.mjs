@@ -41,4 +41,5 @@ export const NOISE = [
   /Failed to load resource: net::ERR_FAILED/i,
   /ERR_BLOCKED_BY_CLIENT/i,
   /requestfailed: net::ERR_ABORTED/i,                  // in-flight fetches cancelled by a navigation
+  ...(process.env.E2E_LOCAL_IMAGES ? [/img\.lot-ly\.com/i] : []),   // local runs: the dev API hands out production image URLs that a local origin can't load
 ]

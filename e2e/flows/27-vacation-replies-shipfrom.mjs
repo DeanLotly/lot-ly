@@ -116,18 +116,19 @@ test('seller replies: one per review, public, moderated, editable for 7 days, th
   // The seller replies in the UI on the shop's reviews tab.
   const sp = await t.page(seller)
   await goto(sp, t.base, `/shop/${seller.username}?tab=reviews`)
-  const card = sp.locator('div', { has: sp.getByText('Arrived fast, lovely lamp. E2E') }).last()
-  const box = sp.locator('.reply-editor').first()
+  // Both reviews can share a created_at second, so the list order is not fixed: always work inside the first review's own block.
+  const mine1 = () => sp.locator('div').filter({ hasText: 'Arrived fast, lovely lamp. E2E' }).filter({ has: sp.locator('.reply-editor, .review-reply') }).last()
+  const box = mine1().locator('.reply-editor')
   await box.waitFor({ state: 'visible', timeout: 25000 })
-  await sp.getByLabel('Reply to this review').first().fill('Text me at 503-555-0143')
-  await sp.getByRole('button', { name: 'Post reply' }).first().click()
-  await sp.locator('.reply-error').first().waitFor({ timeout: 10000 })
-  match(await sp.locator('.reply-error').first().innerText(), /public/)
-  await sp.getByLabel('Reply to this review').first().fill('Thank you so much, enjoy the lamp!')
-  await sp.getByRole('button', { name: 'Post reply' }).first().click()
+  await mine1().getByLabel('Reply to this review').fill('Text me at 503-555-0143')
+  await mine1().getByRole('button', { name: 'Post reply' }).click()
+  await mine1().locator('.reply-error').waitFor({ timeout: 10000 })
+  match(await mine1().locator('.reply-error').innerText(), /public/)
+  await mine1().getByLabel('Reply to this review').fill('Thank you so much, enjoy the lamp!')
+  await mine1().getByRole('button', { name: 'Post reply' }).click()
   // .reply-text only exists once the server has accepted the reply (hasText on .review-reply would also match the textarea being typed in).
-  await sp.locator('.review-reply .reply-text', { hasText: 'Thank you so much, enjoy the lamp!' }).first().waitFor({ timeout: 25000 })
-  if (sh) { await sp.locator('.review-reply').first().scrollIntoViewIfNeeded(); await sp.screenshot({ path: sh + `/review-reply-${t.project}.png` }) }
+  await mine1().locator('.review-reply .reply-text', { hasText: 'Thank you so much, enjoy the lamp!' }).waitFor({ timeout: 25000 })
+  if (sh) { await mine1().locator('.review-reply').scrollIntoViewIfNeeded(); await sp.screenshot({ path: sh + `/review-reply-${t.project}.png` }) }
   // One reply per review: the second review is still open for its own reply, the first is not.
   eq(await sp.getByRole('button', { name: 'Post reply' }).count(), 1, 'only the unanswered review offers a reply box')
   const again = await call(`/api/reviews/${rid}/reply`, { method: 'POST', token: seller.token, json: { reply: 'A second reply' } })
@@ -144,14 +145,14 @@ test('seller replies: one per review, public, moderated, editable for 7 days, th
 
   // Editing: inside the window it works and is marked edited, without a second notification.
   await sp.reload({ waitUntil: 'domcontentloaded' })
-  await sp.getByRole('button', { name: 'Edit reply' }).first().waitFor({ timeout: 25000 })
-  await sp.getByText(/You can edit until/).first().waitFor({ timeout: 5000 })
-  await sp.getByRole('button', { name: 'Edit reply' }).first().click()
-  await sp.getByLabel('Reply to this review').first().fill('Thanks again, and enjoy the lamp!')
-  await sp.getByRole('button', { name: 'Save changes' }).click()
+  await mine1().getByRole('button', { name: 'Edit reply' }).waitFor({ timeout: 25000 })
+  await mine1().getByText(/You can edit until/).waitFor({ timeout: 5000 })
+  await mine1().getByRole('button', { name: 'Edit reply' }).click()
+  await mine1().getByLabel('Reply to this review').fill('Thanks again, and enjoy the lamp!')
+  await mine1().getByRole('button', { name: 'Save changes' }).click()
   // Playwright's hasText also reads a textarea's value, so the "edited" mark is what proves the save finished (it needs the server's answer).
-  await sp.locator('.reply-edited').first().waitFor({ timeout: 25000 })
-  await sp.locator('.review-reply .reply-text', { hasText: 'Thanks again, and enjoy the lamp!' }).first().waitFor({ timeout: 10000 })
+  await mine1().locator('.reply-edited').waitFor({ timeout: 25000 })
+  await mine1().locator('.review-reply .reply-text', { hasText: 'Thanks again, and enjoy the lamp!' }).waitFor({ timeout: 10000 })
   eq((await call('/api/notifications?fresh=1&_=' + (++bust), { token: buyer.token })).data.notifications.filter((n) => n.type === 'review_reply').length, 1, 'edit is silent')
   const badEdit = await call(`/api/reviews/${rid}/reply`, { method: 'PUT', token: seller.token, json: { reply: 'email me at me@example.com' } })
   eq(badEdit.status, 400)

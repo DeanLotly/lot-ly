@@ -94,7 +94,7 @@ test('admin: top-nav link, action-first Overview with a Needs attention list, fo
   ok(rows > 0 || clear === 1, 'attention list or All clear')
   const att = await call('/api/admin/attention', { token: ADMIN_TOKEN })
   ok(att.ok, 'attention endpoint: ' + att.status)
-  const want = ['claims', 'returns', 'reports', 'moderation', 'tickets', 'flagged_users', 'stuck_orders', 'payments_flagged'].filter((k) => (att.data[k] || 0) > 0).length
+  const want = ['claims', 'returns', 'reports', 'moderation', 'tickets', 'flagged_users', 'stuck_orders', 'payments_flagged', 'reply_reports'].filter((k) => (att.data[k] || 0) > 0).length
   eq(rows > 0 ? await page.locator('.admin-attention-item').count() : 0, want, 'only queues with something in them are listed')
   if (rows > 0) {
     const key = await page.locator('.admin-attention-item').first().getAttribute('data-queue')
