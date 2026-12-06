@@ -2618,11 +2618,12 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
   return (
     <div style={{ marginBottom: 16 }}>
       <h1 className="sr-only">Seller dashboard</h1>
-      {(stats.to_ship > 0 || stats.pendingOffers > 0 || stats.claims_to_respond > 0) && (
+      {(stats.to_ship > 0 || stats.pendingOffers > 0 || stats.claims_to_respond > 0 || stats.unanswered_questions > 0) && (
         <div style={{ background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 12, padding: 12, marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Needs your attention</div>
           {stats.to_ship > 0 && <div onClick={() => onNav('sales')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>📦 {stats.to_ship} {stats.to_ship === 1 ? 'order' : 'orders'} to ship →</div>}
           {stats.claims_to_respond > 0 && <div onClick={() => onNav('claims')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>🛡 {stats.claims_to_respond} buyer {stats.claims_to_respond === 1 ? 'claim needs' : 'claims need'} your response →</div>}
+          {stats.unanswered_questions > 0 && <div style={{ fontSize: 13, marginBottom: 4 }}>❓ {stats.unanswered_questions} unanswered {stats.unanswered_questions === 1 ? 'question' : 'questions'} — open the listing to answer</div>}
           {stats.pendingOffers > 0 && <div onClick={() => onNav('offers')} style={{ fontSize: 13, cursor: 'pointer' }}>💬 {stats.pendingOffers} pending {stats.pendingOffers === 1 ? 'offer' : 'offers'} →</div>}
         </div>
       )}
@@ -2636,6 +2637,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
         <StatTile label="Revenue (net of fees)" value={money(stats.revenue)} sub="item price; buyer pays the fee" />
         <StatTile label="To ship" value={stats.to_ship || 0} sub={`${stats.in_transit || 0} in transit · ${stats.awaiting_confirmation || 0} awaiting confirmation`} onClick={() => onNav('sales')} />
         <StatTile label="Pending offers" value={stats.pendingOffers || 0} onClick={() => onNav('offers')} />
+        <StatTile label="Unanswered questions" value={stats.unanswered_questions || 0} />
         <StatTile label="Active listings" value={stats.active || 0} />
         <StatTile label="Sold listings" value={stats.sold_listings || 0} sub={stats.ended ? `${stats.ended} ended unsold` : undefined} />
         <StatTile label="Listing views" value={(stats.views_total || 0).toLocaleString()} />

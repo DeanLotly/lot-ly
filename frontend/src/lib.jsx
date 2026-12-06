@@ -18,6 +18,7 @@ import { HeartIcon } from './Heart50.jsx'
 import { OfferModal } from './OfferModal50.jsx'
 import { acceptsOffers } from '../../shared/offers.js'
 import { salePriceCents, saleTagLabel } from '../../shared/shop-sale.js'
+import ListingQuestions from './ListingQuestions.jsx'
 import { matchingSavedSearch } from '../../shared/saved-search.js'
 import { IMG_ORIGIN as VARIANT_ORIGIN, CARD_SIZES, RAIL_SIZES, HERO_SIZES, THUMB_SIZES, firstImageKey, isStoredKey, srcSetFor, widthsFor } from '../../shared/image-src.js'
 
@@ -2019,11 +2020,13 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       {actions}
     </div>
   )
+  const questionsBlock = lot && lot.id ? <ListingQuestions lot={lot} user={user} onNeedAuth={onNeedAuth} onReport={onReport} /> : null
   const infoColumn = desktop ? (
     <div style={{ flex: '1 1 46%', minWidth: 0, padding: '4px 4px 24px 8px' }}>
       {buyBox}
       {descriptionBlock}
       {detailsBlock}
+      {questionsBlock}
       {historyBlock}
       {sellerCard}
     </div>
@@ -2032,6 +2035,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       {buyBox}
       {descriptionBlock}
       {detailsBlock}
+      {questionsBlock}
       {historyBlock}
       {sellerCard}
     </div>
@@ -2135,6 +2139,7 @@ export function ReportModal({ target, onClose, onDone }) {
     setBusy(true); setError('')
     const body = { reason, note, subject_type: target.type }
     if (target.type === 'listing') body.lot_id = target.lot.id
+    else if (target.type === 'listing_question') body.subject_id = target.subject_id || (target.question && target.question.id)
     else body.user_id = (target.user && target.user.id) || target.user_id
     const res = await apiFetch('/api/reports', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
     const d = await res.json()
@@ -2142,11 +2147,14 @@ export function ReportModal({ target, onClose, onDone }) {
     if (d.error) { setError(d.error); return }
     onDone(d)
   }
-  const label = target.type === 'listing' ? (target.lot && target.lot.title) : (target.user && (target.user.name || 'this user'))
+  const label = target.type === 'listing' ? (target.lot && target.lot.title)
+    : target.type === 'listing_question' ? ((target.question && target.question.question) || 'this question')
+    : (target.user && (target.user.name || 'this user'))
+  const kind = target.type === 'listing' ? 'listing' : target.type === 'listing_question' ? 'question' : 'user'
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={onClose}>
       <div style={{ background: '#fff', borderRadius: 20, maxWidth: 400, width: '100%', padding: 24 }} onClick={e => e.stopPropagation()}>
-        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Report {target.type === 'listing' ? 'listing' : 'user'}</div>
+        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Report {kind}</div>
         <div style={{ fontSize: 13, color: '#666', marginBottom: 12 }}>{label}</div>
         <select value={reason} onChange={e => setReason(e.target.value)} style={{ width: '100%', padding: '10px 12px', border: '1px solid #e5e5e5', borderRadius: 10, fontSize: 14, marginBottom: 8 }}>
           {REPORT_REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -2208,6 +2216,8 @@ export const NOTIF_PREF_LABELS = {
   followed_seller_listing: 'New listings from shops you follow',
   seller_back: 'Shops you follow coming back from time away',
   review_reply: 'Seller replies to your reviews',
+  question_asked: 'Questions on your listings',
+  question_answered: 'Answers to your questions',
   price_drop: 'Price drops',
   late_shipment: 'Late shipment reminders',
   order_picked_up: 'Pickup updates',
