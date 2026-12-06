@@ -1623,6 +1623,13 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
           {item.closed_reason === 'reserve_not_met' ? 'Reserve not met' : (item.reserve_met ? 'Reserve met' : 'Reserve not met')}
         </div>
       )}
+      {!lot.seller_is_demo && (
+        <div className="item-delivery" style={{ fontSize: 13, color: '#2A1C12', margin: '0 0 8px', display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
+          {ship.type === 'pickup'
+            ? <><b>🏠 Local pickup</b><span style={{ color: '#5C4A3A' }}>{ship.city ? 'in ' + ship.city : ''} · no shipping address needed</span></>
+            : <><b>📦 Shipped to you</b><span style={{ color: '#5C4A3A' }}>· {ship.cents ? money(ship.cents) + ' shipping' : 'free shipping'}</span></>}
+        </div>
+      )}
       {protectionBox}
       {canRelist && (
         <button disabled={relisting} onClick={async () => { setRelisting(true); await onRelist(lot); setRelisting(false) }} style={{ width: '100%', padding: '14px 16px', marginBottom: 12, background: '#111', color: '#fff', border: 'none', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>{relisting ? 'Relisting…' : 'Relist this item'}</button>

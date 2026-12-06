@@ -1,3 +1,4 @@
+import { DeliveryChoice, HowThisWorks, FEE_LINE } from './CheckoutExplain49.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { CLAIM_HELP } from '../../shared/help.js'
 import { AdminTickets } from './SupportInbox.jsx'
@@ -1533,7 +1534,8 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
                 <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>{quote.lot && quote.lot.seller_name ? ('Sold by ' + quote.lot.seller_name) : ''}</div>
               </>
             )}
-            <div style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
+            <DeliveryChoice pickup={quote.shipping_type === 'pickup'} city={quote.lot && quote.lot.pickup_city} shippingLabel={quote.shipping_label} shippingCents={quote.shipping} bundle={!!(quote.items && quote.items.length)} />
+            <div className="checkout-summary" style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
               {quote.items && quote.items.length ? (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Items ({quote.item_count})</span><span>{money(quote.subtotal)}</span></div>
@@ -1543,20 +1545,16 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Item</span><span>{money(quote.item_price)}</span></div>
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee</span><span>{money(quote.fee)}</span></div>
+              <div className="fee-line" style={{ fontSize: 12, color: '#5C4A3A', margin: '0 0 4px' }}>{FEE_LINE}</div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{quote.items ? 'Combined shipping' : 'Shipping'}{quote.shipping_type === 'pickup' ? ' (pickup)' : ''}</span><span>{quote.shipping ? money(quote.shipping) : 'Free'}</span></div>
-              {quote.shipping_label ? <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{quote.shipping_label}</div> : null}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>Total</span><span>{money(quote.total)}</span></div>
+              {quote.shipping_label && !/^free shipping$/i.test(quote.shipping_label) ? <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 2 }}>{quote.shipping_label}</div> : null}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>You pay</span><span>{money(quote.total)}</span></div>
               {quote.payment_method === 'card'
                 ? <div style={{ fontSize: 11, color: '#666', marginTop: 8 }}>You'll pay by card on Stripe's secure page. Lot-ly never sees your card number. The item is held for you for about 30 minutes while you pay.</div>
                 : <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>Card payments are coming soon. For now this places your order without charging real money.</div>}
+              <HowThisWorks pickup={quote.shipping_type === 'pickup'} />
             </div>
-            {quote.shipping_type === 'pickup' ? (
-              <div style={{ marginBottom: 8, padding: 12, background: '#f6f4f1', borderRadius: 10, fontSize: 13 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Local pickup</div>
-                <div>{(quote.lot && quote.lot.pickup_city) ? ('Pick up in ' + quote.lot.pickup_city) : (quote.shipping_label || 'Arrange pickup with the seller.')}</div>
-                <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>No shipping address is needed.</div>
-              </div>
-            ) : (
+            {quote.shipping_type === 'pickup' ? null : (
               <>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Shipping address</div>
             {(quote.addresses || []).length > 0 && (
@@ -2252,9 +2250,9 @@ export function SavedSearchesPage({ searches, onOpen, onDelete, onRename, onUpda
   const [renaming, setRenaming] = useState(null)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState('')
+  const [optim, setOptim] = useState({})
   if (!searches) return <div className="saved-searches-page"><div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div><div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div></div>
   // Show the new state at once; the server answer replaces it (or, on an error, the old state comes back).
-  const [optim, setOptim] = useState({})
   const change = async (id, patch) => {
     setBusy(id); setOptim(o => ({ ...o, [id]: { ...(o[id] || {}), ...patch, ...(patch.alerts === false ? { email_digest: false } : {}) } }))
     try { await onUpdate(id, patch) } finally { setBusy(''); setOptim(o => { const { [id]: _drop, ...rest } = o; return rest }) }
@@ -2275,7 +2273,9 @@ export function SavedSearchesPage({ searches, onOpen, onDelete, onRename, onUpda
           ) : (
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
               <div onClick={() => onOpen(s)} style={{ cursor: 'pointer', flex: 1 }}>
-                <div style={{ fontSize: 14, fontWeight: 600 }}>{s.name}</div>
+                <div style={{ fontSize: 14, fontWeight: 600, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{s.name}
+                  {s.alerts && s.new_matches > 0 ? <span className="ss-new" aria-label={(s.new_matches >= 99 ? '99 or more' : s.new_matches) + ' new ' + (s.new_matches === 1 ? 'match' : 'matches')} style={{ background: '#9E3B12', color: '#fff', borderRadius: 999, padding: '2px 9px', fontSize: 12, fontWeight: 700 }}>{s.new_matches >= 99 ? '99+' : s.new_matches} new</span> : null}
+                </div>
                 <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>{defaultSearchName(s.filters)}</div>
               </div>
               <button onClick={() => { setRenaming(s.id); setName(s.name) }} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 6, padding: '4px 8px', fontSize: 12, cursor: 'pointer' }}>Rename</button>

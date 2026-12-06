@@ -1,3 +1,4 @@
+import { SalesTabs } from './SalesTabs49.jsx'
 import { rulesOf } from '../../shared/combined-shipping.js'
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { InstallHint, registerServiceWorker, reloadWithWaitingWorker } from './pwa.jsx'
@@ -1542,9 +1543,13 @@ export default function App() {
               {mine.length === 0 && (
                 <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>{selling ? 'No sales yet. When something sells it shows up here, ready to ship.' : 'No purchases yet'}</div>
               )}
-              {mine.map(o => (
-                <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
-              ))}
+              {selling && mine.length > 0
+                ? <SalesTabs orders={mine} onChanged={loadOrders} renderCard={o => (
+                    <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
+                  )} />
+                : mine.map(o => (
+                    <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
+                  ))}
               {otherCount > 0 && (
                 <button type="button" className="orders-switch" onClick={() => go(selling ? '/account/orders' : '/account/sales')} style={{ background: 'none', border: 'none', color: '#9E3B12', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '8px 0', textDecoration: 'underline' }}>
                   {selling ? 'Looking for things you bought? Go to Purchases' : 'Selling something? Go to Sales'}
@@ -1622,7 +1627,14 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'searches' && (
           <SavedSearchesPage
             searches={savedSearches}
-            onOpen={(s) => applyFilters({ ...DEFAULT_FILTERS, ...(s.filters || {}) })}
+            onOpen={(s) => {
+              applyFilters({ ...DEFAULT_FILTERS, ...(s.filters || {}) })
+              // Opening a search starts its "new matches" count again from zero.
+              if (s.new_matches > 0) {
+                setSavedSearches(prev => prev.map(x => x.id === s.id ? { ...x, new_matches: 0 } : x))
+                apiFetch('/api/saved-searches/' + encodeURIComponent(s.id), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ seen: true }) }).catch(() => {})
+              }
+            }}
             onDelete={async (id) => {
               const d = await (await apiFetch('/api/saved-searches/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() })).json()
               if (d.error) { setToast(d.error); setTimeout(() => setToast(''), 2500); return }
