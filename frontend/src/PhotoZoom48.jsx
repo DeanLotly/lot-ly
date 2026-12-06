@@ -12,6 +12,11 @@ const DOUBLE_TAP_MS = 320
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
+// Feature 49: on a phone the first viewer open explains the gestures once. It never moves anything (it floats over the
+// photo), fades on its own, and goes at the first touch. After it has been shown the browser remembers, so it never returns.
+const HINT_KEY = 'lotly-photo-hint-v1'
+const hintSeen = () => { try { return !!window.localStorage.getItem(HINT_KEY) } catch { return false } }
+
 export default function PhotoZoom48({ imageKeys, index, onIndex, onClose, title, wide }) {
   const list = lotImageList(imageKeys)
   const n = list.length
@@ -21,6 +26,13 @@ export default function PhotoZoom48({ imageKeys, index, onIndex, onClose, title,
   const viewRef = useRef(view)
   const [drag, setDrag] = useState(0)                  // horizontal follow while swiping at normal size
   const [loaded, setLoaded] = useState(false)
+  const [hint, setHint] = useState(() => !wide && !hintSeen())
+  useEffect(() => {
+    if (!hint) return undefined
+    try { window.localStorage.setItem(HINT_KEY, '1') } catch { /* private mode: it may show again, which is harmless */ }
+    const t = setTimeout(() => setHint(false), 5000)
+    return () => clearTimeout(t)
+  }, [hint])
   const pts = useRef(new Map())
   const gesture = useRef(null)
   const lastTap = useRef({ t: 0, x: 0, y: 0 })
@@ -112,6 +124,7 @@ export default function PhotoZoom48({ imageKeys, index, onIndex, onClose, title,
   }
   const onDown = (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (hint) setHint(false)
     try { stage.current.setPointerCapture(e.pointerId) } catch { /* a synthetic pointer has nothing to capture */ }
     pts.current.set(e.pointerId, { ...local(e), cx: e.clientX, cy: e.clientY })
     const v = viewRef.current
@@ -184,6 +197,12 @@ export default function PhotoZoom48({ imageKeys, index, onIndex, onClose, title,
         <img key={index} src={src} alt={`${title || 'Item'}, photo ${index + 1} of ${n}`} draggable={false} onLoad={() => setLoaded(true)}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', display: 'block', transformOrigin: 'center center', opacity: loaded ? 1 : 0.2, transition: gesture.current ? 'none' : 'transform 180ms ease-out, opacity 120ms',
             transform: `translate3d(${view.x + (view.s === 1 ? drag : 0)}px, ${view.y}px, 0) scale(${view.s})`, willChange: 'transform' }} />
+        {hint && !zoomed && (
+          <div className="photo-pinch-hint" role="status" aria-live="polite" style={{ position: 'absolute', left: '50%', bottom: 18, transform: 'translateX(-50%)', maxWidth: 'calc(100% - 32px)', pointerEvents: 'none', background: 'rgba(255,255,255,0.94)', color: '#2A1C12', borderRadius: 999, padding: '10px 16px', fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.35)', textAlign: 'center' }}>
+            <span aria-hidden="true" style={{ fontSize: 18 }}>🤏</span>
+            <span>Pinch to zoom{n > 1 ? ', swipe for the next photo' : ''}</span>
+          </div>
+        )}
         {n > 1 && wide && !zoomed && (
           <>
             <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => go(-1)} aria-label="Previous photo" style={{ ...btn, position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', width: 48, height: 48 }}>‹</button>
