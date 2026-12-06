@@ -1,8 +1,9 @@
 // Feature 60: the multi-seller cart.
+// Feature 62: Save for later, and a quantity stepper for listings with stock above 1.
 //  - useCart(): the shopper's cart. Signed in, it lives on the server (up to 50 items). Signed out, it lives in this browser
 //    (localStorage) and is merged into the saved cart when they sign in.
 //  - CartIcon: the bag in the header with a count.
-//  - CartPage: items grouped by seller, each with its own subtotal and shipping, then one grand total.
+//  - CartPage: items grouped by seller, each with its own subtotal and shipping, then one grand total. Saved for later sits below.
 //  - CartCheckoutSummary: what the checkout panel shows for a cart (one order per seller).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { HeaderIcon } from './HeaderNav50.jsx'
@@ -26,7 +27,7 @@ const writeLocal = (items) => {
 const slim = (lot, variantId) => ({
   lot_id: lot.id, variant_id: variantId || null, title: lot.title, image_keys: lot.image_keys,
   price: lot.on_sale && lot.sale_price != null ? lot.sale_price : lot.current_bid,
-  seller_id: lot.seller_id, seller_name: lot.seller_name || 'Seller',
+  seller_id: lot.seller_id, seller_name: lot.seller_name || 'Seller', qty: 1,
 })
 
 export const bagIcon = (
@@ -39,6 +40,8 @@ export function CartIcon({ count, active, onGo }) {
   return <HeaderIcon label="Cart" countWord={count === 1 ? 'item' : 'items'} className="hdr-cart" count={count} active={active} onClick={onGo}>{bagIcon}</HeaderIcon>
 }
 
+const unitCount = (items) => (items || []).reduce((n, i) => n + Math.max(1, Number(i.qty) || 1), 0)
+
 /** The cart state for the whole app. `user` is the signed-in user (or null). */
 export function useCart({ user, onToast }) {
   const [items, setItems] = useState(() => (getToken() ? [] : readLocal()))
@@ -47,6 +50,7 @@ export function useCart({ user, onToast }) {
   const toast = useRef(onToast)
   toast.current = onToast
   const bump = () => setRev((r) => r + 1)
+  const apply = (d) => { if (d && d.items) setItems(d.items); bump() }
 
   // Signed in: merge a browser cart (once), then read the saved one. Signed out: show the browser cart.
   useEffect(() => {
@@ -88,7 +92,7 @@ export function useCart({ user, onToast }) {
       const r = await apiFetch('/api/cart/items', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: lot.id, variant_id: opts.variantId || undefined }) })
       const d = await r.json()
       if (!r.ok || d.error) return { error: d.error || 'Could not add to your cart' }
-      setItems(d.items || []); bump()
+      apply(d)
       return { ok: true }
     } catch { return { error: 'Could not add to your cart. Check your connection and try again.' } }
   }
@@ -103,10 +107,42 @@ export function useCart({ user, onToast }) {
     try {
       const r = await apiFetch('/api/cart/items/' + encodeURIComponent(lotId), { method: 'DELETE', headers: authHeaders() })
       const d = await r.json()
-      if (d.items) setItems(d.items)
-      bump()
+      apply(d)
       return { ok: true }
     } catch { bump(); return { error: 'Could not remove that item' } }
+  }
+
+  const save = async (lotId) => {
+    if (!getToken()) return { needAuth: true }
+    try {
+      const r = await apiFetch('/api/cart/items/' + encodeURIComponent(lotId) + '/save', { method: 'POST', headers: authHeaders() })
+      const d = await r.json()
+      if (!r.ok || d.error) return { error: d.error || 'Could not save that item for later' }
+      apply(d)
+      return { ok: true }
+    } catch { return { error: 'Could not save that item for later' } }
+  }
+
+  const unsave = async (lotId) => {
+    if (!getToken()) return { needAuth: true }
+    try {
+      const r = await apiFetch('/api/cart/items/' + encodeURIComponent(lotId) + '/unsave', { method: 'POST', headers: authHeaders() })
+      const d = await r.json()
+      if (!r.ok || d.error) return { error: d.error || 'Could not move that item to your cart' }
+      apply(d)
+      return { ok: true }
+    } catch { return { error: 'Could not move that item to your cart' } }
+  }
+
+  const setQty = async (lotId, qty) => {
+    if (!getToken()) return { error: 'Sign in to change the quantity' }
+    try {
+      const r = await apiFetch('/api/cart/items/' + encodeURIComponent(lotId) + '/qty', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ qty }) })
+      const d = await r.json()
+      if (!r.ok || d.error) return { error: d.error || 'Could not update the quantity' }
+      apply(d)
+      return { ok: true }
+    } catch { return { error: 'Could not update the quantity' } }
   }
 
   /** Re-read the saved cart (after checkout, or when the cart page dropped sold items). */
@@ -119,21 +155,43 @@ export function useCart({ user, onToast }) {
     bump()
   }
 
-  return { items, count: items.length, rev, has, add, remove, reload }
+  return { items, count: unitCount(items), rev, has, add, remove, save, unsave, setQty, reload }
 }
 
 const row = { display: 'flex', justifyContent: 'space-between', gap: 12 }
 
-function Line({ it, onOpen, onRemove, busy }) {
+function QtyStepper({ qty, max, disabled, onChange, title }) {
+  if (!max || max <= 1) return null
+  const n = Math.max(1, Number(qty) || 1)
+  return (
+    <div className="cart-qty" role="group" aria-label={'Quantity for ' + (title || 'item')}>
+      <button type="button" disabled={disabled || n <= 1} onClick={() => onChange(n - 1)} aria-label={'Lower quantity of ' + (title || 'item')}>−</button>
+      <span className="cart-qty-n" aria-live="polite">{n}</span>
+      <button type="button" disabled={disabled || n >= max} onClick={() => onChange(n + 1)} aria-label={'Raise quantity of ' + (title || 'item')}>+</button>
+    </div>
+  )
+}
+
+function Line({ it, onOpen, onRemove, onSave, onUnsave, onQty, onNeedAuth, busy, saved }) {
+  const id = it.id || it.lot_id
+  const qty = Math.max(1, Number(it.qty) || 1)
+  const unit = it.unit_price != null ? it.unit_price : (qty > 1 && it.price != null ? Math.round(it.price / qty) : it.price)
   return (
     <div className="cart-line">
-      <button type="button" className="cart-thumb" onClick={() => onOpen && onOpen(it.id || it.lot_id)} aria-label={'Open ' + (it.title || 'item')}>
+      <button type="button" className="cart-thumb" onClick={() => onOpen && onOpen(id)} aria-label={'Open ' + (it.title || 'item')}>
         <img src={lotThumb(it.image_keys)} alt="" width="64" height="64" loading="lazy" decoding="async" />
       </button>
       <div className="cart-line-main">
-        <button type="button" className="cart-line-title" onClick={() => onOpen && onOpen(it.id || it.lot_id)}>{it.title}</button>
+        <button type="button" className="cart-line-title" onClick={() => onOpen && onOpen(id)}>{it.title}</button>
         {it.variant_label ? <div className="cart-line-sub">{it.variant_label}</div> : null}
-        {onRemove ? <button type="button" className="cart-remove" disabled={busy} onClick={() => onRemove(it.id || it.lot_id)} aria-label={'Remove ' + (it.title || 'item') + ' from your cart'}>Remove</button> : null}
+        {qty > 1 && unit != null ? <div className="cart-line-sub">{money(unit)} each</div> : null}
+        <div className="cart-line-actions">
+          {onQty ? <QtyStepper qty={qty} max={it.max_qty} disabled={busy} onChange={(n) => onQty(id, n)} title={it.title} /> : null}
+          {saved && onUnsave ? <button type="button" className="cart-remove" disabled={busy} onClick={() => onUnsave(id)}>Move to cart</button> : null}
+          {!saved && onSave ? <button type="button" className="cart-remove" disabled={busy} onClick={() => onSave(id)}>Save for later</button> : null}
+          {!saved && !onSave && onNeedAuth ? <button type="button" className="cart-remove" disabled={busy} onClick={onNeedAuth}>Save for later</button> : null}
+          {onRemove ? <button type="button" className="cart-remove" disabled={busy} onClick={() => onRemove(id)} aria-label={'Remove ' + (it.title || 'item') + (saved ? ' from Saved for later' : ' from your cart')}>Remove</button> : null}
+        </div>
       </div>
       <div className="cart-line-price">{it.price != null ? money(it.price) : ''}</div>
     </div>
@@ -141,7 +199,7 @@ function Line({ it, onOpen, onRemove, busy }) {
 }
 
 /** One seller's block on the cart page. */
-function SellerGroup({ g, onOpen, onRemove, onSeller, busy }) {
+function SellerGroup({ g, onOpen, onRemove, onSave, onQty, onSeller, busy }) {
   const nudge = !g.error ? cartBundleNudge(g.tiers, g.item_count, g.seller_name) : null
   return (
     <section className="cart-group" aria-label={'Items from ' + g.seller_name} data-seller={g.seller_id}>
@@ -151,7 +209,7 @@ function SellerGroup({ g, onOpen, onRemove, onSeller, busy }) {
         <span className="cart-group-count">{g.item_count} {g.item_count === 1 ? 'item' : 'items'}</span>
       </div>
       {g.error ? <div role="alert" className="cart-group-error">{g.error} You can remove these items, or come back to this order later.</div> : null}
-      <div>{g.items.map((it) => <Line key={it.id} it={it} onOpen={onOpen} onRemove={onRemove} busy={busy} />)}</div>
+      <div>{g.items.map((it) => <Line key={it.id} it={it} onOpen={onOpen} onRemove={onRemove} onSave={onSave} onQty={onQty} busy={busy} />)}</div>
       {!g.error ? (
         <div className="cart-group-sum">
           <div style={row}><span>Subtotal</span><span>{money(g.subtotal)}</span></div>
@@ -187,8 +245,20 @@ export function RemovedNotes({ removed }) {
   if (!removed || !removed.length) return null
   return (
     <div className="cart-removed" role="status" aria-live="polite">
-      {removed.map((r) => <div key={r.lot_id}>{r.note}</div>)}
+      {removed.map((r) => <div key={r.lot_id + (r.note || '')}>{r.note}</div>)}
     </div>
+  )
+}
+
+function SavedSection({ items, onOpen, onRemove, onUnsave, busy }) {
+  if (!items || !items.length) return null
+  return (
+    <section className="cart-saved" aria-label="Saved for later">
+      <h2 className="cart-saved-title">Saved for later <span className="cart-title-count">{items.length} {items.length === 1 ? 'item' : 'items'}</span></h2>
+      <div className="cart-group">
+        {items.map((it) => <Line key={it.lot_id || it.id} it={it} onOpen={onOpen} onRemove={onRemove} onUnsave={onUnsave} busy={busy} saved />)}
+      </div>
+    </section>
   )
 }
 
@@ -207,7 +277,7 @@ export function CartPage({ user, cart, onOpenLot, onSeller, onCheckout, onNeedAu
       if (d.error) { setError(d.error); return }
       setError('')
       setData(d)
-      if (d.removed && d.removed.length) { setNotes((n) => [...n, ...d.removed.filter((x) => !n.some((y) => y.lot_id === x.lot_id))]); cart.reload() }
+      if (d.removed && d.removed.length) { setNotes((n) => [...n, ...d.removed.filter((x) => !n.some((y) => y.lot_id === x.lot_id && y.note === x.note))]); cart.reload() }
     } catch { setError('Could not load your cart. Please try again.') }
     setLoading(false)
   }, [userId])
@@ -225,8 +295,26 @@ export function CartPage({ user, cart, onOpenLot, onSeller, onCheckout, onNeedAu
     await cart.remove(lotId)
     setBusy(false)
   }
+  const save = async (lotId) => {
+    setBusy(true)
+    const r = await cart.save(lotId)
+    if (r && r.error) setError(r.error)
+    setBusy(false)
+  }
+  const unsave = async (lotId) => {
+    setBusy(true)
+    const r = await cart.unsave(lotId)
+    if (r && r.error) setError(r.error)
+    setBusy(false)
+  }
+  const setQty = async (lotId, qty) => {
+    setBusy(true)
+    const r = await cart.setQty(lotId, qty)
+    if (r && r.error) setError(r.error)
+    setBusy(false)
+  }
 
-  // ---- Signed out: show what is in this browser, grouped by seller. Sign in to see shipping and check out.
+  // ---- Signed out: show what is in this browser, grouped by seller. Sign in to see shipping, totals, and Save for later.
   if (!user) {
     const bySeller = []
     for (const it of cart.items) {
@@ -245,7 +333,7 @@ export function CartPage({ user, cart, onOpenLot, onSeller, onCheckout, onNeedAu
             {bySeller.map((g) => (
               <section key={g.seller_id} className="cart-group" aria-label={'Items from ' + g.seller_name} data-seller={g.seller_id}>
                 <div className="cart-group-head"><span className="cart-group-label">From</span><span className="cart-seller">{g.seller_name}</span><span className="cart-group-count">{g.items.length} {g.items.length === 1 ? 'item' : 'items'}</span></div>
-                <div>{g.items.map((it) => <Line key={it.id} it={it} onOpen={onOpenLot} onRemove={remove} busy={busy} />)}</div>
+                <div>{g.items.map((it) => <Line key={it.id} it={it} onOpen={onOpenLot} onRemove={remove} onNeedAuth={onNeedAuth} busy={busy} />)}</div>
                 <div className="cart-group-sum">
                   <div style={row}><span>Subtotal</span><span>{money(g.items.reduce((n, i) => n + (i.price || 0), 0))}</span></div>
                   <div className="cart-sub-note">Shipping is worked out when you sign in.</div>
@@ -266,7 +354,8 @@ export function CartPage({ user, cart, onOpenLot, onSeller, onCheckout, onNeedAu
 
   if (loading && !data) return <div className="cart-page"><h1 className="cart-title">Your cart</h1><div className="cart-loading" style={{ minHeight: 220 }} role="status">Loading your cart…</div></div>
   const groups = (data && data.groups) || []
-  if (!groups.length) {
+  const saved = (data && data.saved) || []
+  if (!groups.length && !saved.length) {
     return (
       <div className="cart-page">
         <h1 className="cart-title">Your cart</h1>
@@ -276,21 +365,26 @@ export function CartPage({ user, cart, onOpenLot, onSeller, onCheckout, onNeedAu
       </div>
     )
   }
-  const totals = data.totals
+  const totals = data.totals || { order_count: 0, item_count: 0, total: 0 }
   const ready = totals.order_count > 0
   return (
     <div className="cart-page">
-      <h1 className="cart-title">Your cart <span className="cart-title-count">{data.count} {data.count === 1 ? 'item' : 'items'}</span></h1>
+      <h1 className="cart-title">Your cart {groups.length ? <span className="cart-title-count">{data.count} {data.count === 1 ? 'item' : 'items'}</span> : null}</h1>
       <RemovedNotes removed={notes} />
       {error ? <div role="alert" className="cart-error">{error}</div> : null}
       <div className="cart-layout">
         <div className="cart-groups">
-          {groups.map((g) => <SellerGroup key={g.seller_id} g={g} onOpen={onOpenLot} onRemove={remove} onSeller={onSeller} busy={busy} />)}
+          {groups.length ? groups.map((g) => <SellerGroup key={g.seller_id} g={g} onOpen={onOpenLot} onRemove={remove} onSave={save} onQty={setQty} onSeller={onSeller} busy={busy} />) : <p className="cart-saved-empty-note">Your cart is empty. Items you saved for later are below.</p>}
+          <SavedSection items={saved} onOpen={onOpenLot} onRemove={remove} onUnsave={unsave} busy={busy} />
         </div>
         <aside className="cart-side">
-          {ready ? <CartTotals totals={totals} /> : <div className="cart-totals"><div className="cart-sub-note">None of these can be checked out right now.</div></div>}
-          <button type="button" className="cart-checkout" disabled={!ready || busy} onClick={() => onCheckout(totals)}>{ready ? `Check out · ${money(totals.total)}` : 'Check out'}</button>
-          {groups.some((g) => g.error) && ready ? <div className="cart-sub-note" style={{ marginTop: 8 }}>Orders with a problem are left out. They stay in your cart.</div> : null}
+          {groups.length ? (
+            <>
+              {ready ? <CartTotals totals={totals} /> : <div className="cart-totals"><div className="cart-sub-note">None of these can be checked out right now.</div></div>}
+              <button type="button" className="cart-checkout" disabled={!ready || busy} onClick={() => onCheckout(totals)}>{ready ? `Check out · ${money(totals.total)}` : 'Check out'}</button>
+              {groups.some((g) => g.error) && ready ? <div className="cart-sub-note" style={{ marginTop: 8 }}>Orders with a problem are left out. They stay in your cart.</div> : null}
+            </>
+          ) : null}
         </aside>
       </div>
     </div>
@@ -310,7 +404,7 @@ export function CartCheckoutSummary({ quote }) {
           {g.items.map((it) => (
             <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }}>
               <img src={lotThumb(it.image_keys)} alt="" width="36" height="36" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', background: '#f0ebe6' }} loading="lazy" decoding="async" />
-              <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}{it.variant_label ? <span style={{ color: '#5C4A3A' }}> · {it.variant_label}</span> : null}</div>
+              <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}{it.variant_label ? <span style={{ color: '#5C4A3A' }}> · {it.variant_label}</span> : null}{it.qty > 1 ? <span style={{ color: '#5C4A3A' }}> · × {it.qty}</span> : null}</div>
               <div style={{ fontSize: 13 }}>{money(it.price)}</div>
             </div>
           ))}

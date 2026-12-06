@@ -1597,6 +1597,18 @@ body.item-overlay-open .site-footer {
 [data-theme="hearth"] .cart-co-sum { border-top: 1px solid #F0E3D2; margin-top: 4px; padding-top: 6px; font-size: 13px; display: grid; gap: 2px; }
 [data-theme="hearth"] .btn-add-cart:hover { background: #F3E9DA; }
 
+[data-theme="hearth"] .cart-line-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 2px; }
+[data-theme="hearth"] .cart-line-actions .cart-remove { padding: 8px 0; min-height: 44px; }
+[data-theme="hearth"] .cart-qty { display: inline-flex; align-items: center; border: 1px solid #E0CDB6; border-radius: 10px; overflow: hidden; background: #FFFDF9; }
+[data-theme="hearth"] .cart-qty button { width: 44px; height: 44px; border: none; background: none; font: inherit; font-size: 20px; line-height: 1; color: var(--ink, #22180F); cursor: pointer; }
+[data-theme="hearth"] .cart-qty button:disabled { opacity: 0.35; cursor: not-allowed; }
+[data-theme="hearth"] .cart-qty .cart-qty-n { min-width: 28px; text-align: center; font-size: 14px; font-weight: 600; }
+[data-theme="hearth"] .cart-saved { margin-top: 22px; }
+[data-theme="hearth"] .cart-saved-title { font-size: 18px; font-weight: 700; margin: 0 0 10px; color: var(--ink, #22180F); }
+[data-theme="hearth"] .cart-saved .cart-line { border-top: 1px solid #EBDCC8; }
+[data-theme="hearth"] .cart-saved-empty-note { font-size: 14px; color: #5C4A3A; margin: 0 0 12px; }
+
+
 [data-theme="hearth"] .cart-bundle-nudge {
   display: block;
   width: 100%;
