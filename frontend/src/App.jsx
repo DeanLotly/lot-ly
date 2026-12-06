@@ -14,7 +14,7 @@ import {
   LIMIT, DEFAULT_FILTERS, ACCOUNT_SECTIONS, ACCOUNT_LABELS,
   LotGrid, LotCard, LotRail, SearchBox,
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
-  parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, SaveSearchButton, browsePath,
+  parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, SaveSearchButton, uploadListingPhoto, browsePath,
   itemPath, shopPath, matchesItemParam,
   FilterBar, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
   getCatalogNotice, subscribeCatalogNotice,
@@ -91,8 +91,8 @@ export default function App() {
   const [adminClaims, setAdminClaims] = useState([])
   const [stats, setStats] = useState(null)
   const [selected, setSelected] = useState(() => (readLotBoot() && readLotBoot().lot) || null)
-  const [similarLots, setSimilarLots] = useState([])
-  const [moreFromSeller, setMoreFromSeller] = useState([])
+  const [similarLots, setSimilarLots] = useState(() => (readLotBoot() && readLotBoot().similar) || [])
+  const [moreFromSeller, setMoreFromSeller] = useState(() => (readLotBoot() && readLotBoot().more_from_seller) || [])
   const [recentLots, setRecentLots] = useState(() => loadLocalRecentLots())
   const [becauseRail, setBecauseRail] = useState(null)
   const [wallet, setWallet] = useState(null)
@@ -879,6 +879,11 @@ export default function App() {
     if (tab === 'account' || tab === 'watchlist' || tab === 'seller' || tab === 'item') return
     loadLots({ append: false })
   }, [user && user.id])
+
+  useEffect(() => {
+    document.body.classList.toggle('item-overlay-open', route.name === 'item' && !itemError)
+    return () => document.body.classList.remove('item-overlay-open')
+  }, [route.name, itemError])
 
   useEffect(() => {
     if (route.name !== 'item') {
@@ -1897,10 +1902,7 @@ export default function App() {
         const photoKeys = {}
         for (const ph of photos || []) {
           if (ph.key) { keys.push(ph.key); alts.push(ph.alt || ''); photoKeys[ph.id] = ph.key; continue }
-          const form = new FormData()
-          form.append('file', ph.file)
-          const up = await apiFetch('/api/upload', { method: 'POST', headers: authHeaders(), body: form })
-          const upData = await up.json()
+          const upData = await uploadListingPhoto(ph.file, authHeaders())
           if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return { error: upData.error } }
           if (upData.key) { keys.push(upData.key); alts.push(ph.alt || ''); photoKeys[ph.id] = upData.key }
         }

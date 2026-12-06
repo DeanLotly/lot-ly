@@ -18,6 +18,7 @@ import { HeartIcon } from './Heart50.jsx'
 import { OfferModal } from './OfferModal50.jsx'
 import { acceptsOffers } from '../../shared/offers.js'
 import { matchingSavedSearch } from '../../shared/saved-search.js'
+import { IMG_ORIGIN as VARIANT_ORIGIN, CARD_SIZES, RAIL_SIZES, HERO_SIZES, THUMB_SIZES, firstImageKey, isStoredKey, srcSetFor, widthsFor } from '../../shared/image-src.js'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -167,8 +168,82 @@ export function lotImageSrc(keys, i = 0, opts) {
   }
   return `${IMG_ORIGIN}/${encodeURIComponent(k)}`
 }
+
+export async function uploadPhotoVariants(key, file, naturalWidth, headers) {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return
+  const widths = widthsFor(naturalWidth)
+  if (!widths.length) return
+  let bitmap
+  try { bitmap = await createImageBitmap(file) } catch { return }
+  const form = new FormData()
+  form.append('key', key)
+  for (const w of widths) {
+    const scale = Math.min(1, w / bitmap.width)
+    const cw = Math.max(1, Math.round(bitmap.width * scale))
+    const ch = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = cw; canvas.height = ch
+    const ctx = canvas.getContext('2d')
+    if (!ctx) continue
+    ctx.drawImage(bitmap, 0, 0, cw, ch)
+    for (const [type, format, q] of [['image/webp', 'webp', 0.76], ['image/avif', 'avif', 0.5]]) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, q))
+      if (blob && blob.size > 32) form.append('v_' + w + '_' + format, blob, key + '__w' + w + '.' + format)
+    }
+  }
+  if ([...form.keys()].length <= 1) return
+  await apiFetch('/api/image-variants', { method: 'POST', headers, body: form }).catch(() => {})
+}
+
+export async function uploadListingPhoto(file, headers) {
+  const form = new FormData()
+  form.append('file', file)
+  const up = await apiFetch('/api/upload', { method: 'POST', headers, body: form })
+  const data = await up.json()
+  if (data && data.key) {
+    try { await uploadPhotoVariants(data.key, file, data.width, headers) } catch {}
+  }
+  return data
+}
+
 export function lotImageList(keys) {
   return (keys || '').split(',').map(s => s.trim()).filter(Boolean)
+}
+
+/** Responsive photo: pre-generated AVIF/WebP srcset, original as fallback. Width/height keep masonry and the item hero stable. */
+export function LotPicture({ keys, index = 0, lot, alt, sizes, widths, priority, loading, onClick, className, imgStyle, draggable }) {
+  const key = firstImageKey(keys, index)
+  const src = lotImageSrc(keys, index)
+  const natW = Number(lot && lot.image_width) || 0
+  const natH = Number(lot && lot.image_height) || 0
+  const w = natW > 0 ? natW : 800
+  const h = natH > 0 ? natH : 800
+  const avif = isStoredKey(key) ? srcSetFor(VARIANT_ORIGIN, key, 'avif', natW, widths) : ''
+  const webp = isStoredKey(key) ? srcSetFor(VARIANT_ORIGIN, key, 'webp', natW, widths) : ''
+  const style = { width: '100%', height: '100%', objectFit: 'cover', display: 'block', maxWidth: '100%', ...(imgStyle || {}) }
+  const img = (
+    <img
+      src={src}
+      alt={alt || ''}
+      width={w}
+      height={h}
+      sizes={sizes}
+      loading={loading || (priority ? 'eager' : 'lazy')}
+      fetchPriority={priority ? 'high' : 'low'}
+      decoding="async"
+      draggable={draggable}
+      onClick={onClick}
+      style={style}
+    />
+  )
+  if (!avif && !webp) return img
+  return (
+    <picture className={className} style={{ display: 'block', width: '100%', height: '100%' }}>
+      {avif ? <source type="image/avif" srcSet={avif} sizes={sizes} /> : null}
+      {webp ? <source type="image/webp" srcSet={webp} sizes={sizes} /> : null}
+      {img}
+    </picture>
+  )
 }
 // One 1s timer for every visible Countdown, instead of an interval per card.
 export const tickListeners = new Set()
@@ -412,7 +487,7 @@ export function LotRail({ title, lots, onOpen, subtitle, sold }) {
         {lots.map(lot => (
           <div key={lot.id} role="link" tabIndex={0} aria-label={sold ? `${lot.title}, sold for ${money(lot.price != null ? lot.price : lot.current_bid)}${lot.sold_at ? ' on ' + soldDateLabel(lot.sold_at) : ''}` : lot.title} onClick={() => onOpen(lot)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(lot) } }} style={{ width: 140, flex: '0 0 140px', cursor: 'pointer' }}>
             <div style={{ height: 140, borderRadius: 10, overflow: 'hidden', background: '#f0ebe6' }}>
-              <img src={lotThumb(lot.image_keys)} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              <LotPicture keys={lot.image_keys} lot={lot} alt="" sizes={RAIL_SIZES} />
             </div>
             <div style={{ fontSize: 12, fontWeight: 600, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
             {sold
@@ -1454,12 +1529,13 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
             <div style={{ flex: desk ? '1 1 48%' : 'none', width: desk ? '48%' : '100%' }}>
               <div style={{ width: '100%', height: desk ? 'min(64vh, 640px)' : (narrow ? 320 : 280), minHeight: desk ? 360 : undefined, background: '#f0ebe6', borderRadius: desk ? 16 : 0 }} />
             </div>
-            <div style={{ flex: '1 1 46%', minWidth: 0, padding: desk ? '4px 4px 24px 8px' : '16px' }}>
+            <div className="item-price-block" style={{ flex: '1 1 46%', minWidth: 0, padding: desk ? '4px 4px 24px 8px' : '16px', minHeight: desk ? 360 : 280 }}>
               <div style={{ height: desk ? 26 : 22, width: '80%', background: '#f0ebe6', borderRadius: 8, marginBottom: 12 }} />
               <div style={{ height: 22, width: 96, background: '#f0ebe6', borderRadius: 8, marginBottom: 16 }} />
               <div style={{ height: 44, width: '100%', background: '#f0ebe6', borderRadius: 10 }} />
             </div>
           </div>
+          <div className="item-rails" aria-hidden="true" style={{ minHeight: 220, margin: desk ? '0 24px 24px' : '0 16px 16px', borderTop: '1px solid #eee' }} />
         </div>
       </div>
     )
@@ -1527,7 +1603,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         touchX.current = null
         if (Math.abs(dx) > 40) { swiped.current = true; if (dx < 0) next(); else prev() }
       }}>
-      <img src={imgSrc} alt={lotPhotoAlt(lot, idx)} width={800} height={800} fetchPriority={idx === 0 ? 'high' : 'low'} loading={idx === 0 ? 'eager' : 'lazy'} decoding={idx === 0 ? 'async' : 'async'} draggable={false} onClick={() => { if (!swiped.current && list.length > 0) setZoomOpen(true) }} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', cursor: list.length > 0 ? 'zoom-in' : undefined }} />
+      <LotPicture keys={lot.image_keys} index={idx} lot={lot} alt={lotPhotoAlt(lot, idx)} sizes={HERO_SIZES} priority={idx === 0} loading={idx === 0 ? 'eager' : 'lazy'} draggable={false} onClick={() => { if (!swiped.current && list.length > 0) setZoomOpen(true) }} imgStyle={{ cursor: list.length > 0 ? 'zoom-in' : undefined }} />
       {list.length > 0 && <button type="button" className="photo-zoom-open" onClick={() => setZoomOpen(true)} aria-label="Zoom photo" style={{ position: 'absolute', bottom: 8, left: 10, background: 'rgba(0,0,0,0.55)', color: '#fff', border: 'none', borderRadius: 999, minWidth: 36, height: 36, padding: '0 11px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>⤢ Zoom</button>}
       {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
       <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
@@ -1546,7 +1622,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
     <div role="group" aria-label="Photo thumbnails" style={{ position: 'relative', display: 'flex', gap: 8, padding: desktop ? '10px 0 0' : '8px 12px', overflowX: 'auto' }}>
       {list.map((k, i) => (
         <button key={k + i} type="button" ref={i === idx ? (el) => { const c = el && el.parentElement; if (c && c.scrollWidth > c.clientWidth) c.scrollLeft = el.offsetLeft - c.clientWidth / 2 + el.offsetWidth / 2 } : undefined} onClick={() => setIdx(i)} aria-label={`Show photo ${i + 1} of ${list.length}`} aria-pressed={i === idx} style={{ padding: 0, background: 'none', border: 'none', flexShrink: 0, cursor: 'pointer', borderRadius: 8 }}>
-          <img src={lotImageSrc(lot.image_keys, i, { w: 200 })} alt="" loading="lazy" decoding="async" style={{ display: 'block', width: desktop ? 64 : 48, height: desktop ? 64 : 48, objectFit: 'cover', borderRadius: 8, border: i === idx ? '2px solid #111' : '2px solid transparent', opacity: i === idx ? 1 : 0.7 }} />
+          <LotPicture keys={lot.image_keys} index={i} lot={lot} alt="" sizes={THUMB_SIZES} imgStyle={{ width: desktop ? 64 : 48, height: desktop ? 64 : 48, borderRadius: 8, border: i === idx ? '2px solid #111' : '2px solid transparent', opacity: i === idx ? 1 : 0.7 }} />
         </button>
       ))}
     </div>
@@ -1810,18 +1886,23 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   ) : null
 
   const rails = (
-    <div style={{ marginTop: desktop ? 28 : 20, paddingTop: 8, borderTop: '1px solid #eee' }}>
+    <div className="item-rails" style={{ marginTop: desktop ? 28 : 20, paddingTop: 8, borderTop: '1px solid #eee', minHeight: 220 }}>
       <SoldSimilar lot={lot} onOpen={(l) => onOpen && onOpen(l)} />
       <LotRail title="Similar items" lots={(similar || []).filter(l => l.id !== lot.id && !(moreFromSellerSlot && (moreFromSeller || []).some(m => m.id === l.id)))} onOpen={(l) => onOpen && onOpen(l)} />
       {moreFromSellerSlot || <LotRail title="More from this seller" lots={(moreFromSeller || []).filter(l => l.id !== lot.id)} onOpen={(l) => onOpen && onOpen(l)} />}
     </div>
   )
 
-  const infoColumn = desktop ? (
-    <div style={{ flex: '1 1 46%', minWidth: 0, padding: '4px 4px 24px 8px' }}>
+  const buyBox = (
+    <div className="item-price-block" style={{ minHeight: desktop ? 360 : 280 }}>
       {titleBlock}
       {priceBlock}
       {actions}
+    </div>
+  )
+  const infoColumn = desktop ? (
+    <div style={{ flex: '1 1 46%', minWidth: 0, padding: '4px 4px 24px 8px' }}>
+      {buyBox}
       {descriptionBlock}
       {detailsBlock}
       {historyBlock}
@@ -1829,9 +1910,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
     </div>
   ) : (
     <div style={{ padding: '16px 16px calc(24px + env(safe-area-inset-bottom, 0px))' }}>
-      {titleBlock}
-      {priceBlock}
-      {actions}
+      {buyBox}
       {descriptionBlock}
       {detailsBlock}
       {historyBlock}
@@ -1884,7 +1963,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
   return (
     <div className="lot-card" style={{ background: '#fff', border: pick && pick.selected ? '2px solid #111' : '1px solid #eee', borderRadius: 12, overflow: 'hidden', cursor: 'pointer', opacity: pick && !pick.selectable ? 0.45 : 1, minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
       <div className="lot-photo" style={{ aspectRatio: String(lotCardAspect(lot)), background: '#f0ebe6', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
-        <img src={imgSrc} alt={lotPhotoAlt(lot, 0)} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', maxWidth: '100%', display: 'block' }} />
+        <LotPicture keys={lot.image_keys} lot={lot} alt={lotPhotoAlt(lot, 0)} sizes={CARD_SIZES} priority={priority} />
         {lot.status === 'sold'
           ? <div className="lot-badge is-sold" style={{ position: 'absolute', top: 8, left: 8, background: '#5C4A3A', color: '#fff', fontSize: 10, fontWeight: 600, padding: '3px 8px', borderRadius: 10 }}>Sold</div>
           : isFixed

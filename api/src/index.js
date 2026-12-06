@@ -3443,6 +3443,33 @@ const handleRequest = async (request, env, ctx) => {
         return json({ error: e.message }, 400);
       }
     }
+    if (path === "/api/image-variants" && request.method === "POST") {
+      try {
+        const uploader = await userIdFromRequest();
+        if (!uploader) return json({ error: "Sign in to upload" }, 401);
+        const form = await request.formData();
+        const base = String(form.get("key") || "");
+        if (!validImageKey(base) || base.includes("__w")) return json({ error: "Invalid key" }, 400);
+        const exists = await env.IMAGES.head(base);
+        if (!exists) return json({ error: "Photo not found" }, 404);
+        let stored = 0;
+        for (const [name, file] of form.entries()) {
+          if (name === "key" || !file || typeof file === "string") continue;
+          const m = /^v_(\d+)_(webp|avif)$/.exec(name);
+          if (!m) continue;
+          const vkey = `${base}__w${m[1]}.${m[2]}`;
+          if (!validImageKey(vkey)) continue;
+          const buf = new Uint8Array(await file.arrayBuffer());
+          if (buf.byteLength < 32 || buf.byteLength > UPLOAD_MAX_BYTES) continue;
+          const type = m[2] === "avif" ? "image/avif" : "image/webp";
+          await env.IMAGES.put(vkey, buf, { httpMetadata: { contentType: type, cacheControl: "public, max-age=31536000, immutable" } });
+          stored += 1;
+        }
+        return json({ ok: true, stored });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
     if (path.startsWith("/api/image/")) {
       let key = "";
       try { key = decodeURIComponent(path.replace("/api/image/", "")); } catch (_e) { /* bad escape */ }

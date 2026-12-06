@@ -1524,3 +1524,22 @@
 [data-theme="hearth"] .watch-btn:focus-visible { outline: 3px solid var(--accent, #9E3B12); outline-offset: 2px; }
 [data-theme="hearth"] .watch-btn.is-on { color: #C23A1E !important; animation: hearth-heart 0.45s ease; }
 @media (prefers-reduced-motion: reduce) { [data-theme="hearth"] .watch-btn.is-on { animation: none; } }
+
+/* Feature 53: keep the page behind an open item window from counting as a layout shift. */
+body.item-overlay-open .site-header,
+body.item-overlay-open #main-content,
+body.item-overlay-open .site-footer {
+  visibility: hidden;
+}
+[data-theme="hearth"] .item-price-block { min-height: 280px; }
+@media (min-width: 900px) {
+  [data-theme="hearth"] .item-price-block { min-height: 360px; }
+}
+[data-theme="hearth"] .item-rails { min-height: 220px; }
+[data-theme="hearth"] .lot-photo picture,
+[data-theme="hearth"] .hearth-rail-photo picture,
+[data-theme="hearth"] .lot-detail-panel picture {
+  width: 100%;
+  height: 100%;
+  display: block;
+}

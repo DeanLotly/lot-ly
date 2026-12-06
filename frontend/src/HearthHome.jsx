@@ -1,4 +1,5 @@
-import { CATS, lotImageSrc, Countdown, PriceView, apiFetch, BidStateBadge, itemPath, lotPhotoAlt } from './lib.jsx'
+import { CATS, lotImageSrc, LotPicture, Countdown, PriceView, apiFetch, BidStateBadge, itemPath, lotPhotoAlt } from './lib.jsx'
+import { RAIL_SIZES } from '../../shared/image-src.js'
 import { HeartIcon } from './Heart50.jsx'
 import { useEffect, useRef, useState } from 'react'
 
@@ -339,7 +340,7 @@ function RailCard({ lot, onOpen, watched, onWatch }) {
   return (
     <div className="hearth-rail-card lot-card">
       <div className="hearth-rail-photo lot-photo">
-        <img src={lotImageSrc(lot.image_keys, 0, { w: 400 })} alt={lotPhotoAlt(lot, 0)} loading="lazy" decoding="async" />
+        <LotPicture keys={lot.image_keys} lot={lot} alt={lotPhotoAlt(lot, 0)} sizes={RAIL_SIZES} />
         <span className={'lot-badge ' + (lot.listing_type === 'fixed' ? 'is-buynow' : 'is-auction')}>
           {lot.listing_type === 'fixed' ? 'Buy now' : 'Auction'}
         </span>
