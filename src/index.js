@@ -49,9 +49,13 @@ const injectLotBoot = (html, payload, heroUrl) => {
   if (preload) html = html.replace("</head>", `${preload}</head>`);
   const boot = `<script type="application/json" id="lot-boot">${json}</script>\n` + (heroUrl ? `<script src="/item-boot.js" defer></script>\n` : "");
   const shell = heroUrl
-    ? `<style id="item-boot-photo-css">@media (max-width:899px){#item-boot-photo{position:fixed;top:0;left:0;right:0;height:320px;z-index:301;overflow:hidden;background:#f5f5f5;pointer-events:none}#item-boot-photo img{width:100%;height:100%;object-fit:cover;display:block}}@media (min-width:900px){#item-boot-photo{display:none!important}}</style>\n<div id="item-boot-photo" aria-hidden="true"><img src="${esc(heroUrl)}" alt="" width="800" height="800" fetchpriority="high" decoding="async" /></div>\n`
+    ? `<style id="item-boot-photo-css">@media (max-width:899px){html.item-boot-open,body.item-boot-open{overflow:hidden}body.item-boot-open .site-header,body.item-boot-open #main-content,body.item-boot-open .site-footer{visibility:hidden}#item-boot-photo{position:fixed;top:0;left:0;right:0;height:320px;z-index:301;overflow:hidden;background:#f5f5f5;pointer-events:none}#item-boot-photo img{width:100%;height:100%;object-fit:cover;display:block}#item-boot-rest{position:fixed;top:320px;left:0;right:0;bottom:0;z-index:300;background:#fff;pointer-events:none}}@media (min-width:900px){#item-boot-photo,#item-boot-rest{display:none!important}}</style>\n<div id="item-boot-photo" aria-hidden="true"><img src="${esc(heroUrl)}" alt="" width="800" height="800" fetchpriority="high" decoding="async" /></div>\n<div id="item-boot-rest" aria-hidden="true"></div>\n`
     : "";
-  if (shell) html = html.replace("<body>", "<body>" + shell);
+  if (shell) {
+    html = html.replace("<body>", '<body class="item-boot-open">');
+    html = html.replace("<html lang=\"en\"", '<html lang="en" class="item-boot-open"');
+    html = html.replace("<body class=\"item-boot-open\">", "<body class=\"item-boot-open\">" + shell);
+  }
   html = html.replace("</body>", `${boot}</body>`);
   return html;
 };

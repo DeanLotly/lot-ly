@@ -1454,10 +1454,16 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const [bidHistory, setBidHistory] = useState([])
   useEffect(() => { setIdx(0); setZoomOpen(false); setLiveLot(null); setBidHistory([]); setAmount(''); setPicked([]); setBuyQty(1); setPickErr('') }, [lot && lot.id])
   useEffect(() => {
-    const el = typeof document !== 'undefined' ? document.getElementById('item-boot-photo') : null
-    if (!el) return
-    el.style.display = (lot && idx === 0) ? '' : 'none'
-    return () => { el.style.display = 'none' }
+    if (typeof document === 'undefined') return
+    const photo = document.getElementById('item-boot-photo')
+    const rest = document.getElementById('item-boot-rest')
+    const show = !!(lot && idx === 0)
+    if (photo) photo.style.display = show ? '' : 'none'
+    if (rest) rest.style.display = show ? '' : 'none'
+    return () => {
+      if (photo) photo.style.display = 'none'
+      if (rest) rest.style.display = 'none'
+    }
   }, [lot && lot.id, idx])
   useEffect(() => {
     if (lot && Array.isArray(lot.bid_history) && lot.bid_history.length) setBidHistory(lot.bid_history)

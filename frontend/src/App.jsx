@@ -881,8 +881,17 @@ export default function App() {
   }, [user && user.id])
 
   useEffect(() => {
-    document.body.classList.toggle('item-overlay-open', route.name === 'item' && !itemError)
-    return () => document.body.classList.remove('item-overlay-open')
+    const itemOpen = route.name === 'item' && !itemError
+    document.body.classList.toggle('item-overlay-open', itemOpen)
+    if (!itemOpen) {
+      document.body.classList.remove('item-boot-open')
+      document.documentElement.classList.remove('item-boot-open')
+    }
+    return () => {
+      document.body.classList.remove('item-overlay-open')
+      document.body.classList.remove('item-boot-open')
+      document.documentElement.classList.remove('item-boot-open')
+    }
   }, [route.name, itemError])
 
   useEffect(() => {

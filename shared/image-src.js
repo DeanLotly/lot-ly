@@ -2,7 +2,7 @@
 // Keys: `{original}__w{width}.webp` and `{original}__w{width}.avif`. Originals stay as-is for fallback.
 
 export const IMG_ORIGIN = "https://img.lot-ly.com";
-export const VARIANT_WIDTHS = [320, 640, 960, 1280];
+export const VARIANT_WIDTHS = [320, 400, 640, 960, 1280];
 export const CARD_SIZES = "(max-width: 767px) 50vw, (max-width: 1023px) 33vw, 220px";
 export const RAIL_SIZES = "(max-width: 767px) 42vw, 160px";
 export const HERO_SIZES = "(max-width: 899px) 100vw, 50vw";

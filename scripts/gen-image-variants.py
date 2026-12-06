@@ -12,7 +12,7 @@ from PIL import Image
 ACC = "fcc1a7f0138fc7c918865da9bf321229"
 BUCKET = "lot-ly-images"
 ORIGIN = "https://img.lot-ly.com"
-WIDTHS = [320, 640, 960, 1280]
+WIDTHS = [320, 400, 640, 960, 1280]
 FORMATS = (("webp", "WEBP", {"quality": 76, "method": 4}), ("avif", "AVIF", {"quality": 50}))
 SKIP_PREFIX = ("_snap/", "__")
 
