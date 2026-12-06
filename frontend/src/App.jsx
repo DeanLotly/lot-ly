@@ -1909,11 +1909,17 @@ export default function App() {
         const keys = []
         const alts = []
         const photoKeys = {}
+        let photoWidth, photoHeight
+        const rememberDims = (w, h) => {
+          if (photoWidth || !w || !h) return
+          photoWidth = w
+          photoHeight = h
+        }
         for (const ph of photos || []) {
-          if (ph.key) { keys.push(ph.key); alts.push(ph.alt || ''); photoKeys[ph.id] = ph.key; continue }
+          if (ph.key) { keys.push(ph.key); alts.push(ph.alt || ''); photoKeys[ph.id] = ph.key; rememberDims(ph.width || ph.image_width, ph.height || ph.image_height); continue }
           const upData = await uploadListingPhoto(ph.file, authHeaders())
           if (upData.error) { setToast(upData.error); setTimeout(() => setToast(''), 2500); return { error: upData.error } }
-          if (upData.key) { keys.push(upData.key); alts.push(ph.alt || ''); photoKeys[ph.id] = upData.key }
+          if (upData.key) { keys.push(upData.key); alts.push(ph.alt || ''); photoKeys[ph.id] = upData.key; rememberDims(upData.width, upData.height) }
         }
         const stockFields = listingType === 'fixed' && stock ? stockPayload(stock, photoKeys) : {}
         const shippingCents = shippingType === 'flat' && shippingCost ? Math.round(parseFloat(shippingCost) * 100) : 0
@@ -1929,6 +1935,7 @@ export default function App() {
           else body.auto_relist_max = 0
           if (keys.length) { body.image_keys = keys.join(','); body.image_alts = alts }
           else if (alts.some(Boolean)) body.image_alts = alts
+          if (photoWidth && photoHeight) { body.image_width = photoWidth; body.image_height = photoHeight }
           if (publish) body.publish = true
           const sb = scheduleBody(schedule)
           if (sb) Object.assign(body, sb)
@@ -1951,6 +1958,7 @@ export default function App() {
         const ends_at = Math.floor(Date.now() / 1000) + (parseInt(hours) * 3600)
         const reserveCents = listingType === 'auction' && reserve && parseFloat(reserve) > 0 ? Math.round(parseFloat(reserve) * 100) : null
         const payload = { title, brand, description, category, condition, size, color, material, measurements, shipping, shipping_type: shippingType, shipping_cents: shippingCents, pickup_city: pickupCity, handling_days: handlingDays ? parseInt(handlingDays, 10) : null, return_policy: returnPolicy || 'none', package_preset: packagePreset || null, package_length_in: pkgLen ? parseFloat(pkgLen) : null, package_width_in: pkgWid ? parseFloat(pkgWid) : null, package_height_in: pkgHt ? parseFloat(pkgHt) : null, package_weight_oz: pkgWt ? parseFloat(pkgWt) : null, starting_bid: Math.round(parseFloat(bid) * 100) || 100, ends_at: draft ? null : (listingType === 'fixed' ? null : ends_at), image_key: keys.join(','), image_alts: alts, listing_type: listingType, reserve_price: reserveCents, draft: !!draft }
+        if (photoWidth && photoHeight) { payload.image_width = photoWidth; payload.image_height = photoHeight }
         if (shippingPresetId) payload.shipping_preset_id = shippingPresetId
         if (listingType === 'fixed' && Number.isFinite(minOfferVal) && minOfferVal > 0) payload.min_offer_cents = minOfferVal
         {

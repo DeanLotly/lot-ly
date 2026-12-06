@@ -30,22 +30,36 @@ export async function seedUser(label, opts = {}) {
   return { id: r.data.id, email, token: r.data.token, name: opts.name || `E2E ${label}`, username: r.data.username, password: PASSWORD }
 }
 
-export async function upload(token, color) {
+export async function uploadPhoto(token, color) {
   const form = new FormData()
   form.append('file', new Blob([makePng(240, 180, color || [210, 130, 70])], { type: 'image/png' }), 'qa.png')
   const r = await call('/api/upload', { method: 'POST', token, form })
   if (!r.data.key) throw new Error('upload failed ' + JSON.stringify(r.data).slice(0, 160))
-  return r.data.key
+  return r.data
+}
+
+export async function upload(token, color) {
+  const data = await uploadPhoto(token, color)
+  return data.key
 }
 
 /** Create a fixed-price (or auction) listing as `seller`. Returns the lot id. */
 export async function createLot(seller, fields = {}) {
-  const key = fields.image_keys || await upload(seller.token)
+  let key = fields.image_keys
+  let width = fields.image_width
+  let height = fields.image_height
+  if (!key) {
+    const up = await uploadPhoto(seller.token)
+    key = up.key
+    if (width == null) width = up.width
+    if (height == null) height = up.height
+  }
   const r = await call('/api/lots', { method: 'POST', token: seller.token, json: {
     title: 'E2E lamp ' + Math.random().toString(36).slice(2, 7),
     description: 'Seeded by the e2e suite. Honest description of a used item in good condition.',
     category: 'home', condition: 'good', listing_type: 'fixed', starting_bid: 2500,
     shipping_type: 'free', ...fields, image_keys: key,
+    ...(width && height ? { image_width: width, image_height: height } : {}),
   } })
   const id = r.data.id || (r.data.lot && r.data.lot.id)
   if (!id) throw new Error('createLot failed: ' + r.status + ' ' + JSON.stringify(r.data).slice(0, 200))
