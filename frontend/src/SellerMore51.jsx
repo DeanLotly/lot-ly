@@ -7,16 +7,18 @@ import { bundlePrompt } from '../../shared/bundle-prompt.js'
 const hasVariants = (v) => (Array.isArray(v) ? v.length > 0 : (typeof v === 'string' && v.length > 2))
 const canBundle = (it) => it && it.listing_type === 'fixed' && (!it.status || it.status === 'active') && !it.seller_is_demo && !it.seller_away && !hasVariants(it.variant_dims)
 
-export function MoreFromSeller({ lot, items, bundle, onToggleBundle, onOpen, onSeeAll }) {
+export function MoreFromSeller({ lot, items, cart, onOpen, onSeeAll }) {
   const list = (items || []).filter((l) => l.id !== lot.id)
   if (!list.length) return null
   const seller = lot.seller_name || 'this seller'
   const tiers = parseTiers(lot.seller_bundle_tiers)
-  const sameSeller = bundle && bundle.sellerId === lot.seller_id
-  const inBundle = sameSeller ? (bundle.items || []).length : 0
+  const inCartOf = (id) => !!(cart && cart.has && cart.has(id))
+  // Count this seller's items already in the cart (this listing plus the others on this rail).
+  const sellerIds = [lot.id, ...list.map((l) => l.id)]
+  const inCart = sellerIds.filter((id) => inCartOf(id)).length
   const bundleable = list.some(canBundle) && lot.listing_type === 'fixed' && !lot.seller_is_demo && !lot.seller_away
-  const prompt = bundleable ? bundlePrompt(tiers, inBundle) : null
-  const inTray = (id) => !!(sameSeller && (bundle.items || []).some((i) => i.id === id))
+  const prompt = bundleable ? bundlePrompt(tiers, inCart) : null
+  const inTray = (id) => inCartOf(id)
   return (
     <section className="more-seller" aria-labelledby="more-seller-h" style={{ margin: '4px 0 18px', minWidth: 0, maxWidth: '100%' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
@@ -42,9 +44,13 @@ export function MoreFromSeller({ lot, items, bundle, onToggleBundle, onOpen, onS
                 <span style={{ display: 'block', fontSize: 12, fontWeight: 600, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</span>
                 <span style={{ display: 'block', fontSize: 12, color: '#4a3d30' }}>{money(it.current_bid)}</span>
               </button>
-              {addable ? (
-                <button type="button" aria-pressed={bundled} onClick={() => onToggleBundle && onToggleBundle(it)} style={{ marginTop: 6, width: '100%', minHeight: 44, borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', border: '1px solid ' + (bundled ? '#22180F' : '#e6dcc6'), background: bundled ? '#22180F' : '#f8f4ec', color: bundled ? '#fff' : '#22180F' }}>
-                  {bundled ? 'In bundle ✓' : '+ Bundle'}
+              {addable && cart ? (
+                <button type="button" className="more-seller-cart" aria-pressed={bundled} onClick={async () => {
+                  if (bundled) { if (cart.remove) await cart.remove(it.id); return }
+                  const r = await cart.add(it)
+                  if (r && r.error && typeof cart.onError === 'function') cart.onError(r.error)
+                }} style={{ marginTop: 6, width: '100%', minHeight: 44, borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', border: '1px solid ' + (bundled ? '#22180F' : '#e6dcc6'), background: bundled ? '#22180F' : '#f8f4ec', color: bundled ? '#fff' : '#22180F' }}>
+                  {bundled ? 'In cart ✓' : 'Add to cart'}
                 </button>
               ) : null}
             </div>

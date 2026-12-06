@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { HeaderIcon } from './HeaderNav50.jsx'
 import { apiFetch, authHeaders, getToken, lotThumb, money } from './lib.jsx'
 import { AccountEmpty } from './Empty50.jsx'
+import { cartBundleNudge } from '../../shared/bundle-prompt.js'
 
 export const CART_MAX = 50
 const LOCAL_KEY = 'lotly-cart'
@@ -141,6 +142,7 @@ function Line({ it, onOpen, onRemove, busy }) {
 
 /** One seller's block on the cart page. */
 function SellerGroup({ g, onOpen, onRemove, onSeller, busy }) {
+  const nudge = !g.error ? cartBundleNudge(g.tiers, g.item_count, g.seller_name) : null
   return (
     <section className="cart-group" aria-label={'Items from ' + g.seller_name} data-seller={g.seller_id}>
       <div className="cart-group-head">
@@ -157,6 +159,9 @@ function SellerGroup({ g, onOpen, onRemove, onSeller, busy }) {
           <div style={row}><span>{g.shipping_type === 'pickup' ? 'Local pickup' : (g.item_count > 1 ? 'Combined shipping' : 'Shipping')}</span><span>{g.shipping ? money(g.shipping) : 'Free'}</span></div>
           {g.shipping_label && !/^free (combined )?shipping$/i.test(g.shipping_label) && g.shipping_type !== 'pickup' ? <div className="cart-sub-note">{g.shipping_label}</div> : null}
           {g.shipping_saved > 0 ? <div className="cart-save cart-sub-note">Combined shipping saves you {money(g.shipping_saved)}.</div> : null}
+          {nudge && nudge.kind === 'next' ? (
+            <button type="button" className="cart-bundle-nudge" onClick={() => onSeller && onSeller(g.seller_id)}>{nudge.text}</button>
+          ) : null}
         </div>
       ) : null}
     </section>
