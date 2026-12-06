@@ -178,7 +178,7 @@ try {
       await page.goto(SITE + '/', { waitUntil: 'domcontentloaded' })
       await page.waitForTimeout(300)
       await page.getByText('Sell', { exact: true }).last().click()
-      await page.getByText('List a lot').waitFor({ timeout: 8000 })
+      await page.getByText('List an item').waitFor({ timeout: 8000 })
       await shot(page, vp, '11-sell')
     }
 
