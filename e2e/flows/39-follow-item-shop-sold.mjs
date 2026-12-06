@@ -24,7 +24,7 @@ test('item page: follow a seller, or sign in if you are signed out', { quick: tr
   await anon.getByRole('button', { name: 'Follow', exact: true }).waitFor({ timeout: 20000 })
   await text(anon, /0 followers/)
   await anon.getByRole('button', { name: 'Follow', exact: true }).click()
-  await text(anon, /Sign in to bid and list/, 20000)
+  await text(anon, /Sign in to buy and sell/, 20000)
   if (sh) await anon.screenshot({ path: sh + `/item-follow-signin-${t.project}.png`, fullPage: true })
 
   const page = await t.page(buyer)

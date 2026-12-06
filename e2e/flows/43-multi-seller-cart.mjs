@@ -46,7 +46,7 @@ test('multi-seller cart: add as a guest, sign in, sold items drop out, one order
   eq(JSON.parse(await page.evaluate(() => localStorage.getItem('lotly-cart') || '[]')).length, 1, 'guest cart kept in the browser')
   await page.getByRole('button', { name: /In your cart/ }).click()
   await page.waitForFunction(() => location.pathname === '/cart', null, { timeout: 15000 })
-  await text(page, /Sign in to check out/)
+  await text(page, /Sign in or create an account/)
   await text(page, /Shipping is worked out when you sign in/)
   if (sh) await page.screenshot({ path: sh + `/cart-guest-${t.project}.png`, fullPage: true })
 

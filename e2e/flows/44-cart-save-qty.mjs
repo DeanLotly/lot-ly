@@ -26,9 +26,9 @@ test('cart: save for later, quantity above 1, and a price-drop notice', { quick:
   await page.locator('.btn-add-cart').click()
   await page.getByRole('button', { name: /In your cart/ }).waitFor({ timeout: 10000 })
   await goto(page, t.base, '/cart')
-  await text(page, /Sign in to check out/)
+  await text(page, /Sign in or create an account/)
   await page.getByRole('button', { name: 'Save for later' }).click()
-  await text(page, /Sign in to bid and list/)
+  await text(page, /Sign in to check out/)
   if (sh) await page.screenshot({ path: sh + `/guest-save-signin-${t.project}.png`, fullPage: true })
 
   // 2. Sign in, then save the lamp for later and move it back.

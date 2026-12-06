@@ -26,7 +26,7 @@ test('create a listing with photos and attributes', { quick: true, quickMobile: 
   ])
   await page.getByRole('button', { name: 'Fixed price' }).click()
   await page.getByPlaceholder(/Starting bid|Price/).first().fill('25')
-  await page.getByRole('button', { name: 'List lot' }).click()
+  await page.getByRole('button', { name: 'List item' }).click()
 
   // The modal closes and the listing is live with every attribute we typed.
   await page.waitForFunction(() => !document.querySelector('input[placeholder="Title"]'), null, { timeout: 30000 })
