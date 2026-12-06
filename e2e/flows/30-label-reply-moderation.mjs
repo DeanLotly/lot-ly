@@ -24,8 +24,8 @@ test('label preview: the seller sees from, to, weight and a packing slip before 
 
   // The seller opens it from the order card.
   const sp = await t.page(seller)
-  await goto(sp, t.base, '/account/orders')
-  await sp.getByText(/^Sales \(/).click()
+  await goto(sp, t.base, '/account/sales')
+  await sp.getByRole('heading', { name: /^Sales \(/ }).waitFor({ timeout: 20000 })
   const open = sp.locator('.label-preview-open').first()
   await open.waitFor({ timeout: 25000 })
   await open.click()
