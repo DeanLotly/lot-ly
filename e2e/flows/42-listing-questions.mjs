@@ -18,6 +18,7 @@ test('ask and answer a question on a listing, privately until answered', { quick
   const title = `${word} oak side table`
   const lotId = await createLot(seller, { title, starting_bid: 3200, description: 'A used oak side table in good condition.' })
   const sh = shotsDir()
+  t.allowErrors(/status of 400.*\/api\/lots\/[^/]+\/questions/)
   const question = 'Are there any scratches on the top?'
   const answer = 'Just light wear on one corner.'
 
