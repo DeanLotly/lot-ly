@@ -16,6 +16,7 @@ export async function checkoutDialog(page, { fillAddress = true } = {}) {
       await page.getByPlaceholder('State').fill('OR')
       await page.getByPlaceholder('ZIP').fill('97201')
     }
+    if (process.env.F48_SHOTS) await page.screenshot({ path: `${process.env.F48_SHOTS}/checkout-labels-${page.viewportSize() && page.viewportSize().width < 600 ? 'mobile' : 'desktop'}.png` }).catch(() => {})
   }
   await confirm.click()
 }
@@ -41,8 +42,8 @@ test('buy now, ship with tracking, deliver, confirm and review', { quick: true, 
 
   // Seller ships with a tracking number in the UI.
   const sp = await t.page(seller)
-  await goto(sp, t.base, '/account/orders')
-  await sp.getByText(/Sales \(1\)/).click()
+  await goto(sp, t.base, '/account/sales')
+  await sp.getByRole('heading', { name: /Sales \(1\)/ }).waitFor({ timeout: 20000 })
   await sp.getByPlaceholder('Tracking number').fill('9400111899223197428490')
   await sp.getByLabel('Carrier').selectOption({ label: 'USPS (recommended)' }).catch(() => sp.getByLabel('Carrier').selectOption('USPS'))
   await click(sp, 'Mark as shipped')
@@ -66,7 +67,7 @@ test('buy now, ship with tracking, deliver, confirm and review', { quick: true, 
   const rv = await orderOf(buyer, ord.id)
   eq(rv.my_review.rating, 4)
   // Seller sees it on their side.
-  await goto(sp, t.base, '/account/orders')
-  await sp.getByText(/Sales \(1\)/).click()
+  await goto(sp, t.base, '/account/sales')
+  await sp.getByRole('heading', { name: /Sales \(1\)/ }).waitFor({ timeout: 20000 })
   await text(sp, /rated you/)
 })

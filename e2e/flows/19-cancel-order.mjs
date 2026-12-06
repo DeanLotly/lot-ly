@@ -39,8 +39,8 @@ test('cancel: buyer cancels in the grace period, seller cancels with a reason, s
   // Seller cancels order B from the sales tab.
   const b = await buyNow(buyer, lotB)
   const sp = await t.page(seller)
-  await goto(sp, t.base, '/account/orders')
-  await sp.getByText(/Sales \(\d+\)/).click()
+  await goto(sp, t.base, '/account/sales')
+  await sp.getByRole('heading', { name: /Sales \(\d+\)/ }).waitFor({ timeout: 20000 })
   await click(sp, 'Cancel order')
   await sp.getByRole('combobox', { name: /Reason/ }).last().selectOption('out_of_stock')
   await click(sp, 'Confirm cancellation')

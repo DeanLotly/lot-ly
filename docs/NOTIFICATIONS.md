@@ -56,3 +56,12 @@ Each row has `event_key` unique per `user_id`. Inserts use `INSERT OR IGNORE`. C
 - Optional `lots.min_offer_cents`: offers below the threshold are auto-declined and not sent to the seller.
 - Saved searches: `GET`/`POST /api/saved-searches`, `PUT`/`DELETE /api/saved-searches/:id`. Matching uses the same filters as `GET /api/lots`. Notifications are idempotent on `saved_search_match:{searchId}:{lotId}`.
 - Price drops: `PUT /api/lots/:id` (seller, active lots only). Lowering a fixed price notifies favoriters (`price_drop:{lotId}:{newPrice}`) and sets `previous_price` / `price_dropped_at` for a 7-day badge.
+
+## Saved-search alerts and the email digest (F48)
+
+- Every saved search has two switches, both on the Saved searches page: **Tell me in the app** (`alerts`, default on) and **Also email me a daily digest** (`email_digest`, default off, only available while alerts are on). Turning alerts off also turns the digest off and drops any waiting rows. `PUT /api/saved-searches/:id` takes `{ alerts, email_digest }`.
+- A new listing is matched against `saved_searches WHERE alerts=1 AND category IN ('', <lot category>)` (partial index `idx_saved_searches_match`; `category` is copied out of the filters so the query stays cheap), capped at 400 searches per new listing. Text, price and condition filters are then checked in memory, and blocked pairs are looked up once per user. A match creates the in-app notification (idempotent on `saved_search_match:{searchId}:{lotId}`) and, when that search has the digest on, one `saved_search_hits` row.
+- **Batching:** the per-minute cron only does digest work every 30 minutes (`digestPassDue`). It reads only waiting rows (partial index `idx_ss_hits_waiting`), sends at most one email per person per day, then marks the rows `emailed_at`. Rows older than 3 days are pruned unsent, finished rows after 14 days.
+- **Respecting settings:** the digest follows the existing notification settings (the saved-searches email setting, unsubscribe, quiet hours, unverified or undeliverable addresses). Quiet hours, an unverified address or a failed send leave the rows waiting for the next pass; opting out consumes them silently.
+- Tests use a faked mail provider, so they can never send real mail.
+

@@ -22,8 +22,8 @@ test('return: request, accept, ship back, receive and refund', {}, async (t) => 
 
   // Seller accepts in the UI.
   const sp = await t.page(seller)
-  await goto(sp, t.base, '/account/orders')
-  await sp.getByText(/Sales \(1\)/).click()
+  await goto(sp, t.base, '/account/sales')
+  await sp.getByRole('heading', { name: /Sales \(1\)/ }).waitFor({ timeout: 20000 })
   await click(sp, 'Accept return')
   await until(() => orderOf(seller, oid), (x) => x.return_status === 'accepted', { what: 'return accepted' })
 
@@ -36,8 +36,8 @@ test('return: request, accept, ship back, receive and refund', {}, async (t) => 
 
   // Seller confirms receipt, which refunds the buyer.
   sp.on('dialog', (d) => d.accept())
-  await goto(sp, t.base, '/account/orders')
-  await sp.getByText(/Sales \(1\)/).click()
+  await goto(sp, t.base, '/account/sales')
+  await sp.getByRole('heading', { name: /Sales \(1\)/ }).waitFor({ timeout: 20000 })
   await sp.getByRole('button', { name: 'Confirm return received' }).click()
   o = await until(() => orderOf(buyer, oid), (x) => x.return_status === 'refunded' || x.status === 'refunded', { what: 'return refunded' })
   ok(o)
