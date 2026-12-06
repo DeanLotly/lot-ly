@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CONDITIONS, conditionLabel, sizeSetForCategory, SIZE_SETS, COLORS, MATERIALS, usesMaterial, CATALOG_BRANDS, splitFilter, joinFilter, normalizeCondition } from './catalog.js'
 import { parseSeoPath, itemPath, shopPath, categoryPath, categoryFromSlug, unavailableCopy, isUnavailableLot, matchesItemParam } from '../../shared/seo.js'
@@ -208,9 +208,9 @@ export function AwayNotice({ until, own }) {
 
 export const LIMIT = 24
 export const DEFAULT_FILTERS = { q: '', category: '', min_price: '', max_price: '', condition: '', size: '', brand: '', color: '', material: '', type: '', sort: 'newest' }
-export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'preferences', 'settings', 'notifications', 'email', 'security', 'support', 'admin', 'purchases', 'selling', 'saved', 'settings-menu']
+export const ACCOUNT_SECTIONS = ['overview', 'wallet', 'sales', 'dashboard', 'listings', 'orders', 'returns', 'claims', 'bids', 'offers', 'messages', 'favorites', 'following', 'recent', 'addresses', 'searches', 'preferences', 'settings', 'notifications', 'email', 'security', 'support', 'admin', 'purchases', 'selling', 'saved', 'settings-menu']
 export const ACCOUNT_LABELS = {
-  overview: 'Overview', wallet: 'Wallet', dashboard: 'Dashboard', listings: 'My listings', orders: 'Orders', returns: 'Returns', claims: 'Claims',
+  overview: 'Overview', wallet: 'Wallet', dashboard: 'Dashboard', listings: 'My listings', orders: 'Orders', sales: 'Sales', returns: 'Returns', claims: 'Claims',
   bids: 'Bids', offers: 'Offers', messages: 'Messages', favorites: 'Favorites', following: 'Following', recent: 'Recently viewed',
   addresses: 'Addresses', searches: 'Saved searches', preferences: 'Preferences', settings: 'Seller settings', notifications: 'Notifications', email: 'Email', security: 'Security', support: 'Help & support', admin: 'Admin', purchases: 'Purchases', selling: 'Selling', saved: 'Favorites', 'settings-menu': 'Settings',
 }
@@ -1332,6 +1332,9 @@ function BuyItNow({ lot, onBuy }) {
   )
 }
 
+// Feature 48: the full-screen photo viewer (zoom, pan, swipe, arrows) is loaded the first time someone opens a photo.
+const PhotoZoom48 = lazy(() => import('./PhotoZoom48.jsx'))
+
 export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer }) {
   const [amount, setAmount] = useState('')
   const [idx, setIdx] = useState(0)
@@ -1345,6 +1348,8 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const [buyQty, setBuyQty] = useState(1)
   const [pickErr, setPickErr] = useState('')
   const touchX = useRef(null)
+  const [zoomOpen, setZoomOpen] = useState(false)
+  const swiped = useRef(false)
   const { narrow, width } = useMedia()
   const desktop = width >= 900
   const photoCount = lot ? lotImageList(lot.image_keys).length : 0
@@ -1353,7 +1358,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   useFocusTrap(!!lot, overlayRef, { onEscape: onClose })
   const [liveLot, setLiveLot] = useState(null)
   const [bidHistory, setBidHistory] = useState([])
-  useEffect(() => { setIdx(0); setLiveLot(null); setBidHistory([]); setAmount(''); setPicked([]); setBuyQty(1); setPickErr('') }, [lot && lot.id])
+  useEffect(() => { setIdx(0); setZoomOpen(false); setLiveLot(null); setBidHistory([]); setAmount(''); setPicked([]); setBuyQty(1); setPickErr('') }, [lot && lot.id])
   useEffect(() => {
     const el = typeof document !== 'undefined' ? document.getElementById('item-boot-photo') : null
     if (!el) return
@@ -1496,14 +1501,15 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
 
   const photoStage = (
     <div style={{ position: 'relative', background: '#f5f5f5', width: '100%', height: desktop ? 'min(64vh, 640px)' : (narrow ? 320 : 280), minHeight: desktop ? 360 : undefined, borderRadius: desktop ? 16 : 0, overflow: 'hidden', touchAction: 'pan-y' }}
-      onTouchStart={e => { touchX.current = e.touches[0].clientX }}
+      onTouchStart={e => { touchX.current = e.touches[0].clientX; swiped.current = false }}
       onTouchEnd={e => {
         if (touchX.current == null || list.length < 2) return
         const dx = e.changedTouches[0].clientX - touchX.current
         touchX.current = null
-        if (Math.abs(dx) > 40) { if (dx < 0) next(); else prev() }
+        if (Math.abs(dx) > 40) { swiped.current = true; if (dx < 0) next(); else prev() }
       }}>
-      <img src={imgSrc} alt={lotPhotoAlt(lot, idx)} width={800} height={800} fetchPriority={idx === 0 ? 'high' : 'low'} loading={idx === 0 ? 'eager' : 'lazy'} decoding={idx === 0 ? 'async' : 'async'} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      <img src={imgSrc} alt={lotPhotoAlt(lot, idx)} width={800} height={800} fetchPriority={idx === 0 ? 'high' : 'low'} loading={idx === 0 ? 'eager' : 'lazy'} decoding={idx === 0 ? 'async' : 'async'} draggable={false} onClick={() => { if (!swiped.current && list.length > 0) setZoomOpen(true) }} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', cursor: list.length > 0 ? 'zoom-in' : undefined }} />
+      {list.length > 0 && <button type="button" className="photo-zoom-open" onClick={() => setZoomOpen(true)} aria-label="Zoom photo" style={{ position: 'absolute', bottom: 8, left: 10, background: 'rgba(0,0,0,0.55)', color: '#fff', border: 'none', borderRadius: 999, minWidth: 36, height: 36, padding: '0 11px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>⤢ Zoom</button>}
       {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
       <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
       <button onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
@@ -1518,9 +1524,9 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   )
 
   const thumbs = list.length > 1 ? (
-    <div role="group" aria-label="Photo thumbnails" style={{ display: 'flex', gap: 8, padding: desktop ? '10px 0 0' : '8px 12px', overflowX: 'auto' }}>
+    <div role="group" aria-label="Photo thumbnails" style={{ position: 'relative', display: 'flex', gap: 8, padding: desktop ? '10px 0 0' : '8px 12px', overflowX: 'auto' }}>
       {list.map((k, i) => (
-        <button key={k + i} type="button" onClick={() => setIdx(i)} aria-label={`Show photo ${i + 1} of ${list.length}`} aria-pressed={i === idx} style={{ padding: 0, background: 'none', border: 'none', flexShrink: 0, cursor: 'pointer', borderRadius: 8 }}>
+        <button key={k + i} type="button" ref={i === idx ? (el) => { const c = el && el.parentElement; if (c && c.scrollWidth > c.clientWidth) c.scrollLeft = el.offsetLeft - c.clientWidth / 2 + el.offsetWidth / 2 } : undefined} onClick={() => setIdx(i)} aria-label={`Show photo ${i + 1} of ${list.length}`} aria-pressed={i === idx} style={{ padding: 0, background: 'none', border: 'none', flexShrink: 0, cursor: 'pointer', borderRadius: 8 }}>
           <img src={lotImageSrc(lot.image_keys, i, { w: 200 })} alt="" loading="lazy" decoding="async" style={{ display: 'block', width: desktop ? 64 : 48, height: desktop ? 64 : 48, objectFit: 'cover', borderRadius: 8, border: i === idx ? '2px solid #111' : '2px solid transparent', opacity: i === idx ? 1 : 0.7 }} />
         </button>
       ))}
@@ -1819,6 +1825,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       </div>,
       document.body
     )}
+    {zoomOpen && list.length > 0 && <Suspense fallback={null}><PhotoZoom48 imageKeys={lot.image_keys} index={idx} onIndex={setIdx} onClose={() => setZoomOpen(false)} title={lot.title} wide={desktop} /></Suspense>}
     <div ref={overlayRef} className="lot-detail-overlay" role="dialog" aria-modal="true" aria-label={lot.title || 'Listing'} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 300, display: 'flex', alignItems: narrow ? 'stretch' : 'flex-start', justifyContent: 'center', padding: narrow ? 0 : 16, overflow: 'hidden' }} onClick={onClose} onWheel={e => { if (e.target === e.currentTarget) e.preventDefault() }}>
       <div className="lot-detail-panel" style={{ background: '#fff', borderRadius: narrow ? 0 : 20, maxWidth: desktop ? 1120 : 560, width: '100%', maxHeight: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', height: narrow ? '100dvh' : 'min(94vh, calc(100dvh - 24px))', display: 'flex', flexDirection: 'column', overflow: 'hidden', overscrollBehavior: 'contain' }} onClick={e => e.stopPropagation()}>
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>

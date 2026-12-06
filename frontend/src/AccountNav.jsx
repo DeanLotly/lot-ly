@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 export const ACCOUNT_AREAS = [
   { id: 'overview', label: 'Overview', landing: 'overview', items: ['overview'] },
   { id: 'purchases', label: 'Purchases', hub: 'purchases', landing: 'orders', items: ['orders', 'bids', 'offers', 'returns', 'claims'], blurb: 'Orders, bids, offers and returns' },
-  { id: 'selling', label: 'Selling', hub: 'selling', landing: 'dashboard', items: ['dashboard', 'listings', 'settings'], blurb: 'Dashboard, listings and seller settings' },
+  { id: 'selling', label: 'Selling', hub: 'selling', landing: 'sales', items: ['sales', 'dashboard', 'listings', 'settings'], blurb: 'Sales to ship, dashboard, listings and seller settings' },
   { id: 'messages', label: 'Messages', landing: 'messages', items: ['messages'] },
   { id: 'saved', label: 'Favorites', hub: 'saved', landing: 'favorites', items: ['favorites', 'following', 'recent', 'searches'], blurb: 'Favorites, followed sellers and saved searches' },
   { id: 'wallet', label: 'Wallet', landing: 'wallet', items: ['wallet'] },
@@ -16,7 +16,7 @@ export const ACCOUNT_AREAS = [
 ]
 
 export const SECTION_HELP = {
-  orders: 'Track, return or review what you bought', bids: 'Auctions you are bidding on', offers: 'Offers you made and received', returns: 'Start or follow a return', claims: 'Buyer Protection claims',
+  orders: 'Track, return or review what you bought', sales: 'Orders to ship, track and review', bids: 'Auctions you are bidding on', offers: 'Offers you made and received', returns: 'Start or follow a return', claims: 'Buyer Protection claims',
   dashboard: 'Sales, orders to ship and payouts', listings: 'Edit, relist or end your listings', settings: 'Vacation mode, shipping rules and replies',
   favorites: 'Listings you saved', following: 'Sellers you follow', recent: 'Listings you looked at lately', searches: 'Searches you saved, with alerts',
   preferences: 'Tune your feed and categories', notifications: 'What you have been told about', email: 'Which emails we send you', security: 'Password and signing in', addresses: 'Where we ship your orders', support: 'Help and your support tickets',
@@ -38,7 +38,7 @@ const kids = (area) => area.items.filter((s) => s !== area.landing || area.items
 
 /** Badge counts per section and per area. */
 export const badgeMaps = (counts) => {
-  const bySection = { messages: counts.messages || 0, claims: counts.claims || 0, notifications: counts.notifications || 0, admin: counts.admin || 0 }
+  const bySection = { sales: counts.toShip || 0, messages: counts.messages || 0, claims: counts.claims || 0, notifications: counts.notifications || 0, admin: counts.admin || 0 }
   const byArea = {}
   for (const a of ACCOUNT_AREAS) byArea[a.id] = a.items.reduce((n, s) => n + (bySection[s] || 0), 0)
   return { bySection, byArea }
@@ -144,7 +144,7 @@ export function AccountBackBar({ section, labels, go }) {
 }
 
 /** Header avatar menu (desktop). */
-export function AccountMenu({ user, go, onLogout, unreadMessages = 0, showName = true }) {
+export function AccountMenu({ user, go, onLogout, unreadMessages = 0, toShip = 0, showName = true }) {
   const [open, setOpen] = useState(false)
   const root = useRef(null)
   const btn = useRef(null)
@@ -175,7 +175,7 @@ export function AccountMenu({ user, go, onLogout, unreadMessages = 0, showName =
   return (
     <div ref={root} className="account-menu" style={{ position: 'relative' }}>
       <button ref={btn} type="button" className="account-menu-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span className="account-avatar" aria-hidden="true">{initial}</span>
+        <span className="account-avatar" aria-hidden="true" style={{ position: 'relative' }}>{initial}{toShip > 0 && <span className="account-avatar-dot" style={{ position: 'absolute', top: -3, right: -3, width: 10, height: 10, borderRadius: '50%', background: '#fff8e6', border: '2px solid var(--accent, #9E3B12)', boxSizing: 'border-box' }} />}</span>
         <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>Account menu{showName ? ': ' : ''}</span>
         {showName && <span className="account-menu-name">{name}</span>}
         <span aria-hidden="true" style={{ fontSize: 10, opacity: 0.8 }}>▾</span>
@@ -183,7 +183,7 @@ export function AccountMenu({ user, go, onLogout, unreadMessages = 0, showName =
       {open && (
         <div className="account-menu-panel" role="menu" aria-label="Account" onKeyDown={onMenuKey}>
           {item('Purchases', '/account/orders')}
-          {item('Selling', '/account/dashboard')}
+          {item('Selling', '/account/sales', <Badge n={toShip} />)}
           {item('Messages', '/account/messages', <Badge n={unreadMessages} />)}
           {item('Favorites', '/account/favorites')}
           {item('Wallet', '/account/wallet')}

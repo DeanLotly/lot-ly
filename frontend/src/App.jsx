@@ -73,7 +73,6 @@ export default function App() {
   const [myBids, setMyBids] = useState([])
   const [offers, setOffers] = useState([])
   const [orders, setOrders] = useState([])
-  const [orderView, setOrderView] = useState('buying')
   const [convs, setConvs] = useState([])
   const [convsLoaded, setConvsLoaded] = useState(false)
   const [unreadTotal, setUnreadTotal] = useState(0)
@@ -159,6 +158,8 @@ export default function App() {
   const [notifPage, setNotifPage] = useState(1)
   const [notifLoadingMore, setNotifLoadingMore] = useState(false)
   const [unreadNotifs, setUnreadNotifs] = useState(0)
+  // Feature 48: paid orders the member still has to ship. Set from /api/orders (right after a sale or a shipment) and from the notification poll.
+  const [toShip, setToShip] = useState(0)
   const [catalogNotice, setCatalogNotice] = useState(getCatalogNotice())
   useEffect(() => subscribeCatalogNotice(setCatalogNotice), [])
   useLockBody(!!showAuth)
@@ -178,6 +179,7 @@ export default function App() {
       setClaims([])
       setUnreadTotal(0)
       setUnreadNotifs(0)
+      setToShip(0)
       setNotifItems([])
       setNotifOpen(false)
       setSavedSearches([])
@@ -261,6 +263,8 @@ export default function App() {
       setTimeout(() => setToast(''), 5000)
       go('/account/orders', true)
     }
+    // Feature 48: the seller's order list is Selling > Sales now. An old /account/orders?view=selling link lands there.
+    if (route.name === 'account' && route.section === 'orders' && /[?&]view=(selling|sales)\b/.test(loc)) go('/account/sales', true)
     if (route.name === 'home' && loc.includes('forgot=1')) { setAuthMode('forgot'); setShowAuth(true); go('/', true) }
   }, [loc])
 
@@ -453,7 +457,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return
-    if (accountSection === 'dashboard') loadOrders()
+    if (accountSection === 'dashboard' || accountSection === 'sales') loadOrders()
     if (accountSection === 'listings') loadMyLots()
     if (accountSection === 'offers') loadOffers()
     if (accountSection === 'searches') loadSavedSearches()
@@ -486,6 +490,7 @@ export default function App() {
     return apiJson('/api/notifications?limit=20&page=' + page).then(d => {
       if (!d.notifications) return ''
       setUnreadNotifs(d.unread_count || 0)
+      if (typeof d.to_ship === 'number') setToShip(d.to_ship)
       setNotifItems(prev => append ? [...prev, ...d.notifications] : d.notifications)
       setNotifPage(page)
       setNotifHasMore(!!d.has_more)
@@ -535,7 +540,7 @@ export default function App() {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
     apiFetch('/api/orders', { headers: { Authorization: 'Bearer ' + token } })
-      .then(r => r.json()).then(d => setOrders(d.orders || [])).catch(() => {})
+      .then(r => r.json()).then(d => { const list = d.orders || []; setOrders(list); setToShip(list.filter(o => o.role === 'seller' && o.status === 'pending').length) }).catch(() => {})
     loadStats()
   }
 
@@ -1292,7 +1297,7 @@ export default function App() {
     return registerServiceWorker({ onUpdate: (reg) => setSwUpdate(reg) })
   }, [])
 
-  const navCounts = { messages: unreadTotal || 0, claims: (claims || []).filter(c => c.needs_action).length, notifications: unreadNotifs || 0, admin: (user && user.is_admin) ? (adminClaims.length + adminReports.length) : 0 }
+  const navCounts = { messages: unreadTotal || 0, claims: (claims || []).filter(c => c.needs_action).length, notifications: unreadNotifs || 0, toShip: toShip || 0, admin: (user && user.is_admin) ? (adminClaims.length + adminReports.length) : 0 }
   return (
     <div className="app-root">
       <a className="skip-link" href="#main-content">Skip to content</a>
@@ -1331,7 +1336,7 @@ export default function App() {
                 {phone ? (
                   <button className="btn-ghost" onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
                 ) : (
-                  <AccountMenu user={user} go={go} onLogout={logout} unreadMessages={unreadTotal} showName={width >= 1000} />
+                  <AccountMenu user={user} go={go} onLogout={logout} unreadMessages={unreadTotal} toShip={toShip} showName={width >= 1000} />
                 )}
               </div>
             ) : (
@@ -1433,10 +1438,10 @@ export default function App() {
               const reviewDue = orders.filter(o => o.can_review)
               const claimDue = claims.filter(c => c.needs_action)
               checkoutDue.forEach(o => needs.push({ key: 'co-' + o.id, text: 'Complete checkout for “' + o.title + '”', go: () => { setOrderView('buying'); go('/account/orders') } }))
-              toShip.forEach(o => needs.push({ key: 'ship-' + o.id, text: 'Ship “' + o.title + '”', go: () => { setOrderView('selling'); go('/account/orders') } }))
+              toShip.forEach(o => needs.push({ key: 'ship-' + o.id, text: 'Ship “' + o.title + '”', go: () => { go('/account/sales') } }))
               claimDue.forEach(c => needs.push({ key: 'cl-' + c.id, text: 'Respond to a claim on “' + (c.lot_title || 'an order') + '”', go: () => { setOpenClaimId(c.id); go('/account/claims') } }))
               if (stats && stats.pendingOffers > 0) needs.push({ key: 'offers', text: stats.pendingOffers + (stats.pendingOffers === 1 ? ' pending offer' : ' pending offers') + ' to review', go: () => go('/account/offers') })
-              reviewDue.forEach(o => needs.push({ key: 'rev-' + o.id, text: 'Leave a review for “' + o.title + '”', go: () => { setOrderView(o.role === 'seller' ? 'selling' : 'buying'); go('/account/orders') } }))
+              reviewDue.forEach(o => needs.push({ key: 'rev-' + o.id, text: 'Leave a review for “' + o.title + '”', go: () => { go(o.role === 'seller' ? '/account/sales' : '/account/orders') } }))
               if (needs.length === 0) return null
               return (
                 <div style={{ marginBottom: 16 }}>
@@ -1455,7 +1460,7 @@ export default function App() {
               {orders.length === 0 ? (
                 <div style={{ color: '#6b6b6b', fontSize: 14 }}>No orders yet.</div>
               ) : orders.slice(0, 3).map(o => (
-                <div key={o.id} onClick={() => { setOrderView(o.role === 'seller' ? 'selling' : 'buying'); go('/account/orders') }} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}>
+                <div key={o.id} onClick={() => { go(o.role === 'seller' ? '/account/sales' : '/account/orders') }} style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }}>
                   <div>
                     <div style={{ fontSize: 14 }}>{o.title}</div>
                     <div style={{ fontSize: 12, color: '#6b6b6b' }}>{o.role === 'seller' ? 'Sold' : 'Bought'} · {o.status === 'awaiting_checkout' ? 'Awaiting checkout' : (o.status === 'awaiting_payment' ? 'Awaiting payment' : o.status)}</div>
@@ -1504,7 +1509,7 @@ export default function App() {
           />
         )}
         {tab === 'account' && user && accountSection === 'dashboard' && (
-          <SellerDashboard stats={stats} myLots={myLots} onLowerPrice={lowerPrice} reloadKey={stats} onNav={(sec, view) => { if (view) setOrderView(view); go('/account/' + sec) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} onReloadLots={loadMyLots} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />
+          <SellerDashboard stats={stats} myLots={myLots} onLowerPrice={lowerPrice} reloadKey={stats} onNav={(sec, view) => { go('/account/' + (sec === 'orders' && view === 'selling' ? 'sales' : sec)) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} onReloadLots={loadMyLots} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />
         )}
         {tab === 'account' && user && accountSection === 'returns' && (
           <ReturnsPage />
@@ -1523,23 +1528,31 @@ export default function App() {
             : <AdminConsole claims={adminClaims} reports={adminReports} onOpenClaim={setOpenClaimId} onReloadReports={loadAdminClaims} />
         )}
         {tab === 'account' && user && accountSection === 'addresses' && <AddressBook />}
-        {tab === 'account' && user && accountSection === 'orders' && (
-          <div style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-              {[['buying', 'Purchases', 'buyer'], ['selling', 'Sales', 'seller']].map(([key, label, role]) => (
-                <div key={key} onClick={() => setOrderView(key)} style={{ flex: 1, textAlign: 'center', padding: '10px 0', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: orderView === key ? '#111' : '#fff', color: orderView === key ? '#fff' : '#333', border: '1px solid #eee' }}>
-                  {label} ({orders.filter(o => o.role === role).length})
-                </div>
+        {tab === 'account' && user && (accountSection === 'orders' || accountSection === 'sales') && (() => {
+          const selling = accountSection === 'sales'
+          const mine = orders.filter(o => o.role === (selling ? 'seller' : 'buyer'))
+          const otherCount = orders.filter(o => o.role === (selling ? 'buyer' : 'seller')).length
+          const toShipNow = selling ? mine.filter(o => o.status === 'pending').length : 0
+          return (
+            <div className={selling ? 'sales-page' : 'purchases-page'} style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selling ? 'Sales' : 'Purchases'} ({mine.length})</h2>
+                {selling && toShipNow > 0 && <span className="sales-to-ship" style={{ fontSize: 13, fontWeight: 600, color: '#9E3B12' }}>{toShipNow} to ship</span>}
+              </div>
+              {mine.length === 0 && (
+                <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 12 }}>{selling ? 'No sales yet. When something sells it shows up here, ready to ship.' : 'No purchases yet'}</div>
+              )}
+              {mine.map(o => (
+                <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
               ))}
+              {otherCount > 0 && (
+                <button type="button" className="orders-switch" onClick={() => go(selling ? '/account/orders' : '/account/sales')} style={{ background: 'none', border: 'none', color: '#9E3B12', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '8px 0', textDecoration: 'underline' }}>
+                  {selling ? 'Looking for things you bought? Go to Purchases' : 'Selling something? Go to Sales'}
+                </button>
+              )}
             </div>
-            {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).length === 0 && (
-              <div style={{ color: '#6b6b6b', fontSize: 14 }}>{orderView === 'selling' ? 'No sales yet' : 'No purchases yet'}</div>
-            )}
-            {orders.filter(o => o.role === (orderView === 'selling' ? 'seller' : 'buyer')).map(o => (
-              <OrderCard key={o.id} order={o} onAction={orderAction} onClaim={openClaim} onViewClaim={(id) => { setOpenClaimId(id); go('/account/claims') }} onReview={submitReview} onCheckout={openCheckout} onReload={loadOrders} />
-            ))}
-          </div>
-        )}
+          )
+        })()}
         {tab === 'account' && user && accountSection === 'following' && (
           <FollowingShops onOpenShop={(s) => go(s.path || ('/shop/' + encodeURIComponent(s.username || s.id)))} />
         )}
@@ -1575,7 +1588,7 @@ export default function App() {
           </div>
         )}
         {tab === 'account' && user && accountSection === 'wallet' && (
-          <WalletPage wallet={wallet} onReload={loadWallet} onOpenOrder={(id) => { setOrderView('selling'); go('/account/orders') }} />
+          <WalletPage wallet={wallet} onReload={loadWallet} onOpenOrder={(id) => { go('/account/sales') }} />
         )}
         {tab === 'account' && user && accountSection === 'bids' && (
           <div style={{ marginBottom: 16 }}>
@@ -1614,6 +1627,12 @@ export default function App() {
               const d = await (await apiFetch('/api/saved-searches/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() })).json()
               if (d.error) { setToast(d.error); setTimeout(() => setToast(''), 2500); return }
               setSavedSearches(prev => prev.filter(x => x.id !== id))
+            }}
+            onGo={go}
+            onUpdate={async (id, patch) => {
+              const d = await (await apiFetch('/api/saved-searches/' + encodeURIComponent(id), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(patch) })).json()
+              if (d.error) { setToast(d.error); setTimeout(() => setToast(''), 2500); return }
+              setSavedSearches(prev => prev.map(x => x.id === id ? { ...x, alerts: d.search.alerts, email_digest: d.search.email_digest } : x))
             }}
             onRename={async (id, name) => {
               const d = await (await apiFetch('/api/saved-searches/' + encodeURIComponent(id), { method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ name }) })).json()
@@ -1731,7 +1750,7 @@ export default function App() {
       {phone && <nav className="tabbar" aria-label="Primary" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
         {['Home', 'Following', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
           <button type="button" key={item} className={'tab-item' + (navItemActive(item, route.name) ? ' is-active' : '')} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: navItemActive(item, route.name) ? '#22180F' : '#5C4A3A', fontWeight: navItemActive(item, route.name) ? 700 : 500, fontSize: 11, cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, padding: '4px 0', background: 'none', border: 'none' }} aria-current={navItemActive(item, route.name) ? 'page' : undefined}>
-            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && (unreadTotal + unreadNotifs) > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal + unreadNotifs}</span>}</div>
+            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && (unreadTotal + unreadNotifs + toShip) > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal + unreadNotifs + toShip}</span>}</div>
             <span style={{ color: navItemActive(item, route.name) ? '#22180F' : '#5C4A3A' }}>{item}</span>
           </button>
         ))}

@@ -1397,16 +1397,17 @@ export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix
   const aria = (k) => ({ 'aria-invalid': err(k) ? 'true' : undefined, 'aria-describedby': err(k) ? idPrefix + '-' + k + '-err' : undefined })
   const msg = (k) => err(k) ? <div id={idPrefix + '-' + k + '-err'} role="alert" className="addr-error" style={{ color: '#A33B24', fontSize: 12, marginTop: 3 }}>{err(k)}</div> : null
   const us = isUsCountry(value.country)
+  const lab = (k, text) => <label htmlFor={idPrefix + '-' + k} className="addr-label" style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#5a4a3c', margin: '0 0 3px 2px' }}>{text}</label>
   return (
     <div className="address-fields" style={{ display: 'grid', gap: 8 }}>
-      {showLabel && <input placeholder="Label, like Home or Work (optional)" aria-label="Address label" autoComplete="off" maxLength={30} value={value.label || ''} onChange={e => set('label', e.target.value)} style={{ ...input('label'), minHeight: 40 }} />}
-      <div><input placeholder="Full name" aria-label="Full name" autoComplete="name" value={value.name} onChange={e => set('name', e.target.value)} onBlur={() => blur('name')} style={input('name')} {...aria('name')} />{msg('name')}</div>
-      <div><input placeholder="Address line 1" aria-label="Street address" autoComplete="address-line1" value={value.line1} onChange={e => set('line1', e.target.value)} onBlur={() => blur('line1')} style={input('line1')} {...aria('line1')} />{msg('line1')}</div>
-      <input placeholder="Address line 2 (optional)" aria-label="Apartment, suite or unit" autoComplete="address-line2" value={value.line2} onChange={e => set('line2', e.target.value)} style={input('line2')} />
-      <div><input placeholder="City" aria-label="City" autoComplete="address-level2" value={value.city} onChange={e => set('city', e.target.value)} onBlur={() => blur('city')} style={input('city')} {...aria('city')} />{msg('city')}</div>
+      {showLabel && <div>{lab('label', 'Name this address (optional)')}<input id={idPrefix + '-label'} placeholder="Label, like Home or Work (optional)" aria-label="Address label" autoComplete="off" maxLength={30} value={value.label || ''} onChange={e => set('label', e.target.value)} style={{ ...input('label'), minHeight: 40 }} /></div>}
+      <div>{lab('name', 'Full name')}<input id={idPrefix + '-name'} placeholder="Full name" aria-label="Full name" autoComplete="name" value={value.name} onChange={e => set('name', e.target.value)} onBlur={() => blur('name')} style={input('name')} {...aria('name')} />{msg('name')}</div>
+      <div>{lab('line1', 'Street address')}<input id={idPrefix + '-line1'} placeholder="Address line 1" aria-label="Street address" autoComplete="address-line1" value={value.line1} onChange={e => set('line1', e.target.value)} onBlur={() => blur('line1')} style={input('line1')} {...aria('line1')} />{msg('line1')}</div>
+      <div>{lab('line2', 'Apartment, suite or unit (optional)')}<input id={idPrefix + '-line2'} placeholder="Address line 2 (optional)" aria-label="Apartment, suite or unit" autoComplete="address-line2" value={value.line2} onChange={e => set('line2', e.target.value)} style={input('line2')} /></div>
+      <div>{lab('city', 'City')}<input id={idPrefix + '-city'} placeholder="City" aria-label="City" autoComplete="address-level2" value={value.city} onChange={e => set('city', e.target.value)} onBlur={() => blur('city')} style={input('city')} {...aria('city')} />{msg('city')}</div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <input placeholder="State" aria-label="State" autoComplete="address-level1" list={us ? idPrefix + '-states' : undefined} value={value.state}
+          {lab('state', 'State')}<input id={idPrefix + '-state'} placeholder="State" aria-label="State" autoComplete="address-level1" list={us ? idPrefix + '-states' : undefined} value={value.state}
             onChange={e => set('state', e.target.value)}
             onBlur={() => { blur('state'); const c = us && normalizeUsState(value.state); if (c && c !== value.state) set('state', c) }}
             style={input('state')} {...aria('state')} />
@@ -1419,7 +1420,7 @@ export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix
           {msg('state')}
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <input placeholder="ZIP" aria-label="ZIP code" autoComplete="postal-code" inputMode={us ? 'numeric' : 'text'} value={value.zip} onChange={e => set('zip', e.target.value)}
+          {lab('zip', 'ZIP code')}<input id={idPrefix + '-zip'} placeholder="ZIP" aria-label="ZIP code" autoComplete="postal-code" inputMode={us ? 'numeric' : 'text'} value={value.zip} onChange={e => set('zip', e.target.value)}
             onBlur={() => { blur('zip'); const z = us && normalizeZip(value.zip); if (z && z !== value.zip) set('zip', z) }}
             style={input('zip')} {...aria('zip')} />
           {msg('zip')}
@@ -1434,7 +1435,7 @@ export function AddressFields({ value, onChange, showErrors, showLabel, idPrefix
           </label>
         </div>
       )}
-      <input placeholder="Country" autoComplete="country" value={value.country} onChange={e => set('country', e.target.value)} style={input('country')} />
+      <div>{lab('country', 'Country')}<input id={idPrefix + '-country'} placeholder="Country" aria-label="Country" autoComplete="country" value={value.country} onChange={e => set('country', e.target.value)} style={input('country')} /></div>
     </div>
   )
 }
@@ -1547,7 +1548,7 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, onC
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>Total</span><span>{money(quote.total)}</span></div>
               {quote.payment_method === 'card'
                 ? <div style={{ fontSize: 11, color: '#666', marginTop: 8 }}>You'll pay by card on Stripe's secure page. Lot-ly never sees your card number. The item is held for you for about 30 minutes while you pay.</div>
-                : <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>Card payments are coming soon. For now this checkout records the order on your Lot-ly ledger; you are not charged real money here.</div>}
+                : <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>Card payments are coming soon. For now this places your order without charging real money.</div>}
             </div>
             {quote.shipping_type === 'pickup' ? (
               <div style={{ marginBottom: 8, padding: 12, background: '#f6f4f1', borderRadius: 10, fontSize: 13 }}>
@@ -2247,33 +2248,53 @@ export function OfferChainCard({ chain, user, onRespond }) {
     </div>
   )
 }
-export function SavedSearchesPage({ searches, onOpen, onDelete, onRename }) {
+export function SavedSearchesPage({ searches, onOpen, onDelete, onRename, onUpdate, onGo }) {
   const [renaming, setRenaming] = useState(null)
   const [name, setName] = useState('')
+  const [busy, setBusy] = useState('')
   if (!searches) return <div className="saved-searches-page"><div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div><div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div></div>
+  // Show the new state at once; the server answer replaces it (or, on an error, the old state comes back).
+  const [optim, setOptim] = useState({})
+  const change = async (id, patch) => {
+    setBusy(id); setOptim(o => ({ ...o, [id]: { ...(o[id] || {}), ...patch, ...(patch.alerts === false ? { email_digest: false } : {}) } }))
+    try { await onUpdate(id, patch) } finally { setBusy(''); setOptim(o => { const { [id]: _drop, ...rest } = o; return rest }) }
+  }
+  const toggle = { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#3a2e24', minHeight: 32, cursor: 'pointer' }
   return (
     <div className="saved-searches-page">
-      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Saved searches</div>
+      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Saved searches</div>
+      <div style={{ color: '#6b6b6b', fontSize: 13, marginBottom: 12 }}>We tell you in the app when a new listing matches. Turn on the daily email if you also want a short digest. It follows your <button type="button" onClick={() => onGo && onGo('/account/notifications')} style={{ background: 'none', border: 'none', padding: 0, color: '#9E3B12', textDecoration: 'underline', cursor: 'pointer', fontSize: 13 }}>notification settings</button>.</div>
       {searches.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14 }}>No saved searches yet. Run a search and tap “Save search”.</div> : null}
-      {searches.map(s => (
-        <div key={s.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
+      {searches.map(s0 => { const s = { ...s0, ...(optim[s0.id] || {}) }; return (
+        <div key={s.id} className="saved-search-card" style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
           {renaming === s.id ? (
             <div style={{ display: 'flex', gap: 8 }}>
-              <input value={name} onChange={e => setName(e.target.value)} style={{ flex: 1, padding: '8px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14 }} />
+              <input value={name} onChange={e => setName(e.target.value)} aria-label="Search name" style={{ flex: 1, padding: '8px 10px', border: '1px solid #e5e5e5', borderRadius: 8, fontSize: 14 }} />
               <button onClick={() => { onRename(s.id, name); setRenaming(null) }} style={{ padding: '6px 12px', background: '#111', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12 }}>Save</button>
             </div>
           ) : (
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
               <div onClick={() => onOpen(s)} style={{ cursor: 'pointer', flex: 1 }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{s.name}</div>
-                <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>{defaultSearchName(s.filters)}{s.filters && s.filters.q && s.name !== s.filters.q ? '' : ''}</div>
+                <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 2 }}>{defaultSearchName(s.filters)}</div>
               </div>
               <button onClick={() => { setRenaming(s.id); setName(s.name) }} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 6, padding: '4px 8px', fontSize: 12, cursor: 'pointer' }}>Rename</button>
               <button onClick={() => onDelete(s.id)} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 6, padding: '4px 8px', fontSize: 12, cursor: 'pointer', color: '#c00' }}>Delete</button>
             </div>
           )}
+          <div style={{ display: 'grid', gap: 2, marginTop: 8, borderTop: '1px solid #f0ebe6', paddingTop: 6 }}>
+            <label className="ss-alerts" style={toggle}>
+              <input type="checkbox" checked={!!s.alerts} disabled={busy === s.id} onChange={e => change(s.id, { alerts: e.target.checked })} />
+              <span>Tell me in the app about new matches</span>
+            </label>
+            <label className="ss-digest" style={{ ...toggle, opacity: s.alerts ? 1 : 0.5 }}>
+              <input type="checkbox" checked={!!s.email_digest} disabled={!s.alerts || busy === s.id} onChange={e => change(s.id, { email_digest: e.target.checked })} />
+              <span>Also email me a daily digest</span>
+            </label>
+            {s.last_match_at ? <div style={{ fontSize: 12, color: '#6b6b6b' }}>Last match {(() => { const a = timeAgo(s.last_match_at); return a === 'now' ? 'just now' : /^\d+[mhd]$/.test(a) ? a + ' ago' : 'on ' + a })()}</div> : <div style={{ fontSize: 12, color: '#6b6b6b' }}>No matches yet</div>}
+          </div>
         </div>
-      ))}
+      ) })}
     </div>
   )
 }
@@ -2589,7 +2610,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
       {(stats.to_ship > 0 || stats.pendingOffers > 0 || stats.claims_to_respond > 0) && (
         <div style={{ background: '#fff8e6', border: '1px solid #f0d58a', borderRadius: 12, padding: 12, marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Needs your attention</div>
-          {stats.to_ship > 0 && <div onClick={() => onNav('orders', 'selling')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>📦 {stats.to_ship} {stats.to_ship === 1 ? 'order' : 'orders'} to ship →</div>}
+          {stats.to_ship > 0 && <div onClick={() => onNav('sales')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>📦 {stats.to_ship} {stats.to_ship === 1 ? 'order' : 'orders'} to ship →</div>}
           {stats.claims_to_respond > 0 && <div onClick={() => onNav('claims')} style={{ fontSize: 13, cursor: 'pointer', marginBottom: 4 }}>🛡 {stats.claims_to_respond} buyer {stats.claims_to_respond === 1 ? 'claim needs' : 'claims need'} your response →</div>}
           {stats.pendingOffers > 0 && <div onClick={() => onNav('offers')} style={{ fontSize: 13, cursor: 'pointer' }}>💬 {stats.pendingOffers} pending {stats.pendingOffers === 1 ? 'offer' : 'offers'} →</div>}
         </div>
@@ -2600,14 +2621,14 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
         <StatTile label="Paid out" value={money(stats.payout_completed)} sub="confirmed orders" />
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
-        <StatTile label="Total sales" value={stats.sales || 0} sub={`${stats.completed || 0} completed`} onClick={() => onNav('orders', 'selling')} />
+        <StatTile label="Total sales" value={stats.sales || 0} sub={`${stats.completed || 0} completed`} onClick={() => onNav('sales')} />
         <StatTile label="Revenue (net of fees)" value={money(stats.revenue)} sub="item price; buyer pays the fee" />
-        <StatTile label="To ship" value={stats.to_ship || 0} sub={`${stats.in_transit || 0} in transit · ${stats.awaiting_confirmation || 0} awaiting confirmation`} onClick={() => onNav('orders', 'selling')} />
+        <StatTile label="To ship" value={stats.to_ship || 0} sub={`${stats.in_transit || 0} in transit · ${stats.awaiting_confirmation || 0} awaiting confirmation`} onClick={() => onNav('sales')} />
         <StatTile label="Pending offers" value={stats.pendingOffers || 0} onClick={() => onNav('offers')} />
         <StatTile label="Active listings" value={stats.active || 0} />
         <StatTile label="Sold listings" value={stats.sold_listings || 0} sub={stats.ended ? `${stats.ended} ended unsold` : undefined} />
         <StatTile label="Listing views" value={(stats.views_total || 0).toLocaleString()} />
-        {stats.cancelled > 0 && <StatTile label="Cancelled orders" value={stats.cancelled} sub={stats.seller_cancelled_90d ? `${stats.seller_cancelled_90d} on your side in the last 90 days` : 'none caused by you'} onClick={() => onNav('orders', 'selling')} />}
+        {stats.cancelled > 0 && <StatTile label="Cancelled orders" value={stats.cancelled} sub={stats.seller_cancelled_90d ? `${stats.seller_cancelled_90d} on your side in the last 90 days` : 'none caused by you'} onClick={() => onNav('sales')} />}
         {stats.bundle_orders > 0 && <StatTile label="Bundle orders" value={stats.bundle_orders} sub={`${stats.items_sold || 0} items sold · ${money(stats.bundle_discounts)} in discounts`} />}
       </div>
       <SalesChart daily={stats.daily || []} />
@@ -2688,7 +2709,7 @@ export function SellerDashboard({ stats, myLots, onNav, onSell, onOpenLot, onRel
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button onClick={() => onNav('orders', 'selling')} style={link}>Orders</button>
+        <button onClick={() => onNav('sales')} style={link}>Orders</button>
         <button onClick={() => onNav('offers')} style={link}>Offers</button>
         <button onClick={() => onNav('messages')} style={link}>Messages</button>
         <button onClick={onSell} style={{ ...link, background: '#111', color: '#fff', border: 'none' }}>+ New listing</button>
