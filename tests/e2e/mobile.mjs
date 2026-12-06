@@ -142,16 +142,16 @@ try {
       await page.waitForTimeout(500)
       await shot(page, vp, '08-account')
 
-      const shop = page.getByRole('button', { name: /Shop bundle/i })
+      const shop = page.getByRole('button', { name: /Add several to cart|Shop bundle/i })
       // bundle from a seller page if available
       if (pub.sellerId) {
         await page.goto(SITE + '/seller/' + pub.sellerId, { waitUntil: 'networkidle' })
         await page.waitForTimeout(400)
         if (await shop.count()) {
           await shop.first().click()
-          await page.getByRole('button', { name: /Checkout bundle/i }).waitFor({ timeout: 8000 }).catch(() => {})
+          await page.getByRole('button', { name: /View cart|Checkout bundle/i }).waitFor({ timeout: 8000 }).catch(() => {})
           await shot(page, vp, '06-bundle')
-          const co = page.getByRole('button', { name: /Checkout bundle/i })
+          const co = page.getByRole('button', { name: /View cart|Checkout bundle/i })
           if (await co.count() && await co.isEnabled()) {
             await co.click()
             await page.waitForSelector('text=Checkout', { timeout: 8000 })
