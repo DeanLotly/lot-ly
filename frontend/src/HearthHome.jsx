@@ -165,8 +165,8 @@ export function HearthHero({ listedCount, auctionCount, onShop, onSell }) {
     <section className="hero-band bleed" aria-label="Welcome">
       <div className="page-shell hero-band-inner">
         <div className="hero-copy">
-          <p className="hero-kicker">A neighborhood market, online</p>
-          <h1 className="hero-title">Bid. Win. Own.</h1>
+          <p className="hero-kicker">Buy · Sell · Bid</p>
+          <h1 className="hero-title">Your neighborhood market, online.</h1>
           <p className="hero-sub">A warm market for things with a past — clothes, home goods, electronics and the odd treasure.</p>
           <div className="hero-ctas">
             <button type="button" className="hero-cta hero-cta-primary" onClick={onShop}>Start shopping</button>
@@ -407,19 +407,19 @@ export function HearthMarketSections({ lots, loading, onOpen, onWatch, watch, on
           {showPlaceholders ? <RailPlaceholders /> : railFor(data.ending, handlers)}
         </Band>
       )}
-      <Band parchment kicker="Fresh to the stall" title="Just listed">
+      <Band parchment kicker="New today" title="Just listed">
         {showPlaceholders ? <RailPlaceholders /> : railFor(data.listed, handlers)}
       </Band>
       <Band kicker="Little finds" title="Under $20">
-        {showPlaceholders ? <RailPlaceholders /> : (data.under.length ? railFor(data.under, handlers) : <div className="hearth-rail-empty">Nothing under $20 in this aisle right now.</div>)}
+        {showPlaceholders ? <RailPlaceholders /> : (data.under.length ? railFor(data.under, handlers) : <div className="hearth-rail-empty">Nothing under $20 right now.</div>)}
       </Band>
       <Band
         parchment
         kicker="Seller spotlight"
-        title={data.spotlight ? data.spotlight.name : 'A stall to watch'}
+        title={data.spotlight ? data.spotlight.name : 'Seller spotlight'}
         extra={data.spotlight ? (
           <button type="button" className="hearth-spotlight-link" onClick={() => onSeller && onSeller(data.spotlight.seller_id)}>
-            {data.spotlight.count > 0 ? `★ ${Number(data.spotlight.rating).toFixed(1)} · ` : ''}{data.spotlight.lots.length} items in this market · Visit stall
+            {data.spotlight.count > 0 ? `★ ${Number(data.spotlight.rating).toFixed(1)} · ` : ''}{data.spotlight.lots.length} items in this market · Visit shop
           </button>
         ) : null}
       >

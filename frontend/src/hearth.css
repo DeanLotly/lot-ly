@@ -137,7 +137,8 @@
 [data-theme="hearth"] .hero-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(40px, 6vw, 72px);
+  font-size: clamp(40px, 5vw, 60px);
+  text-wrap: balance;
   line-height: 1.05;
   font-weight: 700;
   letter-spacing: -0.03em;

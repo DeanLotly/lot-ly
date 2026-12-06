@@ -1310,7 +1310,7 @@ export default function App() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
             <a href="/" className="site-wordmark" onClick={(e) => { e.preventDefault(); go('/') }} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer', color: 'inherit', textDecoration: 'none' }}>Lot-ly</a>
-            <div className="site-tagline" style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>BID. WIN. OWN.</div>
+            <div className="site-tagline" style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>YOUR NEIGHBORHOOD MARKET, ONLINE.</div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: phone ? 0 : 18, flexWrap: 'wrap', justifyContent: 'flex-end', minHeight: 44 }}>
             {!phone && (
@@ -1641,7 +1641,7 @@ export default function App() {
         )}
         {tab === 'account' && !user && (
           <EmptyState
-            title="Your stall is just a sign-in away"
+            title="Sign in to see your account"
             body="Sign in to see orders, listings, messages and your wallet."
             action={<button onClick={() => setShowAuth(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '12px 24px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>}
           />
@@ -1656,7 +1656,7 @@ export default function App() {
         )}
         {tab === 'home' && (
           <div className="market-feed-head" id="hearth-market">
-            <h2>{filters.type === 'sold' ? 'Recently sold' : filtersActive(filters) ? 'In this aisle' : 'In the market'}</h2>
+            <h2>{filters.type === 'sold' ? 'Recently sold' : filtersActive(filters) ? 'Matching items' : 'In the market'}</h2>
             {user && filters.type !== 'sold' && (
               <div className="home-feed-tabs">
                 <button type="button" className={'home-feed-tab' + (homeFeed === 'for_you' ? ' is-on' : '')} onClick={() => switchHomeFeed('for_you')}>For you</button>
@@ -1697,8 +1697,8 @@ export default function App() {
         )}
         {tab === 'home' && !(usingForYou ? feedLoading : lotsLoading) && browseLots.length === 0 && (
           <EmptyState
-            title={filters.type === 'sold' ? 'No sold items here yet' : filtersActive(filters) ? 'Nothing in this aisle' : (usingForYou ? 'Nothing in For you yet' : 'The stalls are empty')}
-            body={filters.type === 'sold' ? 'Completed sales show up here, with their sold price and date. Try a broader search or another category.' : filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : (usingForYou ? 'Like a few items, follow a shop, or tune your feed to help us pick stalls for you. Newest is still just below.' : 'Be the first to list something with a past.')}
+            title={filters.type === 'sold' ? 'No sold items here yet' : filtersActive(filters) ? 'No matches' : (usingForYou ? 'Nothing in For you yet' : 'No listings yet')}
+            body={filters.type === 'sold' ? 'Completed sales show up here, with their sold price and date. Try a broader search or another category.' : filtersActive(filters) ? 'Try clearing a filter or searching for something else.' : (usingForYou ? 'Like a few items, follow a shop, or tune your feed to help us pick items for you. Newest is still just below.' : 'Be the first to list something with a past.')}
             action={filtersActive(filters)
               ? <button onClick={() => applyFilters(DEFAULT_FILTERS)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Clear filters</button>
               : <button onClick={() => setShowCreate(true)} style={{ background: '#111', color: '#fff', border: 'none', padding: '14px 28px', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>List a lot</button>}
