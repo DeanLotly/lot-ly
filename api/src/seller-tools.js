@@ -1,5 +1,6 @@
 import { saveLotPackage } from "./shipping.js";
 import { parseBuyNow, parseOfferRules } from "../../shared/negotiate.js";
+import { syncLotEffectivePrice } from "./shop-sale.js";
 
 export const BULK_LIMIT = 50;
 export const MAX_AUTO_RELIST = 10;
@@ -257,6 +258,7 @@ export const insertListingCopy = async (env, now, lot, opts = {}) => {
       await env.DB.prepare("UPDATE lots SET buy_now_cents = ?, auto_accept_cents = ?, auto_decline_cents = ? WHERE id = ?").bind(buyNow, accept, decline, id).run();
     }
   } catch (_e) { /* columns may not exist yet during rollout */ }
+  try { await syncLotEffectivePrice(env, { id, seller_id: lot.seller_id, current_bid: starting, listing_type: listingType, status }, now); } catch (_e) { /* price column arrives with migration 0056 */ }
   return id;
 };
 

@@ -318,6 +318,7 @@ export const placeProxyBid = async (env, { lot, bidderId, maxAmount, now, notify
       lastError = "Bid conflict";
       continue;
     }
+    try { await env.DB.prepare("UPDATE lots SET effective_price_cents = ? WHERE id = ?").bind(settled.currentBid, lotId).run(); } catch (_e) { /* column arrives with migration 0056 */ }
 
     const becameLeader = settled.leaderId === bidderId && previousLeader !== bidderId;
     const stillLeader = settled.leaderId === bidderId;
