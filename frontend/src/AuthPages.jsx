@@ -119,8 +119,8 @@ export function VerifyBanner({ user, api, onToast }) {
   return (
     <div style={{ background: '#fff8e1', border: '1px solid #f3e1a3', borderRadius: 12, padding: '10px 14px', margin: '0 0 12px', fontSize: 13, color: '#6b5300', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
       <span style={{ flex: 1, minWidth: 180 }}>Verify your email to get offer, order and message updates by email.</span>
-      <button disabled={busy || sent} onClick={resend} style={{ background: '#111', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 36, opacity: busy || sent ? 0.6 : 1 }}>{sent ? 'Sent ✓' : busy ? 'Sending…' : 'Resend email'}</button>
-      <button aria-label="Dismiss" onClick={() => { try { sessionStorage.setItem('lotly-verify-dismissed', '1') } catch {} setHidden(true) }} style={{ background: 'none', border: 'none', fontSize: 18, color: '#6b5300', cursor: 'pointer', minWidth: 36, minHeight: 36 }}>×</button>
+      <button disabled={busy || sent} onClick={resend} style={{ background: '#111', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 44, opacity: busy || sent ? 0.6 : 1 }}>{sent ? 'Sent ✓' : busy ? 'Sending…' : 'Resend email'}</button>
+      <button aria-label="Dismiss" onClick={() => { try { sessionStorage.setItem('lotly-verify-dismissed', '1') } catch {} setHidden(true) }} style={{ background: 'none', border: 'none', fontSize: 18, color: '#6b5300', cursor: 'pointer', minWidth: 44, minHeight: 44 }}>×</button>
     </div>
   )
 }

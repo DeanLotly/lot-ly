@@ -525,12 +525,12 @@ export function SearchBox({ value, onChange, onSubmit, onPickLot, onPickFilters,
   const typed = (value || '').trim()
   const show = !!(open && (suggestions.length || (recent && recent.length && !typed)))
   return (
-    <div ref={wrap} className={'site-search' + (inline ? ' is-inline' : '')} role="search" style={inline ? { background: '#1c1c1c', borderRadius: 12, padding: '9px 16px', position: 'relative', flex: '1 1 auto', minWidth: 0, maxWidth: 640, margin: '0 auto' } : { marginTop: 12, background: '#1c1c1c', borderRadius: 12, padding: '12px 16px', position: 'relative' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ color: '#666' }}>🔍</span>
+    <div ref={wrap} className={'site-search' + (inline ? ' is-inline' : '')} role="search" style={inline ? { background: '#1c1c1c', borderRadius: 12, padding: '0 16px', minHeight: 44, display: 'flex', alignItems: 'center', position: 'relative', flex: '1 1 auto', minWidth: 0, maxWidth: 640, margin: '0 auto' } : { marginTop: 12, background: '#1c1c1c', borderRadius: 12, padding: '0 16px', minHeight: 44, display: 'flex', alignItems: 'center', position: 'relative' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%' }}>
+        <span style={{ color: '#CDB8A2' }} aria-hidden="true">🔍</span>
         <input id="site-search" aria-label="Search listings" placeholder="Search listings..." value={value} onChange={e => onChange(e.target.value)} onFocus={() => setOpen(true)}
           onKeyDown={e => { if (e.key === 'Enter') { setOpen(false); onSubmit(value) } if (e.key === 'Escape') setOpen(false) }}
-          style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 16, outline: 'none', minWidth: 0 }}
+          style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: 16, outline: 'none', minWidth: 0, minHeight: 44 }}
           autoComplete="off" />
       </div>
       {show && (
@@ -793,17 +793,20 @@ function FilterChipGroup({ label, options, value, onToggle }) {
 }
 
 function FilterSizeGroup({ category, value, onToggle }) {
-  const initial = sizeSetForCategory(category) || 'clothing'
+  const fromCat = sizeSetForCategory(category)
+  const initial = fromCat || 'clothing'
   const [group, setGroup] = useState(initial)
   useEffect(() => { setGroup(sizeSetForCategory(category) || 'clothing') }, [category])
   const set = SIZE_SETS[group] || SIZE_SETS.clothing
+  // Clothing sizes are a poor default on a lamp or general search. Only show them when the category uses sizes, or a size is already applied.
+  if (!fromCat && !splitFilter(value).length) return null
   return (
     <div style={{ marginBottom: 14 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 13, fontWeight: 600 }}>Size</div>
         <div style={{ display: 'flex', gap: 4 }}>
           {Object.values(SIZE_SETS).map((s) => (
-            <button key={s.id} type="button" onClick={() => setGroup(s.id)} style={{ padding: '4px 8px', borderRadius: 12, border: '1px solid ' + (group === s.id ? '#111' : '#ddd'), background: group === s.id ? '#111' : '#fff', color: group === s.id ? '#fff' : '#111', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>{s.label}</button>
+            <button key={s.id} type="button" onClick={() => setGroup(s.id)} style={{ padding: '8px 10px', minHeight: 36, borderRadius: 12, border: '1px solid ' + (group === s.id ? '#111' : '#ddd'), background: group === s.id ? '#111' : '#fff', color: group === s.id ? '#fff' : '#111', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{s.label}</button>
           ))}
         </div>
       </div>
