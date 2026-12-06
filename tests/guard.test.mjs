@@ -28,6 +28,10 @@ test("classify maps endpoints to limiters and caps", () => {
   assert.equal(classify("POST", "/api/lots/abc/refresh").cls, "RL_REFRESH");
   assert.equal(classify("POST", "/api/lots/abc/refresh").cap, DEFAULT_BODY_CAP);
   assert.equal(classify("GET", "/api/lots/abc/refresh").cls, "RL_READ");
+  assert.equal(classify("POST", "/api/lots/abc/questions").cls, "RL_QUESTION");
+  assert.equal(classify("POST", "/api/lots/abc/questions").cap, DEFAULT_BODY_CAP);
+  assert.equal(classify("GET", "/api/lots/abc/questions").cls, "RL_READ");
+  assert.equal(classify("POST", "/api/lots/abc/questions/qid/answer").cls, "RL_WRITE");
   for (const p of ["/api/lots", "/api/messages", "/api/offers", "/api/bids", "/api/reports", "/api/support/tickets", "/api/claims"]) {
     const c = classify("POST", p);
     assert.equal(c.cls, "RL_WRITE", p);

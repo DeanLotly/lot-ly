@@ -45,6 +45,7 @@ export const classify = (method, path, hasSearchQuery = false) => {
   if (AUTH_PATHS.has(path) || path.startsWith("/api/auth/")) return { cls: "RL_AUTH", cap: DEFAULT_BODY_CAP };
   if (path === "/api/upload") return { cls: "RL_UPLOAD", cap: UPLOAD_BODY_CAP };
   if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && /^\/api\/lots\/[^/]+\/refresh$/.test(path)) return { cls: "RL_REFRESH", cap: DEFAULT_BODY_CAP };
+  if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && /^\/api\/lots\/[^/]+\/questions$/.test(path)) return { cls: "RL_QUESTION", cap: DEFAULT_BODY_CAP };
   return { cls: "RL_WRITE", cap: DEFAULT_BODY_CAP };
 };
 
@@ -57,6 +58,7 @@ export const RL_BINDINGS = {
   RL_AUTH: "login, password reset, verify, unsubscribe (10/min/IP)",
   RL_UPLOAD: "POST /api/upload (30/min/IP)",
   RL_REFRESH: "POST /api/lots/:id/refresh (10/min/IP)",
+  RL_QUESTION: "POST /api/lots/:id/questions (10/min/IP)",
   RL_WRITE: "every other write: listings, messages, offers, bids, reports, support, claims... (45/min/IP)",
 };
 
