@@ -17,6 +17,7 @@ import { Icons } from './HeaderNav50.jsx'
 import { HeartIcon } from './Heart50.jsx'
 import { OfferModal } from './OfferModal50.jsx'
 import { acceptsOffers } from '../../shared/offers.js'
+import { matchingSavedSearch } from '../../shared/saved-search.js'
 
 // The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
 export const API = ''
@@ -2120,6 +2121,33 @@ export function PriceView({ lot, compact }) {
     </div>
   )
 }
+
+export function SaveSearchButton({ filters, searches, signedIn, onSave, onNeedAuth }) {
+  const [busy, setBusy] = useState(false)
+  const [justSaved, setJustSaved] = useState(false)
+  useEffect(() => { setJustSaved(false) }, [filters && filters.q, filters && filters.category, filters && filters.type, filters && filters.brand, filters && filters.color, filters && filters.material, filters && filters.condition, filters && filters.size, filters && filters.min_price, filters && filters.max_price])
+  const match = matchingSavedSearch(filters, searches) || (justSaved ? { id: 'local' } : null)
+  if (match) {
+    return <button type="button" className="save-search-btn is-saved" disabled>Saved</button>
+  }
+  return (
+    <button
+      type="button"
+      className="save-search-btn"
+      disabled={busy}
+      onClick={async () => {
+        if (!signedIn) { if (onNeedAuth) onNeedAuth(); return }
+        setBusy(true)
+        const ok = await onSave(defaultSearchName(filters), filters)
+        setBusy(false)
+        if (ok !== false) setJustSaved(true)
+      }}
+    >
+      {busy ? 'Saving…' : 'Save search'}
+    </button>
+  )
+}
+
 export function defaultSearchName(f) {
   const bits = []
   if (f && f.q) bits.push(f.q)

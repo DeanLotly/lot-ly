@@ -10,11 +10,9 @@ test('save a search, reopen it from Saved searches, delete it', {}, async (t) =>
   await goto(page, t.base, `/search?q=${word}`)
   await waitBody(page, /1 item\b/)
   await page.getByRole('button', { name: 'Save search', exact: true }).click()
-  await page.getByPlaceholder('Name this search').fill(`E2E ${word}`)
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await waitBody(page, /Saved/)
+  await page.getByRole('button', { name: 'Saved', exact: true }).waitFor({ timeout: 15000 })
   const list = await until(() => call('/api/saved-searches', { token: buyer.token }).then((r) => r.data.searches || []), (s) => s.length === 1, { what: 'saved search stored' })
-  eq(list[0].name, `E2E ${word}`)
+  ok(list[0].name.toLowerCase().includes(word), 'auto name includes the query: ' + list[0].name)
 
   await goto(page, t.base, '/account/searches')
   await waitBody(page, new RegExp('E2E ' + word))

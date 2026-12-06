@@ -14,7 +14,7 @@ import {
   LIMIT, DEFAULT_FILTERS, ACCOUNT_SECTIONS, ACCOUNT_LABELS,
   LotGrid, LotCard, LotRail, SearchBox,
   RECENT_LOTS_KEY, RECENT_SEARCH_KEY, readJsonKey, writeJsonKey, loadLocalRecentLots, pushLocalRecentLot, loadLocalSearches, pushLocalSearch,
-  parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, browsePath,
+  parseTiers, tierText, parsePath, filtersFromSearch, searchFromFilters, filtersActive, SaveSearchButton, browsePath,
   itemPath, shopPath, matchesItemParam,
   FilterBar, SellerPage, FollowingShops, LotDetail, ReportModal, NotificationBell, money, PriceView, StatTile,
   getCatalogNotice, subscribeCatalogNotice,
@@ -94,6 +94,7 @@ export default function App() {
   const [similarLots, setSimilarLots] = useState([])
   const [moreFromSeller, setMoreFromSeller] = useState([])
   const [recentLots, setRecentLots] = useState(() => loadLocalRecentLots())
+  const [becauseRail, setBecauseRail] = useState(null)
   const [wallet, setWallet] = useState(null)
   const [likerOffer, setLikerOffer] = useState(null)
   const [recentSearches, setRecentSearches] = useState(() => loadLocalSearches())
@@ -193,7 +194,7 @@ export default function App() {
       setOffersFresh(false)
       setNotifItems([])
       setNotifOpen(false)
-      setSavedSearches([])
+      setSavedSearches([]); setBecauseRail(null)
       setEditLot(null)
       setWallet(null)
       setLikerOffer(null)
@@ -908,9 +909,8 @@ export default function App() {
         if (d.lot) {
           setSelected(d.bid_history ? { ...d.lot, bid_history: d.bid_history } : d.lot)
           setLikerOffer(d.liker_offer || null)
-          const rails = () => { setSimilarLots(d.similar || []); setMoreFromSeller(d.more_from_seller || []) }
-          if (typeof requestIdleCallback === 'function') requestIdleCallback(rails, { timeout: 1500 })
-          else setTimeout(rails, 800)
+          setSimilarLots(d.similar || [])
+          setMoreFromSeller(d.more_from_seller || [])
         } else { setSelected(null); setSimilarLots([]); setMoreFromSeller([]); setLikerOffer(null); setItemError(d.error || 'Listing not found') }
       })
       .catch(() => { if (!stale) setItemError('Could not load listing') })
@@ -918,7 +918,7 @@ export default function App() {
   }, [route.name, route.id])
 
   useEffect(() => {
-    if (!user) { setRecentLots(loadLocalRecentLots()); setRecentSearches(loadLocalSearches()); return }
+    if (!user) { setRecentLots(loadLocalRecentLots()); setRecentSearches(loadLocalSearches()); setBecauseRail(null); return }
     const local = loadLocalRecentLots()
     ;(async () => {
       if (local.length) {
@@ -928,6 +928,8 @@ export default function App() {
       const d = await apiFetch('/api/recent-views', { headers: authHeaders() }).then(r => r.json()).catch(() => ({}))
       if (d.lots) setRecentLots(d.lots)
     })()
+    apiFetch('/api/home-personal', { headers: authHeaders() }).then(r => r.json()).then(d => { setBecauseRail(d && d.because && d.because.lots && d.because.lots.length ? d.because : null) }).catch(() => setBecauseRail(null))
+    loadSavedSearches()
     apiFetch('/api/recent-searches', { headers: authHeaders() }).then(r => r.json()).then(d => {
       if (!d.searches) return
       const merged = [...d.searches.map(x => x.query), ...loadLocalSearches()]
@@ -1417,7 +1419,7 @@ export default function App() {
 
       <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px', paddingTop: showTiles ? (phone ? 16 : 0) : 56 }}>
         {tab === 'home' && !filtersActive(filters) && (
-          <HearthMarketSections lots={lots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} />
+          <HearthMarketSections lots={lots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} recentLots={user ? recentLots : []} because={user ? becauseRail : null} />
         )}
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
@@ -1722,12 +1724,22 @@ export default function App() {
         )}
         {(tab === 'home') && (
           <div style={{ minHeight: 88 }}>
-          <FilterBar filters={filters} total={usingForYou ? (feedLoading ? undefined : feedTotal) : (lotsLoading && !lots.length ? undefined : lotTotal)} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} onSaveSearch={saveSearch} />
+          <FilterBar filters={filters} total={usingForYou ? (feedLoading ? undefined : feedTotal) : (lotsLoading && !lots.length ? undefined : lotTotal)} onChange={(f) => applyFilters(f)} onClear={() => applyFilters({ ...DEFAULT_FILTERS, q: filters.q })} />
           </div>
         )}
         {tab === 'home' && (
           <div className="market-feed-head" id="hearth-market">
             <h2>{filters.type === 'sold' ? 'Recently sold' : filtersActive(filters) ? 'Matching items' : 'In the market'}</h2>
+            <div className="market-feed-actions">
+            {filtersActive(filters) && (
+              <SaveSearchButton
+                filters={filters}
+                searches={savedSearches}
+                signedIn={!!user}
+                onNeedAuth={() => setShowAuth(true)}
+                onSave={saveSearch}
+              />
+            )}
             {user && filters.type !== 'sold' && (
               <div className="home-feed-tabs">
                 <button type="button" className={'home-feed-tab' + (homeFeed === 'for_you' ? ' is-on' : '')} onClick={() => switchHomeFeed('for_you')}>For you</button>
@@ -1735,6 +1747,7 @@ export default function App() {
                 <button type="button" className="home-feed-tune" onClick={() => go('/account/preferences')}>Tune your feed</button>
               </div>
             )}
+            </div>
           </div>
         )}
         {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}

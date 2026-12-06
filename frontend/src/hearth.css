@@ -1008,6 +1008,32 @@
   flex-wrap: wrap;
   align-items: center;
 }
+
+[data-theme="hearth"] .market-feed-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+[data-theme="hearth"] .save-search-btn {
+  border: 1px solid var(--card-border, #ead9a8);
+  background: #fff;
+  color: #2A1C12;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 40px;
+  line-height: 1.2;
+}
+[data-theme="hearth"] .save-search-btn:disabled,
+[data-theme="hearth"] .save-search-btn.is-saved {
+  background: #FBF6EE;
+  color: #5C4A3A;
+  cursor: default;
+}
 [data-theme="hearth"] .home-feed-tabs {
   display: flex;
   align-items: center;

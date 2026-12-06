@@ -53,6 +53,7 @@ import { shipToFor, sellerMaySeeShipTo } from "./ship-to.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes, purgeStaleQa } from "./e2e-admin.js";
 import { withQaView, qaHideSql } from "./qa-hide.js";
+import { loadHomePersonal } from "./home-personal.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
@@ -3135,6 +3136,16 @@ const handleRequest = async (request, env, ctx) => {
         return json({ error: e.message }, 400);
       }
     }
+    if (path === "/api/home-personal" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      try {
+        const data = await loadHomePersonal(env, userId, { listSelect: LOT_LIST_SELECT, publicizeLots, showDemo: showDemo(env) });
+        return json(data);
+      } catch (e) {
+        return json({ because: null, error: e.message });
+      }
+    }
     if (path === "/api/recent-views" && request.method === "GET") {
       const userId = await userIdFromRequest();
       if (!userId) return json({ error: "Sign in" }, 401);
@@ -6134,7 +6145,7 @@ const handleRequest = async (request, env, ctx) => {
         const cleanFilters = (raw) => {
           const src = raw && typeof raw === "object" ? (raw.filters || raw) : {};
           const out = {};
-          for (const k of ["q", "category", "min_price", "max_price", "condition", "size", "brand", "type", "sort"]) {
+          for (const k of ["q", "category", "min_price", "max_price", "condition", "size", "brand", "color", "material", "type", "sort"]) {
             if (src[k] != null && String(src[k]).trim() !== "" && !(k === "sort" && src[k] === "newest") && !(k === "category" && (src[k] === "All" || src[k] === ""))) {
               out[k] = String(src[k]).trim().slice(0, 80);
             }

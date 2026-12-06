@@ -397,10 +397,12 @@ function railFor(list, { onOpen, onWatch, watch }) {
   )
 }
 
-export function HearthMarketSections({ lots, loading, onOpen, onWatch, watch, onSeller }) {
+export function HearthMarketSections({ lots, loading, onOpen, onWatch, watch, onSeller, recentLots, because }) {
   const data = collectHearthSections(lots)
   const showPlaceholders = loading && !(lots && lots.length)
   const handlers = { onOpen, onWatch, watch }
+  const recent = (recentLots || []).filter((l) => l && l.id).slice(0, 8)
+  const becauseLots = because && because.lots ? because.lots.filter((l) => l && l.id).slice(0, 8) : []
   return (
     <div className="hearth-sections">
       {(showPlaceholders || data.ending.length > 0) && (
@@ -411,6 +413,16 @@ export function HearthMarketSections({ lots, loading, onOpen, onWatch, watch, on
       <Band parchment kicker="New today" title="Just listed">
         {showPlaceholders ? <RailPlaceholders /> : railFor(data.listed, handlers)}
       </Band>
+      {recent.length > 0 && (
+        <Band kicker="Back again" title="Recently viewed">
+          {railFor(recent, handlers)}
+        </Band>
+      )}
+      {becauseLots.length > 0 && (
+        <Band parchment kicker="Picked for you" title={because.title || 'Because you favorited a listing'}>
+          {railFor(becauseLots, handlers)}
+        </Band>
+      )}
       <Band kicker="Little finds" title="Under $20">
         {showPlaceholders ? <RailPlaceholders /> : (data.under.length ? railFor(data.under, handlers) : <div className="hearth-rail-empty">Nothing under $20 right now.</div>)}
       </Band>
