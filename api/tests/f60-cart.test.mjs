@@ -13,7 +13,7 @@ const now = 1_800_000_000;
 const memory = () => {
   const db = new DatabaseSync(":memory:");
   db.exec(`
-    CREATE TABLE lots (id TEXT PRIMARY KEY, seller_id TEXT, title TEXT, status TEXT, listing_type TEXT, current_bid INTEGER, image_keys TEXT, quantity INTEGER);
+    CREATE TABLE lots (id TEXT PRIMARY KEY, seller_id TEXT, title TEXT, status TEXT, listing_type TEXT, current_bid INTEGER, effective_price_cents INTEGER, image_keys TEXT, quantity INTEGER);
     CREATE TABLE reservations (id TEXT, lot_id TEXT, buyer_id TEXT, status TEXT, expires_at INTEGER);
     CREATE TABLE orders (
       id TEXT PRIMARY KEY, lot_id TEXT NOT NULL, buyer_id TEXT NOT NULL, seller_id TEXT NOT NULL, amount INTEGER NOT NULL, fee INTEGER NOT NULL,
@@ -24,6 +24,7 @@ const memory = () => {
     CREATE TABLE order_items (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, lot_id TEXT NOT NULL, price INTEGER NOT NULL, position INTEGER, title TEXT NOT NULL, image_keys TEXT, created_at INTEGER);
   `);
   db.exec(readFileSync(new URL("../migrations/0055_cart.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0057_cart_save_qty.sql", import.meta.url), "utf8"));
   return db;
 };
 const lot = (db, id, seller, price, extra = {}) =>
