@@ -118,7 +118,7 @@ async function attemptOnce(browser, project, t, attempt = 0) {
   const t0 = {
     project, mobile, attempt, base: BASE, run: RUN, viewport: vp, notes,
     /** Seed a throwaway member (admin-only endpoint). */
-    user: (label, opts) => seedUser(label, opts),
+    user: (label, opts) => seedUser(attempt ? `${label}-r${attempt}` : label, opts),
     /** Open a page; pass a user to start signed in. */
     async page(user, who = user ? user.name : 'anon') {
       const ctx = user ? await makeContext(user.token) : ctx0

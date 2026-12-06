@@ -14,6 +14,8 @@ test('cart checkout of two items from one seller with a bundle discount', { quic
 
   await goto(page, t.base, '/item/' + a)
   await text(page, /E2E Bundle mug/)
+  eq(await page.getByRole('button', { name: /Add to bundle/ }).count(), 0, 'no Add to bundle on the item page')
+  if (dir) await page.screenshot({ path: dir + `/item-add-to-cart-${t.project}.png` })
   await page.locator('.btn-add-cart').click()
   await page.getByRole('button', { name: /In your cart/ }).waitFor({ timeout: 10000 })
   await page.getByRole('button', { name: /^Close$/ }).last().click()

@@ -31,7 +31,8 @@ test('multi-seller cart: add as a guest, sign in, sold items drop out, one order
   const page = await t.page(null)
   await goto(page, t.base, '/item/' + a1)
   await text(page, new RegExp(`${word} oak lamp`))
-  const addBtn = page.getByRole('button', { name: 'Add to cart' })
+  // The item page also has "Add to cart" on More from this seller tiles; use the main button.
+  const addBtn = page.locator('.btn-add-cart')
   await addBtn.waitFor({ timeout: 20000 })
   const buyBtn = page.getByRole('button', { name: /^Buy/ }).first()
   const [bb, ab] = [await buyBtn.boundingBox(), await addBtn.boundingBox()]
@@ -59,7 +60,7 @@ test('multi-seller cart: add as a guest, sign in, sold items drop out, one order
   // 3. More items: one from the second seller through the page, the rest through the API.
   await goto(page, t.base, '/item/' + b1)
   await text(page, new RegExp(`${word} wool scarf`))
-  await page.getByRole('button', { name: 'Add to cart' }).click()
+  await page.locator('.btn-add-cart').click()
   await page.getByRole('button', { name: /In your cart/ }).waitFor({ timeout: 10000 })
   for (const id of [a2, b2]) eq((await call('/api/cart/items', { method: 'POST', token: buyer.token, json: { lot_id: id } })).status, 200)
   const own = await call('/api/cart/items', { method: 'POST', token: buyer.token, json: { lot_id: mine } })
