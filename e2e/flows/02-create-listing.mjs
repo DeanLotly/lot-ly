@@ -28,8 +28,19 @@ test('create a listing with photos and attributes', { quick: true, quickMobile: 
   await page.getByPlaceholder(/Starting bid|Price/).first().fill('25')
   await page.getByRole('button', { name: 'List item' }).click()
 
+  // A success screen replaces the old skeleton flash on the item page.
+  const success = page.getByRole('dialog', { name: 'Your item is live' })
+  await success.waitFor({ state: 'visible', timeout: 30000 })
+  await success.getByText(title).waitFor({ timeout: 10000 })
+  await success.getByText('$25.00').waitFor({ timeout: 5000 })
+  for (const label of ['View listing', 'Share', 'List another item', 'Go to my listings']) {
+    ok(await success.getByRole('button', { name: label, exact: true }).isVisible(), label)
+  }
+  await success.getByRole('button', { name: 'View listing' }).click()
+  await success.waitFor({ state: 'hidden', timeout: 15000 })
+
   // The modal closes and the listing is live with every attribute we typed.
-  await page.waitForFunction(() => !document.querySelector('input[placeholder="Title"]'), null, { timeout: 30000 })
+  await page.waitForFunction(() => !document.querySelector('input[placeholder="Title"]'), null, { timeout: 10000 })
   const mine = (await call('/api/my-lots', { token: seller.token })).data
   const row = (mine.lots || mine).find((l) => l.title === title)
   ok(row, 'listing exists in my-lots')

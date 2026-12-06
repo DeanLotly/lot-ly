@@ -28,7 +28,7 @@ test('search and filters keep their state in the URL', { quick: true, quickMobil
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const dlg = page.getByRole('dialog', { name: 'Filters' })
   await dlg.getByPlaceholder('Max $').fill('50')
-  await dlg.getByRole('button', { name: 'Show results' }).click()
+  await dlg.getByRole('button', { name: /Show (\d+ )?results?/ }).click()
   await page.waitForURL(/max_price=5000/)
   await waitBody(page, /1 item\b/)
   const body = await bodyText(page)

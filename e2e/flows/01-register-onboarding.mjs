@@ -17,7 +17,13 @@ test('register and onboarding', { quick: true, quickMobile: true }, async (t) =>
   if (res.status() === 429) { t.allowErrors(/429/); skip('register is IP rate limited (8/hour); rerun later') }
   eq(res.status(), 200)
 
-  // The sheet opens straight after signup: three skippable steps.
+  // The covering sheet waits until a later visit, so a new shopper can look around first.
+  await page.locator('.auth-modal').waitFor({ state: 'hidden', timeout: 20000 })
+  eq(await page.locator('.feed-onboard-sheet').count(), 0, 'no tune-your-feed sheet in the signup session')
+
+  // A later session (same account, signup flag cleared) can open the three skippable steps.
+  await page.evaluate(() => sessionStorage.removeItem('lotly-signup-session'))
+  await page.reload({ waitUntil: 'domcontentloaded' })
   const sheet = page.locator('.feed-onboard-sheet')
   await sheet.waitFor({ state: 'visible', timeout: 20000 })
   await text(page, /Tune your feed · 1 of 3/)
