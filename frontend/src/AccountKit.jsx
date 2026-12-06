@@ -14,7 +14,7 @@ import {
   LIMIT, useMedia, useLockBody, useFocusTrap, LotGrid, LotCard,
   DemoBadge, SellerBadges, shippingInfo, detectCarrier, trackingUrl, returnPolicyLabel, formatShipAddr, PACKAGE_PRESETS,
   Countdown, PriceView, PriceSuggest, money, timeAgo, lotThumb, StatTile,
-  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig, PriceNudgeCard
+  miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig, PriceNudgeCard, refreshLabel
 } from './lib.jsx'
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
 import { US_STATES, US_EXTRA_STATES, normalizeUsState, normalizeZip, isUsCountry, MAX_SAVED_ADDRESSES } from '../../shared/address.js'
@@ -100,7 +100,7 @@ export function RelistModal({ lot, onClose, onConfirm }) {
   )
 }
 
-export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onUnpublish, onRelist, onCreate, onBulk, onExport }) {
+export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onUnpublish, onRelist, onRefresh, onCreate, onBulk, onExport }) {
   const [tab, setTab] = useState('active')
   const [selected, setSelected] = useState(() => new Set())
   const [priceOpen, setPriceOpen] = useState(false)
@@ -227,6 +227,9 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
               {lot.can_publish && onPublish && <button type="button" onClick={() => onPublish(lot)} style={miniBtnDark}>{lot.status === 'scheduled' ? 'Publish now' : 'Publish'}</button>}
               {(lot.can_draft || lot.can_unschedule) && onUnpublish && <button type="button" onClick={() => onUnpublish(lot)} style={miniBtn}>Move to drafts</button>}
               {onDuplicate && <button type="button" onClick={() => onDuplicate(lot)} style={miniBtn}>Sell similar</button>}
+              {lot.status === 'active' && onRefresh && (
+                <button type="button" className="refresh-listing-btn" disabled={lot.can_refresh === false} onClick={() => { if (lot.can_refresh !== false) onRefresh(lot) }} style={lot.can_refresh === false ? { ...miniBtn, color: '#5C4A3A', cursor: 'default' } : miniBtnDark}>{refreshLabel(lot)}</button>
+              )}
               {lot.can_relist && onRelist && <button type="button" onClick={() => onRelist(lot)} style={miniBtnDark}>Relist</button>}
               {lot.can_sold_elsewhere && onSoldElsewhere && <button type="button" onClick={() => onSoldElsewhere(lot)} style={miniBtn}>Sold elsewhere</button>}
               {lot.can_delete && onDelete && <button type="button" onClick={() => onDelete(lot)} style={{ ...miniBtn, color: '#a11' }}>Delete</button>}

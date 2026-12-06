@@ -1301,6 +1301,19 @@ export default function App() {
       return true
     } catch { showToast('Could not change the price', 3000); return false }
   }
+  const refreshListing = async (lot) => {
+    try {
+      const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id) + '/refresh', { method: 'POST', headers: authHeaders(true) })
+      const d = await res.json().catch(() => ({ error: 'Could not refresh' }))
+      if (d.error) { showToast(d.error, 4000); loadMyLots(); if (selected && selected.id === lot.id && d.refresh_label) setSelected({ ...selected, can_refresh: false, refresh_next_at: d.refresh_next_at, refresh_remaining: d.refresh_remaining, refresh_label: d.refresh_label }); return false }
+      showToast('Your listing is back at the top of Newest.', 3000)
+      loadMyLots()
+      if (selected && selected.id === lot.id) {
+        setSelected({ ...selected, bumped_at: d.bumped_at, can_refresh: false, refresh_next_at: d.refresh_next_at, refresh_remaining: d.refresh_remaining, refresh_label: d.refresh_label })
+      }
+      return true
+    } catch { showToast('Could not refresh this listing', 3000); return false }
+  }
   const buyItNow = async (lot) => {
     if (!getToken()) { setShowAuth(true); return }
     const d = await apiJson('/api/lots/' + encodeURIComponent(lot.id) + '/buy-it-now', { method: 'POST', headers: authHeaders(true), body: '{}' })
@@ -1553,6 +1566,7 @@ export default function App() {
             onPublish={publishLot}
             onUnpublish={unpublishLot}
             onRelist={openRelist}
+            onRefresh={refreshListing}
             onBulk={bulkLots}
             onExport={exportLots}
           />
@@ -1867,7 +1881,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} bundle={shopBundleCart} onToggleBundle={toggleBundleItem} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} bundle={shopBundleCart} onToggleBundle={toggleBundleItem} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} />
       {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>

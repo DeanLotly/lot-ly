@@ -1483,11 +1483,23 @@ function BuyItNow({ lot, onBuy }) {
 // Feature 48: the full-screen photo viewer (zoom, pan, swipe, arrows) is loaded the first time someone opens a photo.
 const PhotoZoom48 = lazy(() => import('./PhotoZoom48.jsx'))
 
-export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth }) {
+
+export function refreshLabel(lot, now = Math.floor(Date.now() / 1000)) {
+  if (lot && lot.refresh_label) return lot.refresh_label
+  if (!lot || lot.can_refresh) return 'Refresh to top'
+  if (lot.refresh_next_at) {
+    const h = Math.max(1, Math.ceil((Number(lot.refresh_next_at) - now) / 3600))
+    return `You can refresh again in ${h}h`
+  }
+  return 'You can refresh again later'
+}
+
+export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth, onRefresh }) {
   const [amount, setAmount] = useState('')
   const [offerOpen, setOfferOpen] = useState(false)
   const [idx, setIdx] = useState(0)
   const [relisting, setRelisting] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [likerOpen, setLikerOpen] = useState(false)
   const [likerAmt, setLikerAmt] = useState('')
   const [likerHours, setLikerHours] = useState(48)
@@ -1855,6 +1867,9 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
           ))}
         </section>
       ) : null}
+      {user && lot.seller_id === user.id && lot.status === 'active' && !lot.seller_is_demo && onRefresh && (
+        <button type="button" className="refresh-listing-btn" disabled={refreshing || lot.can_refresh === false} onClick={async () => { if (lot.can_refresh === false) return; setRefreshing(true); await onRefresh(lot); setRefreshing(false) }} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: lot.can_refresh === false ? '#f6f4f1' : '#111', color: lot.can_refresh === false ? '#5C4A3A' : '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: refreshing || lot.can_refresh === false ? 'default' : 'pointer' }}>{refreshing ? 'Refreshing…' : refreshLabel(lot)}</button>
+      )}
       {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft' || lot.status === 'scheduled' || item.sold_out) && !(Number(lot.bid_count) > 0) && onEdit && (
         <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : lot.status === 'scheduled' ? 'Edit schedule or listing' : (item.sold_out ? 'Restock or edit listing' : 'Edit listing')}</button>
       )}
