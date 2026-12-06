@@ -9,7 +9,7 @@ export async function goto(page, base, path, { wait = 'domcontentloaded', signed
   await page.waitForSelector('header, nav, .site-header, .btn-signin, .btn-sell, button:has-text("Home")', { timeout: T })
   // A stored session is applied after /api/me answers. Acting before that opens the sign-in dialog instead.
   const hasToken = await page.evaluate(() => !!localStorage.getItem('lotly-token'))
-  if (signedIn !== false && hasToken) await page.locator('button:has-text("Log out"), .account-menu-btn').first().waitFor({ state: 'visible', timeout: T })
+  if (signedIn !== false && hasToken) await page.locator('button:has-text("Log out"), .account-menu-btn, .hdr-bell').first().waitFor({ state: 'visible', timeout: T })
 }
 
 export const text = (page, re, timeout = T) =>

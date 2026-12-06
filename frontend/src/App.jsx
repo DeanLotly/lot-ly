@@ -26,6 +26,7 @@ const SupportInbox = lazy(() => import('./SupportInbox.jsx').then((m) => ({ defa
 const CreateModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CreateModal })))
 const CheckoutModal = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.CheckoutModal })))
 const PayoutsPage = lazy(() => import('./PayoutsPages.jsx').then((m) => ({ default: m.PayoutsPage })))
+import { WatchlistIcon, MessagesIcon, PhoneTabBar, InboxTabs } from './HeaderNav50.jsx'
 import { AccountSidebar, AccountListMenu, AccountHub, AccountBackBar, AccountMenu, HUB_SECTIONS } from './AccountNav.jsx'
 const AdminConsole = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.AdminConsole })))
 const SellerDashboard = lazy(() => import('./AccountKit.jsx').then((m) => ({ default: m.SellerDashboard })))
@@ -161,6 +162,8 @@ export default function App() {
   const [unreadNotifs, setUnreadNotifs] = useState(0)
   // Feature 48: paid orders the member still has to ship. Set from /api/orders (right after a sale or a shipment) and from the notification poll.
   const [toShip, setToShip] = useState(0)
+  const [offersPending, setOffersPending] = useState(0)
+  const [offersFresh, setOffersFresh] = useState(false)
   const [catalogNotice, setCatalogNotice] = useState(getCatalogNotice())
   useEffect(() => subscribeCatalogNotice(setCatalogNotice), [])
   useLockBody(!!showAuth)
@@ -181,6 +184,8 @@ export default function App() {
       setUnreadTotal(0)
       setUnreadNotifs(0)
       setToShip(0)
+      setOffersPending(0)
+      setOffersFresh(false)
       setNotifItems([])
       setNotifOpen(false)
       setSavedSearches([])
@@ -492,6 +497,7 @@ export default function App() {
       if (!d.notifications) return ''
       setUnreadNotifs(d.unread_count || 0)
       if (typeof d.to_ship === 'number') setToShip(d.to_ship)
+      if (typeof d.offers_pending === 'number') setOffersPending(d.offers_pending)
       setNotifItems(prev => append ? [...prev, ...d.notifications] : d.notifications)
       setNotifPage(page)
       setNotifHasMore(!!d.has_more)
@@ -570,8 +576,14 @@ export default function App() {
 
   const loadOffers = () => {
     if (!getToken()) return
-    apiJson('/api/offers').then(o => { if (o.offers) setOffers(o.offers) }).catch(() => {})
+    apiJson('/api/offers').then(o => { if (o.offers) { setOffers(o.offers); setOffersFresh(true) } }).catch(() => {})
   }
+
+  // Once the offers list has been opened, answer the Inbox badge from it (no request); until then the notification poll supplies the number.
+  useEffect(() => {
+    if (!user || !offersFresh) return
+    setOffersPending(offers.filter(o => o.status === 'pending' && (o.buyer_id === user.id ? o.from_role === 'seller' : o.from_role !== 'seller')).length)
+  }, [offers, offersFresh, user && user.id])
 
   const loadSavedSearches = () => {
     if (!getToken()) return
@@ -1212,14 +1224,15 @@ export default function App() {
   }
 
   const placeOffer = async (lotId, amount, opts) => {
-    if (!amount) return
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
+    if (!amount) return
     const payload = (opts && opts.lotIds && opts.lotIds.length >= 2)
       ? { lot_ids: opts.lotIds, seller_id: opts.sellerId, amount, variants: opts.variants || undefined }
       : { lot_id: lotId, amount, variant_id: (opts && opts.variantId) || undefined }
     const res = await apiFetch('/api/offers', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(payload) })
     const data = await res.json()
+    if (opts && opts.onResult) opts.onResult(data)
     const autoAccepted = !data.error && data.auto_accepted && data.order_id
     setToast(data.error || (autoAccepted ? 'Your offer was accepted. Complete checkout to finish.' : (payload.lot_ids ? 'Bundle offer sent' : 'Offer sent')))
     setTimeout(() => setToast(''), data.error ? (data.can_resend ? 9000 : 4500) : 2500)
@@ -1270,9 +1283,9 @@ export default function App() {
   }
 
   const placeBid = async (lotId, amount) => {
-    if (!amount) return
     const token = localStorage.getItem('lotly-token')
     if (!token) { setShowAuth(true); return }
+    if (!amount) return
     const res = await apiFetch('/api/bids', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ lot_id: lotId, amount }) })
     const data = await res.json()
     const okMsg = data.my_bid_state === 'winning' ? "You're winning — your max is private" : (data.my_bid_state === 'outbid' ? "Outbid. The current bid is below your max." : 'Bid placed')
@@ -1298,7 +1311,8 @@ export default function App() {
     return registerServiceWorker({ onUpdate: (reg) => setSwUpdate(reg) })
   }, [])
 
-  const navCounts = { messages: unreadTotal || 0, claims: (claims || []).filter(c => c.needs_action).length, notifications: unreadNotifs || 0, toShip: toShip || 0, admin: (user && user.is_admin) ? (adminClaims.length + adminReports.length) : 0 }
+  const inboxCount = (unreadTotal || 0) + (offersPending || 0)
+  const navCounts = { messages: unreadTotal || 0, offersPending: offersPending || 0, claims: (claims || []).filter(c => c.needs_action).length, notifications: unreadNotifs || 0, toShip: toShip || 0, admin: (user && user.is_admin) ? (adminClaims.length + adminReports.length) : 0 }
   return (
     <div className="app-root">
       <a className="skip-link" href="#main-content">Skip to content</a>
@@ -1313,47 +1327,45 @@ export default function App() {
       ) : null}
       <header className="site-header bleed bleed-dark" style={{ color: '#fff', padding: '16px 0 0' }}>
         <div className="page-shell" style={pageShellStyle(gutter)}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-          <div style={{ minWidth: 0 }}>
-            <a href="/" className="site-wordmark" onClick={(e) => { e.preventDefault(); go('/') }} style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer', color: 'inherit', textDecoration: 'none' }}>Lot-ly</a>
-            <div className="site-tagline" style={{ fontSize: 13, color: '#bbb', marginTop: 4, letterSpacing: '1px' }}>YOUR NEIGHBORHOOD MARKET, ONLINE.</div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: phone ? 0 : 18, flexWrap: 'wrap', justifyContent: 'flex-end', minHeight: 44 }}>
-            {!phone && (
-              <nav className="header-nav" aria-label="Primary" style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                {[['Home', '/'], ['Following', '/following'], ['Watchlist', '/watchlist'], ['Account', user ? '/account' : null], ...(user && user.is_admin ? [['Admin', '/account/admin']] : [])].map(([label, path]) => (
-                  <button key={label} type="button" className={label === 'Admin' ? 'nav-admin' : undefined} onClick={() => path ? go(path) : (setShowAuth(true), go('/account'))} style={{ background: 'none', border: 'none', color: (label === 'Admin' ? (route.name === 'account' && accountSection === 'admin') : navItemActive(label, route.name)) ? '#fff' : '#bbb', fontWeight: (label === 'Admin' ? (route.name === 'account' && accountSection === 'admin') : navItemActive(label, route.name)) ? 700 : 500, fontSize: 14, cursor: 'pointer', padding: '8px 10px', minHeight: 36 }}>{label}</button>
-                ))}
-                <button type="button" className="btn-sell" onClick={() => user ? setShowCreate(true) : setShowAuth(true)} style={{ background: '#fff', color: '#111', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer', padding: '8px 12px', minHeight: 36 }}>Sell</button>
-              </nav>
-            )}
+        <div className={'header-row' + (phone ? ' is-phone' : '')}>
+          <a href="/" className="site-wordmark" onClick={(e) => { e.preventDefault(); go('/') }} aria-label="Lot-ly home" title="Lot-ly home" style={{ fontSize: narrow ? 26 : 32, fontWeight: 700, letterSpacing: '-0.8px', cursor: 'pointer', color: 'inherit', textDecoration: 'none', flex: 'none' }}>Lot-ly</a>
+          {!phone && (
+            <SearchBox
+              inline
+              value={searchInput}
+              onChange={setSearchInput}
+              onSubmit={(q) => applyFilters({ ...(tab === 'home' ? filters : DEFAULT_FILTERS), q }, true)}
+              onPickLot={(id) => openLot(id)}
+              onPickFilters={(f) => applyFilters({ ...(tab === 'home' ? filters : DEFAULT_FILTERS), ...f }, true)}
+              recent={recentSearches}
+              onClearRecent={() => { writeJsonKey(RECENT_SEARCH_KEY, []); setRecentSearches([]); if (getToken()) apiFetch('/api/recent-searches', { method: 'DELETE', headers: authHeaders() }).catch(() => {}) }}
+            />
+          )}
+          <div className="header-actions" role="group" aria-label="Your Lot-ly">
+            {!phone && <button type="button" className="btn-sell" onClick={() => user ? setShowCreate(true) : setShowAuth(true)}>Sell</button>}
+            <WatchlistIcon active={route.name === 'watchlist'} onGo={() => go('/watchlist')} />
             {user ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <button type="button" className="nav-msg-btn" aria-label="Messages" onClick={() => go('/account/messages')}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8A2.5 2.5 0 0 1 17.5 17H8l-4 3.5V6.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>
-                  {unreadTotal > 0 && <span className="nav-msg-badge">{unreadTotal > 99 ? '99+' : unreadTotal}</span>}
-                </button>
+              <>
+                {!phone && <MessagesIcon count={inboxCount} active={route.name === 'account' && (accountSection === 'messages' || accountSection === 'offers')} onGo={() => go('/account/messages')} />}
                 <NotificationBell unread={unreadNotifs} items={notifItems} loaded={notifLoaded} open={notifOpen} onToggle={setNotifOpen} onOpen={openNotification} onSeeAll={() => { setNotifOpen(false); go('/account/notifications') }} onMarkAll={markAllNotifs} />
-                {phone ? (
-                  <button className="btn-ghost" onClick={logout} style={{ background: 'transparent', border: '1px solid #444', color: '#aaa', padding: '8px 12px', borderRadius: 8, fontSize: 12, cursor: 'pointer', minHeight: 36 }}>Log out</button>
-                ) : (
-                  <AccountMenu user={user} go={go} onLogout={logout} unreadMessages={unreadTotal} toShip={toShip} showName={width >= 1000} />
-                )}
-              </div>
+                {!phone && <AccountMenu user={user} go={go} onLogout={logout} toShip={toShip} showName={false} />}
+              </>
             ) : (
-              <button className="btn-signin" onClick={() => { setShowAuth(true); setAuthMode('login') }} style={{ background: '#fff', color: '#111', border: 'none', padding: '10px 18px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign in</button>
+              <button className="btn-signin" onClick={() => { setShowAuth(true); setAuthMode('login') }}>Sign in</button>
             )}
           </div>
         </div>
-        <SearchBox
-          value={searchInput}
-          onChange={setSearchInput}
-          onSubmit={(q) => applyFilters({ ...(tab === 'home' ? filters : DEFAULT_FILTERS), q }, true)}
-          onPickLot={(id) => openLot(id)}
-          onPickFilters={(f) => applyFilters({ ...(tab === 'home' ? filters : DEFAULT_FILTERS), ...f }, true)}
-          recent={recentSearches}
-          onClearRecent={() => { writeJsonKey(RECENT_SEARCH_KEY, []); setRecentSearches([]); if (getToken()) apiFetch('/api/recent-searches', { method: 'DELETE', headers: authHeaders() }).catch(() => {}) }}
-        />
+        {phone && (
+          <SearchBox
+            value={searchInput}
+            onChange={setSearchInput}
+            onSubmit={(q) => applyFilters({ ...(tab === 'home' ? filters : DEFAULT_FILTERS), q }, true)}
+            onPickLot={(id) => openLot(id)}
+            onPickFilters={(f) => applyFilters({ ...(tab === 'home' ? filters : DEFAULT_FILTERS), ...f }, true)}
+            recent={recentSearches}
+            onClearRecent={() => { writeJsonKey(RECENT_SEARCH_KEY, []); setRecentSearches([]); if (getToken()) apiFetch('/api/recent-searches', { method: 'DELETE', headers: authHeaders() }).catch(() => {}) }}
+          />
+        )}
         </div>
         <AwningStripe />
       </header>
@@ -1488,6 +1500,7 @@ export default function App() {
         )}
         {tab === 'account' && user && accountSection === 'messages' && (
           <div style={{ marginBottom: 16 }}>
+            {!route.convId && <InboxTabs active="messages" unread={unreadTotal} pending={offersPending} go={go} />}
             {route.convId
               ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} onBuy={(lot) => openCheckout({ lotId: lot.id })} onMakeOffer={(lot, amount) => placeOffer(lot.id, amount, { stay: true })} onViewOrder={() => go('/account/orders')} onReport={openReport} onBlock={toggleBlock} onOpenLot={(id) => openLot(id)} onCheckoutOrder={openCheckout} />
               : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} showingArchived={showingArchived} onToggleView={setInboxView} onArchive={toggleArchive} />}
@@ -1609,6 +1622,7 @@ export default function App() {
         )}
         {tab === 'account' && user && accountSection === 'offers' && (
           <div style={{ marginBottom: 16 }}>
+            <InboxTabs active="offers" unread={unreadTotal} pending={offersPending} go={go} />
             {(() => {
               const received = groupOfferChains(offers.filter(o => o.buyer_id !== user.id))
               const sent = groupOfferChains(offers.filter(o => o.buyer_id === user.id))
@@ -1759,14 +1773,17 @@ export default function App() {
       </main>
         <SiteFooter onGo={go} />
 
-      {phone && <nav className="tabbar" aria-label="Primary" style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: '#fff', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-around', alignItems: 'center', padding: '6px 0 max(8px, env(safe-area-inset-bottom, 0px))', zIndex: 40 }}>
-        {['Home', 'Following', 'Sell', 'Watchlist', 'Account'].map((item, i) => (
-          <button type="button" key={item} className={'tab-item' + (navItemActive(item, route.name) ? ' is-active' : '')} onClick={() => item === 'Sell' ? setShowCreate(true) : go(item === 'Home' ? '/' : item === 'Following' ? '/following' : item === 'Watchlist' ? '/watchlist' : (user ? '/account' : (setShowAuth(true), '/account')))} style={{ textAlign: 'center', color: navItemActive(item, route.name) ? '#22180F' : '#5C4A3A', fontWeight: navItemActive(item, route.name) ? 700 : 500, fontSize: 11, cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, padding: '4px 0', background: 'none', border: 'none' }} aria-current={navItemActive(item, route.name) ? 'page' : undefined}>
-            <div style={{ fontSize: 20, marginBottom: 2, position: 'relative', display: 'inline-block' }}>{['🏠', '👥', '+', '♡', '👤'][i]}{item === 'Account' && (unreadTotal + unreadNotifs + toShip) > 0 && <span style={{ position: 'absolute', top: -2, right: -10, background: '#c00', color: '#fff', borderRadius: 8, padding: '0 5px', fontSize: 10, fontWeight: 700 }}>{unreadTotal + unreadNotifs + toShip}</span>}</div>
-            <span style={{ color: navItemActive(item, route.name) ? '#22180F' : '#5C4A3A' }}>{item}</span>
-          </button>
-        ))}
-      </nav>}
+      {phone && (
+        <PhoneTabBar
+          route={route} accountSection={accountSection}
+          inbox={inboxCount} profile={(unreadNotifs || 0) + (toShip || 0) + (claims || []).filter(c => c.needs_action).length}
+          onHome={() => go('/')}
+          onSearch={() => { window.scrollTo({ top: 0, behavior: 'auto' }); const el = document.getElementById('site-search'); if (el) el.focus() }}
+          onSell={() => user ? setShowCreate(true) : setShowAuth(true)}
+          onInbox={() => user ? go('/account/messages') : setShowAuth(true)}
+          onProfile={() => user ? go('/account') : setShowAuth(true)}
+        />
+      )}
 
       <Suspense fallback={null}>
       {claimOrder && <ClaimModal order={claimOrder} onClose={() => setClaimOrder(null)} onDone={(c) => { setClaimOrder(null); setToast('Claim opened. The seller has been notified.'); setTimeout(() => setToast(''), 2500); setOpenClaimId(c.id); go('/account/claims'); claimsChanged() }} />}
@@ -1797,7 +1814,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
+      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} />
       {toast && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
