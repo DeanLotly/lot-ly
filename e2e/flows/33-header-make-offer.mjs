@@ -49,15 +49,15 @@ test('header: icons with labels and tooltips, no text links, offers live inside 
     // Icons: label + tooltip on every one, in a sensible keyboard order.
     const info = await sp.evaluate(() => Array.from(document.querySelectorAll('.site-header a[href], .site-header button, .site-header input')).map((e) => ({ tag: e.tagName, label: e.getAttribute('aria-label') || e.textContent.trim(), title: e.getAttribute('title') || '' })))
     const names = info.map((i) => i.label.replace(/,.*$/, '').trim())
-    const order = ['Lot-ly home', 'Search listings', 'Sell', 'Watchlist', 'Messages', 'Notifications']
-    eq(names.slice(0, 6).join('|'), order.join('|'), 'focus order: ' + names.join(' | '))
-    for (const i of info.slice(2, 6)) if (i.tag === 'BUTTON' && i.label !== 'Sell') ok(i.title, 'tooltip on ' + i.label)
-    ok(/Account menu/.test(names[6]), 'avatar menu last: ' + names[6])
+    const order = ['Lot-ly home', 'Search listings', 'Sell', 'Watchlist', 'Cart', 'Messages', 'Notifications']
+    eq(names.slice(0, 7).join('|'), order.join('|'), 'focus order: ' + names.join(' | '))
+    for (const i of info.slice(2, 7)) if (i.tag === 'BUTTON' && i.label !== 'Sell') ok(i.title, 'tooltip on ' + i.label)
+    ok(/Account menu/.test(names[7]), 'avatar menu last: ' + names[7])
     // Real keyboard: Tab from the logo walks the same order.
     await sp.locator('.site-wordmark').focus()
     const seen = []
     for (let i = 0; i < 6; i++) { await sp.keyboard.press('Tab'); seen.push(await sp.evaluate(() => (document.activeElement.getAttribute('aria-label') || document.activeElement.textContent || '').replace(/,.*$/, '').trim())) }
-    eq(seen.slice(0, 5).join('|'), 'Search listings|Sell|Watchlist|Messages|Notifications', 'Tab order')
+    eq(seen.slice(0, 6).join('|'), 'Search listings|Sell|Watchlist|Cart|Messages|Notifications', 'Tab order')
     if (sh) await sp.screenshot({ path: sh + '/header-signed-in-desktop.png', clip: { x: 0, y: 0, width: 1280, height: 150 } })
     await sp.getByRole('button', { name: /Account menu/ }).click()
     const items = (await sp.locator('.account-menu-panel [role="menuitem"]').allInnerTexts()).map((x) => x.replace(/\d+$/, '').trim())
