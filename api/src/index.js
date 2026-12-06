@@ -50,7 +50,8 @@ import { parsePresetBody, presetPublic, applyPresetToLot, detachPreset, presetBl
 import { attachBuyerRecords } from "./buyer-record.js";
 import { shipToFor, sellerMaySeeShipTo } from "./ship-to.js";
 import { handleSupportRoutes } from "./support.js";
-import { handleE2eRoutes } from "./e2e-admin.js";
+import { handleE2eRoutes, purgeStaleQa } from "./e2e-admin.js";
+import { withQaView, qaHideSql } from "./qa-hide.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
@@ -1136,7 +1137,7 @@ const recordRecentSearch = async (env, userId, query, now) => {
 };
 
 const relatedLots = async (env, lot, viewer) => {
-  const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
+  const demoSql = (showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0") + qaHideSql(env, "u", viewer);
   const blockSql = viewer
     ? "AND l.seller_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND l.seller_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)"
     : "";
@@ -1631,6 +1632,7 @@ const listLots = async (env, url, userId = null) => {
   if (!showDemo(env)) {
     where.push("COALESCE(u.is_demo, 0) = 0");
   }
+  { const qaSql = qaHideSql(env, "u", userId).replace(/^ AND /, ""); if (qaSql) where.push(qaSql); }
   if (!sellerId) where.push(`NOT ${awayHideSql("u")}`);
   if (userId) {
     where.push("l.seller_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND l.seller_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)");
@@ -1757,12 +1759,13 @@ export default {
         try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
       }
+      try { if (await purgeStaleQa(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       if (changed) await bumpCacheVersion(env);
     } finally { drain(ctx); }
   },
   async fetch(request, env, ctx) {
     try {
-      const res = await handleRequest(request, env, ctx);
+      const res = await handleRequest(request, withQaView(env, isQaRequest(env, request)), ctx);
       // A successful write drops this isolate's short public-read cache, so the next anonymous read of a listing or shop
       // sees the change (a sale, a bid, a vacation) instead of a copy up to 15 seconds old.
       if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS" && res && res.status < 400) {
@@ -1791,7 +1794,7 @@ const handleRequest = async (request, env, ctx) => {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const json = (data, status = 200, extraHeaders = {}) => Response.json(data, { status, headers: { ...cors, "Content-Type": "application/json", ...extraHeaders } });
     const PUBLIC_CATALOG_CACHE = { "Cache-Control": "public, max-age=45, s-maxage=45, stale-while-revalidate=180" };
-    const isAnonymousRequest = !request.headers.get("Authorization");
+    const isAnonymousRequest = !request.headers.get("Authorization") && !env.QA_VIEW; // QA requests never read or fill the shared caches
     const catalogCacheHeaders = () => (isAnonymousRequest ? PUBLIC_CATALOG_CACHE : { "Cache-Control": "private, no-store" });
     // `fresh` asks for a current copy: skip the shared edge cache and don't store the answer in it.
     const wantsFresh = url.searchParams.has("fresh");
@@ -1815,7 +1818,7 @@ const handleRequest = async (request, env, ctx) => {
 
     // Hot public GETs: short in-isolate reuse plus a last-good R2 snapshot served (marked stale) if D1 errors.
     const publicGet = (ttl, produce, opts = {}) => servePublic({
-      env, ctx, url, cors, ttl, produce, anon: !bearerToken(request), // the SPA sends "Bearer " even when signed out
+      env, ctx, url, cors, ttl, produce, anon: !bearerToken(request) && !env.QA_VIEW, // the SPA sends "Bearer " even when signed out
       cacheable: opts.cacheable !== false && url.searchParams.get("following") !== "1",
       bypass: url.searchParams.has("fresh"),
     });
@@ -1970,7 +1973,7 @@ const handleRequest = async (request, env, ctx) => {
     if (path === "/api/sitemap" && request.method === "GET") {
       return publicGet(600, async () => {
       try {
-        const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
+        const demoSql = (showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0") + qaHideSql(env, "u");
         const { results: lots } = await env.DB.prepare(
           `SELECT l.id, l.title, l.seller_id, l.created_at AS updated_at, u.username AS seller_username, u.name AS seller_name, u.email AS seller_email
            FROM lots l JOIN users u ON u.id = l.seller_id
@@ -3099,7 +3102,7 @@ const handleRequest = async (request, env, ctx) => {
         if (q.length < 2) return json({ suggestions: [] }, 200, catalogCacheHeaders());
         if (!(await rateAllow(env, `suggest:ip:${clientIp}`, 60, 60, now))) return tooMany();
         const like = "%" + escapeLike(q) + "%";
-        const demoSql = showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0";
+        const demoSql = (showDemo(env) ? "" : "AND COALESCE(u.is_demo, 0) = 0") + qaHideSql(env, "u");
         const { results: titles } = await env.DB.prepare(
           `SELECT l.id, l.title FROM lots l LEFT JOIN users u ON u.id = l.seller_id
            WHERE l.status = 'active' ${demoSql} AND NOT ${awayHideSql("u")} AND LOWER(l.title) LIKE LOWER(?) ESCAPE '\\'

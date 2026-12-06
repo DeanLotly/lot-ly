@@ -3,6 +3,7 @@
  * pure helpers (shared/pricing.js) pick the close matches. Nothing here writes.
  */
 import { pickComparables, priceStats, suggestPrice, titleTerms } from "../../shared/pricing.js";
+import { qaHideSql, qaViewKey } from "./qa-hide.js";
 import { priceNudge, trendPoints } from "../../shared/insights.js";
 
 export const POOL = 80;
@@ -10,7 +11,7 @@ export const SOLD_STRIP_LIMIT = 8;
 
 const clean = (v, n) => String(v == null ? "" : v).trim().slice(0, n);
 
-const demoSql = (showDemo) => (showDemo ? "" : " AND COALESCE(u.is_demo, 0) = 0");
+const demoSql = (showDemo, env) => (showDemo ? "" : " AND COALESCE(u.is_demo, 0) = 0") + qaHideSql(env, "u");
 
 /** Most recent sales in a category (all categories when empty), newest first. */
 export const loadSoldPool = async (env, { category = "", showDemo = true, limit = POOL } = {}) => {
@@ -18,7 +19,7 @@ export const loadSoldPool = async (env, { category = "", showDemo = true, limit 
   const sql = `SELECT l.id, l.title, l.brand, l.category, l.condition, l.listing_type, l.image_keys, l.image_width, l.image_height,
       l.sold_at, l.sold_price AS price
     FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-    WHERE l.status = 'sold' AND l.sold_at IS NOT NULL AND l.sold_price > 0${cat ? " AND l.category = ?" : ""}${demoSql(showDemo)}
+    WHERE l.status = 'sold' AND l.sold_at IS NOT NULL AND l.sold_price > 0${cat ? " AND l.category = ?" : ""}${demoSql(showDemo, env)}
     ORDER BY l.sold_at DESC LIMIT ?`;
   const binds = cat ? [cat, limit] : [limit];
   const { results } = await env.DB.prepare(sql).bind(...binds).all();
@@ -30,7 +31,7 @@ export const loadActivePool = async (env, { category = "", showDemo = true, limi
   const cat = clean(category, 60);
   const sql = `SELECT l.id, l.title, l.brand, l.category, l.condition, l.listing_type, l.created_at, l.current_bid AS price
     FROM lots l LEFT JOIN users u ON u.id = l.seller_id
-    WHERE l.status = 'active' AND l.listing_type = 'fixed' AND l.current_bid > 0${cat ? " AND l.category = ?" : ""}${demoSql(showDemo)}
+    WHERE l.status = 'active' AND l.listing_type = 'fixed' AND l.current_bid > 0${cat ? " AND l.category = ?" : ""}${demoSql(showDemo, env)}
     ORDER BY l.created_at DESC LIMIT ?`;
   const binds = cat ? [cat, limit] : [limit];
   const { results } = await env.DB.prepare(sql).bind(...binds).all();
@@ -49,8 +50,8 @@ const memoPool = async (key, bypass, load) => {
   poolMemo.set(key, { at: Date.now(), rows });
   return rows;
 };
-export const cachedSoldPool = (env, o = {}) => memoPool(`s:${clean(o.category, 60)}:${o.showDemo !== false ? 1 : 0}`, !!o.bypass, () => loadSoldPool(env, o));
-export const cachedActivePool = (env, o = {}) => memoPool(`a:${clean(o.category, 60)}:${o.showDemo !== false ? 1 : 0}`, !!o.bypass, () => loadActivePool(env, o));
+export const cachedSoldPool = (env, o = {}) => memoPool(`s:${clean(o.category, 60)}:${o.showDemo !== false ? 1 : 0}:${qaViewKey(env)}`, !!o.bypass, () => loadSoldPool(env, o));
+export const cachedActivePool = (env, o = {}) => memoPool(`a:${clean(o.category, 60)}:${o.showDemo !== false ? 1 : 0}:${qaViewKey(env)}`, !!o.bypass, () => loadActivePool(env, o));
 
 /** Sold comps first; similar active listings only when fewer than three have sold. Returns the suggestion and the sold picks. */
 export const marketFromPools = ({ target, soldPool, activePool, excludeId = null }) => {

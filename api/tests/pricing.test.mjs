@@ -86,7 +86,7 @@ const setup = () => {
   const { raw, DB } = freshPaymentsDb();
   raw.exec(`ALTER TABLE lots ADD COLUMN category TEXT; ALTER TABLE lots ADD COLUMN brand TEXT; ALTER TABLE lots ADD COLUMN condition TEXT;
     ALTER TABLE lots ADD COLUMN image_keys TEXT; ALTER TABLE lots ADD COLUMN image_width INTEGER; ALTER TABLE lots ADD COLUMN image_height INTEGER;
-    ALTER TABLE lots ADD COLUMN created_at INTEGER; ALTER TABLE users ADD COLUMN is_demo INTEGER DEFAULT 0; ALTER TABLE order_items ADD COLUMN created_at INTEGER;`);
+    ALTER TABLE lots ADD COLUMN created_at INTEGER; ALTER TABLE users ADD COLUMN is_demo INTEGER DEFAULT 0; ALTER TABLE users ADD COLUMN is_qa INTEGER DEFAULT 0; ALTER TABLE order_items ADD COLUMN created_at INTEGER;`);
   raw.exec(readFileSync(new URL("../migrations/0037_price_research.sql", import.meta.url), "utf8"));
   raw.prepare("INSERT INTO users (id, email, name, is_demo) VALUES ('s1','s@x.test','S',0), ('s2','d@x.test','D',1), ('b1','b@x.test','B',0)").run();
   let n = 0;

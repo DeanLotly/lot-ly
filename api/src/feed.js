@@ -3,6 +3,7 @@
 
 import { lotMatchesFilters } from "./catalog.js";
 import { publicizeLots } from "./auction.js";
+import { qaHideSql } from "./qa-hide.js";
 
 export const FEED_CACHE_TTL = 60;
 export const FEED_POOL_LIMIT = 150;
@@ -362,7 +363,7 @@ const awaySql = "(u.vacation_mode = 1 AND (u.vacation_until IS NULL OR u.vacatio
 export const loadFeedCandidates = async (env, userId, now, { followed = [], filters, includeDemo = false } = {}) => {
   const since = now - FEED_LOOKBACK_DAYS * 86400;
   const followedIds = [...new Set((followed || []).filter(Boolean))].slice(0, 80);
-  const demoClause = includeDemo ? "1=1" : "COALESCE(u.is_demo, 0) = 0";
+  const demoClause = (includeDemo ? "1=1" : "COALESCE(u.is_demo, 0) = 0") + qaHideSql(env, "u", userId);
   // Always exclude own, sold/inactive, away, and blocked sellers.
   let where = `l.status = 'active' AND l.seller_id != ? AND NOT ${awaySql} AND ${demoClause}
     AND l.seller_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
