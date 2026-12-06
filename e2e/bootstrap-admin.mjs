@@ -15,6 +15,10 @@ const password = 'Qa1!' + randomBytes(9).toString('hex')
 const r = await fetch(API + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(process.env.LOTLY_QA_KEY ? { 'X-Lotly-QA': process.env.LOTLY_QA_KEY } : {}) }, body: JSON.stringify({ email, password, name: 'E2E Admin' }) })
 const d = await r.json()
 if (!d.token) throw new Error('register failed: ' + JSON.stringify(d).slice(0, 200))
+const qa = process.env.LOTLY_QA_KEY ? { 'X-Lotly-QA': process.env.LOTLY_QA_KEY } : {}
+// Same as seedUser: skip the first-login feed sheet so it does not cover admin pages in the suite.
+const pref = await fetch(API + '/api/me/feed-prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + d.token, ...qa }, body: JSON.stringify({ skipped: true }) })
+if (!pref.ok) throw new Error('could not skip feed onboarding for the e2e admin')
 const sql = `UPDATE users SET is_admin = 1 WHERE id = '${d.user.id}' AND email = '${email}';`
 const q = spawnSync(process.env.WRANGLER || 'wrangler', ['d1', 'execute', 'lot-ly-db', '--remote', '--command', sql], { cwd: new URL('../api/', import.meta.url).pathname, encoding: 'utf8' })
 if (q.status !== 0) throw new Error('grant failed: ' + (q.stderr || '').slice(-300))
