@@ -60,7 +60,7 @@ import { loadHomePersonal } from "./home-personal.js";
 import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
 import { NEWEST_SORT_SQL, NEWEST_SORT_EXPR, attachRefresh, countRecentRefreshes, refreshListing } from "./listing-refresh.js";
 import { listQuestions, askQuestion, answerQuestion, deleteQuestion, hideQuestion, countUnanswered, checkQuestionReport } from "./listing-questions.js";
-import { checkoutUnitPrice, currentShopSale, endShopSale, hydrateSales, loadActiveSale, publicSale, startShopSale } from "./shop-sale.js";
+import { checkoutUnitPrice, currentShopSale, endShopSale, expireShopSales, hydrateSales, loadActiveSale, publicSale, startShopSale, syncLotEffectivePrice } from "./shop-sale.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
@@ -549,6 +549,7 @@ const goLiveLot = async (env, now, lot, { manual = false } = {}) => {
   const span = Math.max(3600, (Number(lot.ends_at) || 0) - (Number(lot.scheduled_at) || now));
   const ends = now + span;
   const r = await env.DB.prepare("UPDATE lots SET status = 'active', created_at = ?, ends_at = ?, original_ends_at = ? WHERE id = ? AND status = 'scheduled'").bind(now, ends, ends, lot.id).run();
+  try { await syncLotEffectivePrice(env, lot.id, now); } catch (_e) { /* price column arrives with migration 0056 */ }
   if (!r.meta || !r.meta.changes) return false;
   const live = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
   if (live) await alertsForNewListing(env, now, live);
@@ -1427,7 +1428,7 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
           COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
 
-const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from, l.previous_price, l.price_dropped_at,
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.effective_price_cents, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from, l.previous_price, l.price_dropped_at,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count,
@@ -1536,8 +1537,8 @@ const listLots = async (env, url, userId = null) => {
 
   const SORT = {
     newest: { sql: NEWEST_SORT_SQL, col: "newest_at", colExpr: NEWEST_SORT_EXPR, dir: "desc" },
-    price_asc: { sql: "l.current_bid ASC, l.id ASC", col: "current_bid", dir: "asc" },
-    price_desc: { sql: "l.current_bid DESC, l.id DESC", col: "current_bid", dir: "desc" },
+    price_asc: { sql: "l.effective_price_cents ASC, l.id ASC", col: "effective_price_cents", dir: "asc" },
+    price_desc: { sql: "l.effective_price_cents DESC, l.id DESC", col: "effective_price_cents", dir: "desc" },
     ending: { sql: "l.ends_at ASC, l.id ASC", col: "ends_at", dir: "asc" },
     ending_soon: { sql: "l.ends_at ASC, l.id ASC", col: "ends_at", dir: "asc" },
     views: { sql: "COALESCE(l.views, 0) DESC, l.id DESC", col: "views", dir: "desc" },
@@ -1595,14 +1596,11 @@ const listLots = async (env, url, userId = null) => {
   if (type === "fixed") where.push("l.listing_type = 'fixed'");
   else if (soldOnly) { /* any listing type */ }
   else if (type === "auction") where.push("(l.listing_type IS NULL OR l.listing_type != 'fixed')");
-  // Feature 59: price filters and price sort stay on listed price (l.current_bid). The F58 sale
-  // price is applied after the query in hydrateSales. Using the effective sale price here would
-  // need a join to shop_sales and a computed expression, which cannot use the current_bid index
-  // and would scan more rows on every filtered or price-sorted search. A maintained
-  // effective_price_cents column (updated when a sale starts, ends, or expires) would make this
-  // cheap later without changing list prices.
-  if (minPrice != null && !Number.isNaN(minPrice)) { where.push("l.current_bid >= ?"); binds.push(minPrice); }
-  if (maxPrice != null && !Number.isNaN(maxPrice)) { where.push("l.current_bid <= ?"); binds.push(maxPrice); }
+  // Feature 61: price filters and the price sort use effective_price_cents (the sale price when
+  // a shop sale is running, otherwise the list price). The column is maintained when a price
+  // changes or a sale starts, ends, or expires, and is indexed for active listings.
+  if (minPrice != null && !Number.isNaN(minPrice)) { where.push("l.effective_price_cents >= ?"); binds.push(minPrice); }
+  if (maxPrice != null && !Number.isNaN(maxPrice)) { where.push("l.effective_price_cents <= ?"); binds.push(maxPrice); }
   if (text) {
     const like = "%" + escapeLike(text) + "%";
     where.push("(LOWER(l.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(l.description, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(l.brand, '')) LIKE LOWER(?) ESCAPE '\\')");
@@ -1688,6 +1686,8 @@ export default {
       try { const r = await sweepSecondChances(env, now, { notify }); if (r && (Array.isArray(r) ? r.length : (typeof r === "object" ? Object.values(r).some((x) => Number(x) > 0) : Number(r) > 0))) changed = true; } catch (_e) { /* retried next minute */ }
       // Feature 45: vacations end on their return date and followers hear about it; two small indexed statements when idle.
       try { const r = await sweepVacations(env, now, { notify }); if (r && r.ended) changed = true; } catch (_e) { /* retried next minute */ }
+      // Feature 61: close expired shop sales and restore list prices. One indexed query when nothing is due.
+      try { if (await expireShopSales(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       if (minute % 10 !== 0) {
         const closed = await closeExpiredAuctions(env, now);
         if (closed && closed.length) changed = true;
@@ -2659,6 +2659,7 @@ const handleRequest = async (request, env, ctx) => {
         }
         const updated = await env.DB.prepare("UPDATE lots SET " + sets.join(", ") + ` WHERE id = ? AND seller_id = ? AND (status IN ('active', 'draft', 'scheduled')${soldOutStock ? " OR (status = 'sold' AND quantity IS NOT NULL)" : ""})`).bind(...binds, lot.id, userId).run();
         if (!updated.meta.changes) return json({ error: "Listing could not be updated" }, 409);
+        try { await syncLotEffectivePrice(env, lot.id, now); } catch (_e) { /* price column arrives with migration 0056 */ }
         {
           const finalType = String(body.shipping_type || body.shipping_method || lot.shipping_type || "").toLowerCase();
           if (editPreset && finalType !== "pickup") await applyPresetToLot(env, await presetWithDefaultZip(env, editPreset, userId), lot.id, userId);
@@ -2856,6 +2857,7 @@ const handleRequest = async (request, env, ctx) => {
             .bind(lotRules.kind === "auction" ? lotRules.buyNow : null, lotRules.kind === "fixed" ? lotRules.accept : null, lotRules.kind === "fixed" ? lotRules.decline : null, id).run();
         }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
+        try { await syncLotEffectivePrice(env, createdLot || id, now); } catch (_e) { /* price column arrives with migration 0056 */ }
         if (createdLot) await queueListingIfSoft(env, now, createdLot, listingScan, sellerId);
         if (createdLot && !asDraft && !asScheduled) {
           if (stockIn.touched && stockIn.stock.dims) createdLot.variant_sizes = stockIn.stock.rows.filter((r) => r.size && r.quantity > 0).map((r) => r.size);
@@ -3326,6 +3328,7 @@ const handleRequest = async (request, env, ctx) => {
               if (dropped) { sets.push("previous_price = ?", "price_dropped_at = ?"); binds.push(oldPrice, now); }
               const r = await env.DB.prepare(`UPDATE lots SET ${sets.join(", ")} WHERE id = ? AND seller_id = ? AND status IN ('active', 'draft')`).bind(...binds, lot.id, userId).run();
               if (!r.meta.changes) { errors.push({ id, error: "Listing could not be updated" }); continue; }
+              try { await syncLotEffectivePrice(env, lot.id, now); } catch (_e) { /* price column arrives with migration 0056 */ }
               if (dropped) {
                 const fresh = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
                 if (fresh) await notifyPriceDropFavoriters(env, now, fresh, oldPrice, newPrice);

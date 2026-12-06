@@ -108,6 +108,7 @@ export const startShopSale = async (env, { userId, body = {}, now, onPriceDrop }
     } catch (_e) { /* in-app notices are best-effort */ }
   }
 
+  try { await syncSellerEffectivePrices(env, userId, now); } catch (_e) { /* price column arrives with migration 0056 */ }
   return { ok: true, sale: publicSale(sale, now) };
 };
 
@@ -120,6 +121,7 @@ export const endShopSale = async (env, { userId, now }) => {
     "UPDATE shop_sales SET ended_at = ? WHERE id = ? AND seller_id = ? AND ended_at IS NULL"
   ).bind(now, open.id, userId).run();
   if (!r.meta.changes) return { error: "You don't have a sale running", status: 404 };
+  try { await syncSellerEffectivePrices(env, userId, now); } catch (_e) { /* price column arrives with migration 0056 */ }
   return { ok: true, sale: { ...publicSale({ ...open, ended_at: null }, now - 1), ended_at: now, ends_at: open.ends_at, percent: open.percent } };
 };
 
@@ -127,4 +129,67 @@ export const currentShopSale = async (env, { userId, now }) => {
   if (!userId) return { error: "Sign in", status: 401 };
   const open = await loadOpenSale(env, userId);
   return { sale: saleIsActive(open, now) ? publicSale(open, now) : null };
+};
+
+
+/** One UPDATE that writes effective_price_cents for every listing of a seller. */
+export const syncSellerEffectivePrices = async (env, sellerId, now) => {
+  if (!sellerId) return 0;
+  const sale = await loadActiveSale(env, sellerId, now);
+  if (!sale) {
+    const r = await env.DB.prepare(
+      "UPDATE lots SET effective_price_cents = current_bid WHERE seller_id = ? AND (effective_price_cents IS NULL OR effective_price_cents != current_bid)"
+    ).bind(sellerId).run();
+    return r && r.meta ? Number(r.meta.changes) || 0 : 0;
+  }
+  const floor = sale.min_price_cents == null || sale.min_price_cents === "" ? null : Math.round(Number(sale.min_price_cents));
+  const r = await env.DB.prepare(
+    `UPDATE lots SET effective_price_cents = CASE
+       WHEN listing_type = 'fixed' AND status = 'active' THEN
+         MIN(current_bid,
+           MAX(
+             CASE WHEN ? IS NOT NULL AND ? > 0 THEN ? ELSE 0 END,
+             MAX(1, CAST(ROUND(current_bid * (100.0 - ?) / 100.0) AS INTEGER))
+           )
+         )
+       ELSE current_bid
+     END
+     WHERE seller_id = ?`
+  ).bind(floor, floor, floor, sale.percent, sellerId).run();
+  return r && r.meta ? Number(r.meta.changes) || 0 : 0;
+};
+
+/** Set effective_price_cents on one listing from its current list price and any running sale. */
+export const syncLotEffectivePrice = async (env, lotOrId, now) => {
+  const lot = typeof lotOrId === "string"
+    ? await env.DB.prepare("SELECT id, seller_id, current_bid, listing_type, status FROM lots WHERE id = ?").bind(lotOrId).first()
+    : lotOrId;
+  if (!lot || !lot.id) return 0;
+  const sale = (lot.listing_type === "fixed" && (!lot.status || lot.status === "active"))
+    ? await loadActiveSale(env, lot.seller_id, now)
+    : null;
+  const price = effectivePrice(lot, sale, now);
+  try {
+    const r = await env.DB.prepare("UPDATE lots SET effective_price_cents = ? WHERE id = ?").bind(price, lot.id).run();
+    return r && r.meta ? Number(r.meta.changes) || 0 : 0;
+  } catch (_e) {
+    return 0;
+  }
+};
+
+/**
+ * Close shop sales whose end date has passed and restore those sellers' list prices.
+ * One indexed query when nothing is due. Used by the per-minute cron, and is cheap enough to call lazily.
+ */
+export const expireShopSales = async (env, now, limit = 25) => {
+  const { results } = await env.DB.prepare(
+    "SELECT DISTINCT seller_id FROM shop_sales WHERE ended_at IS NULL AND ends_at <= ? LIMIT ?"
+  ).bind(now, limit).all();
+  if (!results || !results.length) return 0;
+  let n = 0;
+  for (const row of results) {
+    n += await closeExpiredSales(env, row.seller_id, now);
+    await syncSellerEffectivePrices(env, row.seller_id, now);
+  }
+  return n;
 };
