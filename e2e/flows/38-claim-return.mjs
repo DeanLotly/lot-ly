@@ -19,7 +19,7 @@ test('claim return: offer, accept, ship back, confirm and refund', { quick: true
   // Seller offers a return from the claim page.
   const sp = await t.page(seller)
   await goto(sp, t.base, '/account/claims')
-  await click(sp, title)
+  await sp.getByText(title).first().click()
   await click(sp, 'Offer a return')
   const offered = (await until(() => claimsOf(seller), (c) => c.find((x) => x.id === claimId && x.status === 'return_offered'), { what: 'return offered' })).find((x) => x.id === claimId)
   ok(offered)
@@ -27,7 +27,7 @@ test('claim return: offer, accept, ship back, confirm and refund', { quick: true
   // Buyer accepts the offer and is asked for return tracking.
   const bp = await t.page(buyer)
   await goto(bp, t.base, '/account/claims')
-  await click(bp, title)
+  await bp.getByText(title).first().click()
   await click(bp, 'Accept return offer')
   const accepted = (await until(() => claimsOf(buyer), (c) => c.find((x) => x.id === claimId && x.status === 'return_accepted' && x.return && x.return.id), { what: 'return accepted and opened' })).find((x) => x.id === claimId)
   eq(accepted.return.status, 'accepted')
@@ -41,7 +41,7 @@ test('claim return: offer, accept, ship back, confirm and refund', { quick: true
   // Seller confirms receipt, which refunds the buyer and closes the claim.
   sp.on('dialog', (d) => d.accept())
   await goto(sp, t.base, '/account/claims')
-  await click(sp, title)
+  await sp.getByText(title).first().click()
   await sp.getByRole('button', { name: 'Confirm return received' }).waitFor({ timeout: 20000 })
   await sp.getByRole('button', { name: 'Confirm return received' }).click()
   const closed = (await until(() => claimsOf(seller), (c) => c.find((x) => x.id === claimId && x.status === 'resolved_refund'), { what: 'claim refunded after return' })).find((x) => x.id === claimId)
@@ -50,6 +50,6 @@ test('claim return: offer, accept, ship back, confirm and refund', { quick: true
   await waitBody(sp, /Refunded|buyer refunded|buyer has been refunded/)
 
   await goto(bp, t.base, '/account/claims')
-  await click(bp, title)
+  await bp.getByText(title).first().click()
   await waitBody(bp, /Refunded|buyer refunded/)
 })
