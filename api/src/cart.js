@@ -1,12 +1,14 @@
-// Feature 60: the multi-seller cart.
-// The cart only remembers which listings a shopper picked. Every price, shipping amount and bundle discount is worked out
+// Feature 60: the multi-seller cart. Feature 62: Save for later, and quantity above 1 for stocked listings.
+// The cart only remembers which listings a shopper picked (and how many). Every price, shipping amount and bundle discount is worked out
 // again on the server each time the cart is shown or checked out (see buildCart), so a stale cart can never charge a stale price.
 import { decrementStatement, stockLineStatement, afterSaleStatements } from "./stock.js";
 import { isStocked } from "../../shared/variants.js";
 
 export const CART_MAX = 50;
+export const SAVED_MAX = 50;
 export const CART_FULL_MSG = `Your cart is full (${CART_MAX} items). Check out or remove something first.`;
-const RETRIES = 4;
+export const SAVED_FULL_MSG = `Saved for later is full (${SAVED_MAX} items). Move or remove something first.`;
+const RETRIES = 6;
 
 /** Clean what a browser sends: [{ lot_id, variant_id? }] with plain strings, no repeats, at most CART_MAX. */
 export const normalizeCartInput = (items) => {
@@ -22,6 +24,11 @@ export const normalizeCartInput = (items) => {
   }
   return out;
 };
+
+export const lineQty = (l) => Math.max(1, Math.round(Number(l && l.qty) || 1));
+export const isSaved = (l) => !!(l && Number(l.saved) === 1);
+export const shapeLine = (l) => ({ lot_id: l.lot_id, variant_id: l.variant_id || null, qty: lineQty(l), saved: isSaved(l) });
+export const countUnits = (lines) => (lines || []).reduce((n, l) => n + lineQty(l), 0);
 
 /** The grand total across every seller that can be checked out right now. Groups with an error are left out. */
 export const cartTotals = (groups) => {
@@ -40,7 +47,9 @@ export const cartTotals = (groups) => {
 };
 
 export const listCartLines = async (env, userId) => {
-  const { results } = await env.DB.prepare("SELECT lot_id, variant_id, created_at FROM cart_items WHERE user_id = ? ORDER BY created_at, lot_id LIMIT ?").bind(userId, CART_MAX + 5).all();
+  const { results } = await env.DB.prepare(
+    "SELECT lot_id, variant_id, created_at, saved, qty FROM cart_items WHERE user_id = ? ORDER BY created_at, lot_id LIMIT ?"
+  ).bind(userId, CART_MAX + SAVED_MAX + 5).all();
   return results || [];
 };
 
@@ -51,16 +60,48 @@ export const removeCartLines = async (env, userId, lotIds) => {
   return r.meta.changes || 0;
 };
 
-/** Add (or change the chosen option of) one listing. Returns { ok } or { full }. The cap is checked in the same statement. */
-export const addCartLine = async (env, now, userId, lotId, variantId) => {
+/** Add (or change the chosen option of) one listing. A saved row is moved back into the cart. Returns { ok } or { full }. */
+export const addCartLine = async (env, now, userId, lotId, variantId, qty) => {
+  const q = qty == null ? 1 : Math.max(1, Math.round(Number(qty) || 1));
   const r = await env.DB.prepare(
-    `INSERT INTO cart_items (user_id, lot_id, variant_id, created_at)
-     SELECT ?, ?, ?, ?
+    `INSERT INTO cart_items (user_id, lot_id, variant_id, created_at, saved, qty)
+     SELECT ?, ?, ?, ?, 0, ?
      WHERE EXISTS (SELECT 1 FROM cart_items WHERE user_id = ? AND lot_id = ?)
-        OR (SELECT COUNT(*) FROM cart_items WHERE user_id = ?) < ?
-     ON CONFLICT(user_id, lot_id) DO UPDATE SET variant_id = excluded.variant_id`
-  ).bind(userId, lotId, variantId || null, now, userId, lotId, userId, CART_MAX).run();
+        OR (SELECT COUNT(*) FROM cart_items WHERE user_id = ? AND saved = 0) < ?
+     ON CONFLICT(user_id, lot_id) DO UPDATE SET
+       variant_id = excluded.variant_id,
+       saved = 0,
+       qty = CASE WHEN excluded.qty > 1 THEN excluded.qty ELSE cart_items.qty END`
+  ).bind(userId, lotId, variantId || null, now, q, userId, lotId, userId, CART_MAX).run();
   return r.meta.changes ? { ok: true } : { full: true };
+};
+
+/** Move a line between the cart and Saved for later. */
+export const setCartSaved = async (env, now, userId, lotId, saved) => {
+  const row = await env.DB.prepare("SELECT lot_id, saved, qty FROM cart_items WHERE user_id = ? AND lot_id = ?").bind(userId, lotId).first();
+  if (!row) return { missing: true };
+  const want = saved ? 1 : 0;
+  if (Number(row.saved) === want) return { ok: true };
+  const col = want === 1 ? "saved = 1" : "saved = 0";
+  const cap = want === 1 ? SAVED_MAX : CART_MAX;
+  const flag = want === 1 ? 1 : 0;
+  const r = await env.DB.prepare(
+    `UPDATE cart_items SET saved = ?
+     WHERE user_id = ? AND lot_id = ?
+       AND (saved = ? OR (SELECT COUNT(*) FROM cart_items WHERE user_id = ? AND saved = ?) < ?)`
+  ).bind(want, userId, lotId, want, userId, flag, cap).run();
+  if (!r.meta.changes) return want === 1 ? { saved_full: true } : { full: true };
+  return { ok: true };
+};
+
+/** Set the quantity on a cart or saved line. maxQty (available stock) is enforced by the caller. */
+export const setCartQty = async (env, userId, lotId, qty, maxQty) => {
+  const q = Math.round(Number(qty));
+  if (!Number.isInteger(q) || q < 1) return { error: "Quantity must be a whole number of at least 1" };
+  if (maxQty != null && q > maxQty) return { error: maxQty > 0 ? `Only ${maxQty} left` : "Sold out", code: "out_of_stock" };
+  const r = await env.DB.prepare("UPDATE cart_items SET qty = ? WHERE user_id = ? AND lot_id = ?").bind(q, userId, lotId).run();
+  if (!r.meta.changes) return { missing: true };
+  return { ok: true };
 };
 
 /** Fold a signed-out cart (kept in the browser) into the saved one at sign-in. Only real, active, fixed-price listings that are not yours. */
@@ -76,42 +117,60 @@ export const mergeCartLines = async (env, now, userId, items) => {
   let skipped = 0;
   for (const it of incoming) {
     if (!ok.has(it.lot_id)) { skipped++; continue; }
-    const had = await env.DB.prepare("SELECT 1 AS x FROM cart_items WHERE user_id = ? AND lot_id = ?").bind(userId, it.lot_id).first();
-    if (had) continue;
+    const had = await env.DB.prepare("SELECT saved FROM cart_items WHERE user_id = ? AND lot_id = ?").bind(userId, it.lot_id).first();
+    if (had) {
+      if (Number(had.saved) === 1) await setCartSaved(env, now, userId, it.lot_id, false);
+      continue;
+    }
     const r = await addCartLine(env, now, userId, it.lot_id, it.variant_id);
     if (r.ok) added++; else skipped++;
   }
   return { added, skipped };
 };
 
-const soldNote = (title) => `${title || "An item"} sold, so we took it out of your cart.`;
-const goneNote = (title) => `${title || "An item"} isn't available any more, so we took it out of your cart.`;
+const soldNote = (title, saved) => saved
+  ? `${title || "An item"} sold, so we took it out of Saved for later.`
+  : `${title || "An item"} sold, so we took it out of your cart.`;
+const goneNote = (title, saved) => saved
+  ? `${title || "An item"} isn't available any more, so we took it out of Saved for later.`
+  : `${title || "An item"} isn't available any more, so we took it out of your cart.`;
+
+const classifyLine = (line, lot, userId) => {
+  const saved = isSaved(line);
+  if (!lot) return goneNote(null, saved);
+  if (lot.seller_id === userId) return `${lot.title} is your own listing, so we took it out of ${saved ? "Saved for later" : "your cart"}.`;
+  if (lot.status === "sold") return soldNote(lot.title, saved);
+  if (lot.status !== "active" || lot.listing_type !== "fixed") return goneNote(lot.title, saved);
+  return null;
+};
 
 /**
- * Read the cart and price it again from scratch. Returns { groups, removed, totals, count }.
+ * Read the cart and price it again from scratch. Returns { groups, saved, removed, totals, count }.
  * - items that sold, ended, were deleted, became auctions, or are now your own listing are removed (with a plain note);
- * - the rest are grouped by seller and priced by `quoteGroup(sellerId, lotIds, variants)` (the bundle quote), so each seller's
- *   bundle discount, shipping and the live shop sale price come from the same code as a bundle checkout;
+ * - Saved for later is revalidated the same way but is left out of totals and checkout;
+ * - the rest are grouped by seller and priced by `quoteGroup(sellerId, lotIds, variants, quantities)`;
  * - a seller that cannot be bought from right now (away, reserved, blocked) stays in the cart as a group with an `error`.
+ * - if a stocked line asks for more than is left, the quantity is lowered (with a plain note) and the quote is tried again.
  */
 export const buildCart = async (env, userId, { quoteGroup, persist = true } = {}) => {
-  const lines = await listCartLines(env, userId);
+  const all = await listCartLines(env, userId);
   const removed = [];
   const drop = new Set();
-  if (!lines.length) return { groups: [], removed, totals: cartTotals([]), count: 0, lines };
+  const qtyFixes = [];
+  if (!all.length) return { groups: [], saved: [], removed, totals: cartTotals([]), count: 0, lines: all };
   const { results } = await env.DB.prepare(
-    `SELECT id, seller_id, title, status, listing_type, image_keys FROM lots WHERE id IN (${lines.map(() => "?").join(",")})`
-  ).bind(...lines.map((l) => l.lot_id)).all();
+    `SELECT id, seller_id, title, status, listing_type, image_keys, current_bid, effective_price_cents, quantity
+     FROM lots WHERE id IN (${all.map(() => "?").join(",")})`
+  ).bind(...all.map((l) => l.lot_id)).all();
   const byId = Object.fromEntries((results || []).map((l) => [l.id, l]));
   const keep = [];
-  for (const line of lines) {
+  const savedKeep = [];
+  for (const line of all) {
     const lot = byId[line.lot_id];
-    let note = null;
-    if (!lot) note = goneNote(null);
-    else if (lot.seller_id === userId) note = `${lot.title} is your own listing, so we took it out of your cart.`;
-    else if (lot.status === "sold") note = soldNote(lot.title);
-    else if (lot.status !== "active" || lot.listing_type !== "fixed") note = goneNote(lot.title);
-    if (note) { removed.push({ lot_id: line.lot_id, title: lot ? lot.title : null, note }); drop.add(line.lot_id); } else keep.push({ ...line, lot });
+    const note = classifyLine(line, lot, userId);
+    if (note) { removed.push({ lot_id: line.lot_id, title: lot ? lot.title : null, note, scope: isSaved(line) ? "saved" : "cart" }); drop.add(line.lot_id); }
+    else if (isSaved(line)) savedKeep.push({ ...line, lot });
+    else keep.push({ ...line, lot });
   }
   const order = [];
   const bySeller = new Map();
@@ -125,15 +184,29 @@ export const buildCart = async (env, userId, { quoteGroup, persist = true } = {}
     let group = null;
     for (let i = 0; i < RETRIES && members.length; i++) {
       const variants = {};
-      for (const m of members) if (m.variant_id) variants[m.lot_id] = m.variant_id;
-      const q = await quoteGroup(sellerId, members.map((m) => m.lot_id), variants);
+      const quantities = {};
+      for (const m of members) {
+        if (m.variant_id) variants[m.lot_id] = m.variant_id;
+        if (lineQty(m) > 1) quantities[m.lot_id] = lineQty(m);
+      }
+      const q = await quoteGroup(sellerId, members.map((m) => m.lot_id), variants, quantities);
       if (!q.error) { group = { seller_id: sellerId, lots: q.lots, seller: q.seller, quote: q.quote, members }; break; }
+      // Lower the quantity when only some units are left, then quote again.
+      if (q.code === "out_of_stock" && q.lot_id && Number(q.stock) > 0) {
+        const m = members.find((x) => x.lot_id === q.lot_id);
+        if (m && lineQty(m) > Number(q.stock)) {
+          m.qty = Number(q.stock);
+          qtyFixes.push({ lot_id: m.lot_id, qty: m.qty });
+          removed.push({ lot_id: m.lot_id, title: m.lot.title, note: `Only ${m.qty} left of ${m.lot.title}, so we lowered the quantity.`, scope: "cart" });
+          continue;
+        }
+      }
       const bad = (q.unavailable_ids || []).filter((id) => members.some((m) => m.lot_id === id));
       if (bad.length && q.code !== "reserved") {
         for (const id of bad) {
           const m = members.find((x) => x.lot_id === id);
           const sold = /sold out|no longer available|no longer exists/i.test(q.error || "");
-          removed.push({ lot_id: id, title: m.lot.title, note: sold ? soldNote(m.lot.title) : goneNote(m.lot.title) });
+          removed.push({ lot_id: id, title: m.lot.title, note: sold ? soldNote(m.lot.title, false) : goneNote(m.lot.title, false), scope: "cart" });
           drop.add(id);
         }
         members = members.filter((m) => !bad.includes(m.lot_id));
@@ -145,9 +218,27 @@ export const buildCart = async (env, userId, { quoteGroup, persist = true } = {}
     if (group) groups.push(group);
   }
   if (persist && drop.size) await removeCartLines(env, userId, [...drop]);
+  if (persist && qtyFixes.length) {
+    for (const f of qtyFixes) await env.DB.prepare("UPDATE cart_items SET qty = ? WHERE user_id = ? AND lot_id = ?").bind(f.qty, userId, f.lot_id).run();
+  }
+  const saved = savedKeep.filter((s) => !drop.has(s.lot_id)).map((s) => {
+    const price = s.lot.effective_price_cents != null ? Number(s.lot.effective_price_cents) : Number(s.lot.current_bid) || 0;
+    return {
+      lot_id: s.lot_id,
+      id: s.lot_id,
+      title: s.lot.title,
+      image_keys: s.lot.image_keys,
+      variant_id: s.variant_id || null,
+      qty: lineQty(s),
+      price,
+      list_price: Number(s.lot.current_bid) || price,
+      seller_id: s.lot.seller_id,
+      max_qty: s.lot.quantity != null ? Math.max(1, Number(s.lot.quantity) || 1) : 1,
+    };
+  });
   const totals = cartTotals(groups);
-  const count = groups.reduce((n, g) => n + g.members.length, 0);
-  return { groups, removed, totals, count, lines };
+  const count = groups.reduce((n, g) => n + (g.quote ? Number(g.quote.item_count) || 0 : g.members.reduce((m, x) => m + lineQty(x), 0)), 0);
+  return { groups, saved, removed, totals, count, lines: all };
 };
 
 /**
@@ -162,6 +253,7 @@ export const bundleOrderStatements = (env, now, { lots, seller, buyerId, quote, 
   const st = status || (address ? "pending" : "awaiting_checkout");
   const src = source || "bundle";
   const checked = st === "pending" || st === "awaiting_payment" ? now : null;
+  const itemCount = quote && quote.item_count != null ? quote.item_count : lots.reduce((n, l) => n + (l._qty || 1), 0);
   const stmts = [
     env.DB.prepare(
       `INSERT INTO orders (id, lot_id, buyer_id, seller_id, amount, fee, shipping, shipping_type, total, source, status, created_at, updated_at,
@@ -170,16 +262,17 @@ export const bundleOrderStatements = (env, now, { lots, seller, buyerId, quote, 
     ).bind(
       orderId, lots[0].id, buyerId, seller.id, quote.item_price, quote.fee, quote.shipping, quote.shipping_type, quote.total, src, st, now, now,
       a.name || null, a.line1 || null, a.line2 || null, a.city || null, a.state || null, a.zip || null, a.country || null, checked,
-      quote.subtotal, quote.discount, quote.discount_percent, lots.length, isStocked(lots[0]) ? 1 : null
+      quote.subtotal, quote.discount, quote.discount_percent, itemCount, isStocked(lots[0]) ? (lots[0]._qty || 1) : null
     ),
   ];
   lots.forEach((l, i) => {
+    const qty = Math.max(1, Number(l._qty) || 1);
     if (isStocked(l)) {
       // Feature 41: guarded decrement, then the line only if it changed a row (stock.js), then keep totals in step.
       const itemId = crypto.randomUUID();
-      stmts.push(decrementStatement(env, { lot: l, variant: l._variant || null, qty: 1, price: l.current_bid, buyerId, now }));
-      stmts.push(stockLineStatement(env, { itemId, orderId, lot: l, variant: l._variant || null, qty: 1, unit: l._unit, position: i, now }));
-      stmts.push(...afterSaleStatements(env, { lot: l, variant: l._variant || null, qty: 1, itemId }));
+      stmts.push(decrementStatement(env, { lot: l, variant: l._variant || null, qty, price: l.current_bid, buyerId, now }));
+      stmts.push(stockLineStatement(env, { itemId, orderId, lot: l, variant: l._variant || null, qty, unit: l._unit, position: i, now }));
+      stmts.push(...afterSaleStatements(env, { lot: l, variant: l._variant || null, qty, itemId }));
       return;
     }
     // Only inserts if the lot is STILL active, fixed-price, same seller and at the quoted price.

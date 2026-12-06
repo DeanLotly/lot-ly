@@ -1,10 +1,10 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
 import { offerTrust } from "./offer-trust.js";
-import { CART_MAX, CART_FULL_MSG, normalizeCartInput, cartTotals, listCartLines, addCartLine, removeCartLines, mergeCartLines, buildCart, bundleOrderStatements, runOrderBatch } from "./cart.js";
+import { CART_MAX, CART_FULL_MSG, SAVED_FULL_MSG, normalizeCartInput, cartTotals, listCartLines, addCartLine, removeCartLines, mergeCartLines, buildCart, bundleOrderStatements, runOrderBatch, setCartSaved, setCartQty, shapeLine, countUnits, isSaved } from "./cart.js";
 import { combineShipping, rulesOf, parseCombinedShip, describeCombinedShip } from "../../shared/combined-shipping.js";
 import { cancelState, shipByOf, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
 import { similarSold, priceSuggestion } from "./pricing.js";
-import { dropAlertsApply, isMeaningfulDrop, priceDropNote } from "./price-drop.js";
+import { dropAlertsApply, isMeaningfulDrop, priceDropNote, cartPriceDropNote, priceDropEventKey, underDropCap, DROP_NOTE_WINDOW } from "./price-drop.js";
 import { claimBuyItNow } from "./buy-it-now.js";
 import { priceNudgesFor, salesBreakdown, forgetInsights, watchersToNotify } from "./insights.js";
 import { sellFromStock, pickStock, resolveStockInput, stockWriteStatements, loadVariants, loadVariantsFor, publicVariant, decrementStatement, stockLineStatement, afterSaleStatements } from "./stock.js";
@@ -1056,14 +1056,28 @@ const shapeOffer = (o, userId, now) => {
 const notifyPriceDropFavoriters = async (env, now, lot, oldPrice, newPrice) => {
   try {
     if (!dropAlertsApply(lot) || !isMeaningfulDrop(oldPrice, newPrice)) return;
-    const note = priceDropNote(lot, oldPrice, newPrice);
-    const { results } = await env.DB.prepare("SELECT user_id FROM favorites WHERE lot_id = ? LIMIT 500").bind(lot.id).all();
-    for (const row of results || []) {
-      if (!row.user_id || row.user_id === lot.seller_id) continue;
+    const fav = await env.DB.prepare("SELECT user_id FROM favorites WHERE lot_id = ? LIMIT 500").bind(lot.id).all();
+    const cart = await env.DB.prepare("SELECT DISTINCT user_id FROM cart_items WHERE lot_id = ? LIMIT 500").bind(lot.id).all();
+    const inCart = new Set((cart.results || []).map((r) => r.user_id).filter(Boolean));
+    const users = [...new Set([
+      ...(fav.results || []).map((r) => r.user_id),
+      ...inCart,
+    ].filter((id) => id && id !== lot.seller_id))];
+    if (!users.length) return;
+    const recent = await env.DB.prepare(
+      `SELECT user_id, COUNT(*) AS n FROM notifications
+       WHERE type = 'price_drop' AND created_at > ? AND user_id IN (${users.map(() => "?").join(",")})
+       GROUP BY user_id`
+    ).bind(now - DROP_NOTE_WINDOW, ...users).all();
+    const counts = Object.fromEntries((recent.results || []).map((r) => [r.user_id, r.n]));
+    const eventKey = priceDropEventKey(lot.id, newPrice);
+    for (const userId of users) {
+      if (!underDropCap(counts[userId])) continue;
+      const note = inCart.has(userId) ? cartPriceDropNote(lot, oldPrice, newPrice) : priceDropNote(lot, oldPrice, newPrice);
       await notify(env, now, {
-        userId: row.user_id, actorId: lot.seller_id, type: "price_drop",
+        userId, actorId: lot.seller_id, type: "price_drop",
         title: note.title, body: note.body, link: note.link,
-        entityType: "lot", entityId: lot.id, eventKey: `price_drop:${lot.id}:${newPrice}`,
+        entityType: "lot", entityId: lot.id, eventKey,
       });
     }
   } catch (_e) { /* ignore */ }
@@ -1275,25 +1289,30 @@ const bundleQuote = async (env, now, buyerId, body, opts = {}) => {
   { const g = await buyerGate(env, now, { actorId: buyerId, otherId: sellerId, action: "buy" }); if (g) return { error: g.error, code: g.code, status: g.status }; }
   if (isAwayRow(seller, now)) return { error: awayBlockMessage(seller.vacation_until), status: 409 };
   const picked = (body && body.variants && typeof body.variants === "object") ? body.variants : {};
+  const qtys = (body && body.quantities && typeof body.quantities === "object") ? body.quantities : {};
   for (const l of lots) {
     if (l.listing_type !== "fixed") return { error: `${l.title} is an auction and can't be bundled`, status: 400, lot_id: l.id, unavailable_ids: [l.id] };
     if (l.status !== "active") return { error: `${l.title} is no longer available`, status: 409, lot_id: l.id, unavailable_ids: [l.id] };
     l._unit = Number(l.current_bid) || 0;
+    l._qty = 1;
     if (!isStocked(l)) {
       // Feature 42: a listing held for another buyer can't be bundled.
       const held = await reservationBlock(env, l, buyerId, now);
       if (held) return { error: `${l.title} is reserved for another buyer`, code: "reserved", status: 409, lot_id: l.id, unavailable_ids: [l.id] };
     }
     if (isStocked(l)) {
-      // Feature 41: one unit of each stocked listing; variation listings need the chosen variant.
-      const pick = await pickStock(env, l, picked[l.id], 1, { single: true, buyerId, now });
+      // Feature 41 / 62: one unit by default; the cart may ask for more, capped at stock and MAX_BUY_QTY.
+      const want = qtys[l.id] != null ? qtys[l.id] : 1;
+      const pick = await pickStock(env, l, picked[l.id], want, { buyerId, now });
       if (pick.error) {
-        const msg = pick.code === "variant_required" ? `Choose an option for ${l.title}` : pick.code === "reserved" ? `${l.title} is reserved for another buyer` : `${l.title}${pick.label ? ` (${pick.label})` : ""} is sold out`;
-        return { error: msg, code: pick.code, status: pick.code === "variant_required" ? 400 : 409, lot_id: l.id, unavailable_ids: pick.code === "variant_required" ? [] : [l.id] };
+        const msg = pick.code === "variant_required" ? `Choose an option for ${l.title}` : pick.code === "reserved" ? `${l.title} is reserved for another buyer` : pick.code === "out_of_stock" && pick.stock > 0 ? `Only ${pick.stock} left of ${l.title}` : `${l.title}${pick.label ? ` (${pick.label})` : ""} is sold out`;
+        return { error: msg, code: pick.code, status: pick.code === "variant_required" ? 400 : 409, lot_id: l.id, unavailable_ids: pick.code === "variant_required" ? [] : [l.id], stock: pick.stock };
       }
       l._variant = pick.variant;
       l._label = pick.label;
       l._unit = pick.unit;
+      l._qty = pick.qty;
+      l._stock = pick.stock;
     }
   }
   const sale = await loadActiveSale(env, sellerId, now);
@@ -1302,18 +1321,24 @@ const bundleQuote = async (env, now, buyerId, body, opts = {}) => {
     l._unit = checkoutUnitPrice(l, sale, now, l._unit);
   }
   const tiers = bundleTiersOf(seller);
-  const subtotal = lots.reduce((n, l) => n + l._unit, 0);
-  const pct = bundleDiscountPct(tiers, lots.length);
+  const units = lots.reduce((n, l) => n + (l._qty || 1), 0);
+  const subtotal = lots.reduce((n, l) => n + l._unit * (l._qty || 1), 0);
+  const pct = bundleDiscountPct(tiers, units);
   const discount = Math.round(subtotal * pct / 100);
   const amount = subtotal - discount;
   const ship = bundleShippingFor(lots, seller, amount);
   const fee = orderFee(amount);
   const quote = {
-    item_count: lots.length, subtotal, discount_percent: pct, discount, item_price: amount,
+    item_count: units, subtotal, discount_percent: pct, discount, item_price: amount,
     fee, shipping: ship.cents, shipping_type: ship.type, shipping_label: ship.label, shipping_source: ship.source, shipping_saved: ship.saved || 0,
     total: amount + fee + ship.cents,
     tiers,
-    items: lots.map((l) => ({ id: l.id, title: l.title, image_keys: (l._variant && l._variant.image_key) || l.image_keys, price: l._unit, brand: l.brand, shipping: lotShipping(l), variant_id: l._variant ? l._variant.id : null, variant_label: l._label || null })),
+    items: lots.map((l) => ({
+      id: l.id, title: l.title, image_keys: (l._variant && l._variant.image_key) || l.image_keys,
+      price: l._unit * (l._qty || 1), unit_price: l._unit, qty: l._qty || 1,
+      max_qty: isStocked(l) ? Math.min(MAX_BUY_QTY, l._stock != null ? l._stock : (l._qty || 1)) : 1,
+      brand: l.brand, shipping: lotShipping(l), variant_id: l._variant ? l._variant.id : null, variant_label: l._label || null,
+    })),
   };
   return { quote, lots, seller };
 };
@@ -6195,14 +6220,14 @@ const handleRequest = async (request, env, ctx) => {
       try {
         const userId = await userIdFromRequest();
         if (!userId) return json({ error: "Sign in to use your cart" }, 401);
-        const quoteFor = (uid) => (sellerId, ids, variants) => bundleQuote(env, now, uid, { lot_ids: ids, seller_id: sellerId, variants }, { minItems: 1 });
+        const quoteFor = (uid) => (sellerId, ids, variants, quantities) => bundleQuote(env, now, uid, { lot_ids: ids, seller_id: sellerId, variants, quantities }, { minItems: 1 });
         const shapeGroup = (g, names) => {
           const name = (g.seller && g.seller.name) || names[g.seller_id] || "Seller";
           if (g.error) {
             return {
               seller_id: g.seller_id, seller_name: name, error: g.error, code: g.code || null,
-              items: g.members.map((m) => ({ id: m.lot_id, title: m.lot.title, image_keys: m.lot.image_keys, variant_id: m.variant_id || null })),
-              item_count: g.members.length,
+              items: g.members.map((m) => ({ id: m.lot_id, title: m.lot.title, image_keys: m.lot.image_keys, variant_id: m.variant_id || null, qty: Math.max(1, Number(m.qty) || 1) })),
+              item_count: g.members.reduce((n, m) => n + Math.max(1, Number(m.qty) || 1), 0),
             };
           }
           const q = g.quote;
@@ -6213,20 +6238,30 @@ const handleRequest = async (request, env, ctx) => {
             total: q.total, tiers: q.tiers,
           };
         };
+        const cartLinesPayload = (lines) => {
+          const active = (lines || []).filter((l) => !isSaved(l));
+          return { items: active.map(shapeLine), count: countUnits(active), saved_count: (lines || []).filter(isSaved).length, max: CART_MAX };
+        };
         const cartView = async (cart) => {
-          const missing = cart.groups.filter((g) => g.error).map((g) => g.seller_id);
+          const missing = [
+            ...cart.groups.filter((g) => g.error).map((g) => g.seller_id),
+            ...(cart.saved || []).map((s) => s.seller_id),
+          ].filter(Boolean);
           const names = {};
-          if (missing.length) {
-            const { results } = await env.DB.prepare(`SELECT id, name FROM users WHERE id IN (${missing.map(() => "?").join(",")})`).bind(...missing).all();
+          const uniq = [...new Set(missing)];
+          if (uniq.length) {
+            const { results } = await env.DB.prepare(`SELECT id, name FROM users WHERE id IN (${uniq.map(() => "?").join(",")})`).bind(...uniq).all();
             for (const r of results || []) names[r.id] = r.name;
           }
-          return { groups: cart.groups.map((g) => shapeGroup(g, names)), removed: cart.removed, totals: cart.totals, count: cart.count, max: CART_MAX };
+          const saved = (cart.saved || []).map((s) => ({ ...s, seller_name: names[s.seller_id] || "Seller" }));
+          return { groups: cart.groups.map((g) => shapeGroup(g, names)), saved, removed: cart.removed, totals: cart.totals, count: cart.count, max: CART_MAX };
         };
+        const cartChanged = (cart) => (cart.removed || []).some((r) => r.scope !== "saved");
 
         if (path === "/api/cart" && request.method === "GET") {
-          // Cheap read for the header: the saved rows only, no pricing.
+          // Cheap read for the header: active cart rows only, no pricing.
           const lines = await listCartLines(env, userId);
-          return json({ items: lines.map((l) => ({ lot_id: l.lot_id, variant_id: l.variant_id || null })), count: lines.length, max: CART_MAX });
+          return json(cartLinesPayload(lines));
         }
         if (path === "/api/cart/quote" && request.method === "GET") {
           const cart = await buildCart(env, userId, { quoteGroup: quoteFor(userId) });
@@ -6245,31 +6280,63 @@ const handleRequest = async (request, env, ctx) => {
           if (lot.status !== "active") return json({ error: lot.status === "sold" ? "Sorry, that item just sold." : "That item isn't available any more.", code: "unavailable" }, 409);
           if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
           let variantId = null;
+          let addQty;
           if (isStocked(lot)) {
-            const pick = await pickStock(env, lot, body.variant_id, 1, { single: true, buyerId: userId, now });
+            const pick = await pickStock(env, lot, body.variant_id, body.qty != null ? body.qty : 1, { buyerId: userId, now });
             if (pick.error) return json({ error: pick.error, code: pick.code }, pick.status || 400);
             variantId = pick.variant ? pick.variant.id : null;
+            if (body.qty != null) addQty = pick.qty;
+          } else if (body.qty != null && Number(body.qty) !== 1) {
+            return json({ error: "This listing is sold one at a time", code: "qty" }, 400);
           }
-          const added = await addCartLine(env, now, userId, lotId, variantId);
+          const added = await addCartLine(env, now, userId, lotId, variantId, addQty);
           if (added.full) return json({ error: CART_FULL_MSG, code: "cart_full" }, 409);
-          const lines = await listCartLines(env, userId);
-          return json({ ok: true, count: lines.length, items: lines.map((l) => ({ lot_id: l.lot_id, variant_id: l.variant_id || null })) });
+          return json({ ok: true, ...cartLinesPayload(await listCartLines(env, userId)) });
         }
         {
           const m = path.match(/^\/api\/cart\/items\/([^/]+)$/);
           if (m && request.method === "DELETE") {
             if (!(await rateAllow(env, `cart:user:${userId}`, 150, 3600, now))) return tooMany();
             await removeCartLines(env, userId, [decodeURIComponent(m[1])]);
-            const lines = await listCartLines(env, userId);
-            return json({ ok: true, count: lines.length, items: lines.map((l) => ({ lot_id: l.lot_id, variant_id: l.variant_id || null })) });
+            return json({ ok: true, ...cartLinesPayload(await listCartLines(env, userId)) });
+          }
+        }
+        {
+          const m = path.match(/^\/api\/cart\/items\/([^/]+)\/(save|unsave)$/);
+          if (m && request.method === "POST") {
+            if (!(await rateAllow(env, `cart:user:${userId}`, 150, 3600, now))) return tooMany();
+            const lotId = decodeURIComponent(m[1]);
+            const r = await setCartSaved(env, now, userId, lotId, m[2] === "save");
+            if (r.missing) return json({ error: "That item isn't in your cart", code: "missing" }, 404);
+            if (r.full) return json({ error: CART_FULL_MSG, code: "cart_full" }, 409);
+            if (r.saved_full) return json({ error: SAVED_FULL_MSG, code: "saved_full" }, 409);
+            return json({ ok: true, ...cartLinesPayload(await listCartLines(env, userId)) });
+          }
+        }
+        {
+          const m = path.match(/^\/api\/cart\/items\/([^/]+)\/qty$/);
+          if (m && request.method === "POST") {
+            if (!(await rateAllow(env, `cart:user:${userId}`, 150, 3600, now))) return tooMany();
+            const lotId = decodeURIComponent(m[1]);
+            const body = await request.json().catch(() => ({}));
+            const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
+            if (!lot) return json({ error: "That listing no longer exists", code: "gone" }, 404);
+            if (!isStocked(lot)) return json({ error: "This listing is sold one at a time", code: "qty" }, 400);
+            const line = await env.DB.prepare("SELECT variant_id FROM cart_items WHERE user_id = ? AND lot_id = ?").bind(userId, lotId).first();
+            if (!line) return json({ error: "That item isn't in your cart", code: "missing" }, 404);
+            const pick = await pickStock(env, lot, line.variant_id, body.qty, { buyerId: userId, now });
+            if (pick.error) return json({ error: pick.error, code: pick.code }, pick.status || 400);
+            const r = await setCartQty(env, userId, lotId, pick.qty, pick.stock);
+            if (r.error) return json({ error: r.error, code: r.code }, 409);
+            if (r.missing) return json({ error: "That item isn't in your cart", code: "missing" }, 404);
+            return json({ ok: true, ...cartLinesPayload(await listCartLines(env, userId)) });
           }
         }
         if (path === "/api/cart/merge" && request.method === "POST") {
           if (!(await rateAllow(env, `cartmerge:user:${userId}`, 20, 3600, now))) return tooMany();
           const body = await request.json().catch(() => ({}));
           const r = await mergeCartLines(env, now, userId, body.items);
-          const lines = await listCartLines(env, userId);
-          return json({ ok: true, ...r, count: lines.length, items: lines.map((l) => ({ lot_id: l.lot_id, variant_id: l.variant_id || null })) });
+          return json({ ok: true, ...r, ...cartLinesPayload(await listCartLines(env, userId)) });
         }
         if (path === "/api/cart/checkout" && request.method === "POST") {
           if (!(await rateAllow(env, `cartco:user:${userId}`, 15, 900, now))) return tooMany();
@@ -6281,9 +6348,9 @@ const handleRequest = async (request, env, ctx) => {
           const changed = (extra) => cartView(cart).then((v) => json({ error: "Your cart changed. Please review it and check out again.", changed: true, ...v, ...extra }, 409));
           if (!ready.length) {
             const v = await cartView(cart);
-            return json({ error: cart.removed.length ? "Those items are no longer available." : "Nothing in your cart can be checked out right now.", changed: true, ...v }, 409);
+            return json({ error: cartChanged(cart) ? "Those items are no longer available." : "Nothing in your cart can be checked out right now.", changed: true, ...v }, 409);
           }
-          if (cart.removed.length) return changed({});
+          if (cartChanged(cart)) return changed({});
           if (body.expected_total_cents != null && Number(body.expected_total_cents) !== cart.totals.total) return changed({ price_changed: true });
           const needsAddress = ready.some((g) => g.quote.shipping_type !== "pickup");
           let address = null;
@@ -6307,7 +6374,7 @@ const handleRequest = async (request, env, ctx) => {
           const orders = [];
           for (const b of built) {
             const g = b.g;
-            const n = g.lots.length;
+            const n = g.quote.item_count || g.lots.length;
             await bundleOrderAfter(env, now, { lots: g.lots, seller: g.seller, buyerId: userId });
             await notify(env, now, {
               userId: g.seller.id, actorId: userId, type: "item_sold",
@@ -6319,11 +6386,12 @@ const handleRequest = async (request, env, ctx) => {
             });
             await afterBundleSale(env, now, g.lots, null);
             try { await postOrderThreadEvent(env, now, { id: b.orderId, lot_id: g.lots[0].id, buyer_id: userId, seller_id: g.seller.id, status: "pending", item_count: n }, "placed"); } catch (_e) { /* the order stands without the thread note */ }
-            orders.push({ order_id: b.orderId, seller_id: g.seller.id, seller_name: g.seller.name, item_count: n, items: g.quote.items.map((i) => ({ id: i.id, title: i.title, image_keys: i.image_keys, price: i.price })), item_price: g.quote.item_price, shipping: g.quote.shipping, fee: g.quote.fee, total: g.quote.total });
+            orders.push({ order_id: b.orderId, seller_id: g.seller.id, seller_name: g.seller.name, item_count: n, items: g.quote.items.map((i) => ({ id: i.id, title: i.title, image_keys: i.image_keys, price: i.price, qty: i.qty, unit_price: i.unit_price })), item_price: g.quote.item_price, shipping: g.quote.shipping, fee: g.quote.fee, total: g.quote.total });
           }
           await removeCartLines(env, userId, built.flatMap((b) => b.g.lots.map((l) => l.id)));
           return json({ status: "purchased", orders, totals: cart.totals, address });
         }
+
         return json({ error: "Not found" }, 404);
       } catch (e) {
         return json({ error: e.message }, 400);
