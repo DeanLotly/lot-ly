@@ -1526,7 +1526,6 @@
 @media (prefers-reduced-motion: reduce) { [data-theme="hearth"] .watch-btn.is-on { animation: none; } }
 
 /* Feature 53: keep the page behind an open item window from counting as a layout shift. */
-body.item-overlay-open .site-header,
 body.item-overlay-open #main-content,
 body.item-overlay-open .site-footer {
   visibility: hidden;
