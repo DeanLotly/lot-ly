@@ -14,9 +14,10 @@ test('save a search, reopen it from Saved searches, delete it', {}, async (t) =>
   const list = await until(() => call('/api/saved-searches', { token: buyer.token }).then((r) => r.data.searches || []), (s) => s.length === 1, { what: 'saved search stored' })
   ok(list[0].name.toLowerCase().includes(word), 'auto name includes the query: ' + list[0].name)
 
+  const savedName = list[0].name
   await goto(page, t.base, '/account/searches')
-  await waitBody(page, new RegExp('E2E ' + word))
-  await page.getByText(`E2E ${word}`).first().click()
+  await waitBody(page, new RegExp(savedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  await page.getByText(savedName).first().click()
   await page.waitForURL(/\/search\?.*q=/, { timeout: 20000 })
   await waitBody(page, /saved lamp/)
 
