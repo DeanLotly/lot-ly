@@ -17,6 +17,7 @@ import { Icons } from './HeaderNav50.jsx'
 import { HeartIcon } from './Heart50.jsx'
 import { OfferModal } from './OfferModal50.jsx'
 import { acceptsOffers } from '../../shared/offers.js'
+import { salePriceCents, saleTagLabel } from '../../shared/shop-sale.js'
 import { matchingSavedSearch } from '../../shared/saved-search.js'
 import { IMG_ORIGIN as VARIANT_ORIGIN, CARD_SIZES, RAIL_SIZES, HERO_SIZES, THUMB_SIZES, firstImageKey, isStoredKey, srcSetFor, widthsFor } from '../../shared/image-src.js'
 
@@ -1283,6 +1284,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
         {seller.cancellation && seller.cancellation.show ? <div className="shop-cancel-rate shop-note">Cancellation rate {seller.cancellation.label}</div> : null}
         <SubRatingBars items={seller.sub_ratings} style={{ maxWidth: 420 }} />
         {!!seller.away ? <div style={{ marginTop: 10 }}><AwayNotice until={seller.away_until} own={!!mine} /></div> : null}
+        {seller.sale && seller.sale.percent ? <div className="shop-sale-banner" role="status" style={{ marginTop: 10, background: '#FBF6EE', border: '1px solid #E6D4BE', borderRadius: 12, padding: '10px 14px', fontSize: 14, fontWeight: 700, color: '#7A3B16' }}>Shop-wide sale · {saleTagLabel(seller.sale)}</div> : null}
         {bTiers.length ? (
           <div className="shop-note shop-deal">
             Bundle discount: {tierText(bTiers)}
@@ -1636,7 +1638,8 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
   const chosen = vDims ? findVariant(vDims, vList, picked) : null
   const stocked = item.listing_type === 'fixed' && item.quantity != null
   const stockLeft = vDims ? (chosen ? Number(chosen.quantity) || 0 : 0) : (stocked ? Math.max(0, (Number(item.quantity) || 0) - heldOthers) : 1)
-  const unitCents = unitPriceOf(item, chosen)
+  const listUnit = unitPriceOf(item, chosen)
+  const unitCents = saleActive(item) ? salePriceCents(listUnit, item.sale_percent, item.sale_min_price_cents) : listUnit
   const qtyNow = stocked ? Math.max(1, Math.min(buyQty, stockLeft || 1)) : 1
   const lineCents = unitCents * qtyNow
   const releaseHold = async (r) => {
@@ -1728,7 +1731,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       <div>
         <div style={{ fontSize: 12, color: '#5C4A3A' }}>{item.listing_type === 'fixed' ? (vDims && !chosen && item.price_from ? 'From' : 'Price') : 'Current bid'}</div>
         <div aria-live="polite" aria-atomic="true">
-          <PriceView lot={chosen ? { ...item, current_bid: unitCents, previous_price: chosen.price_cents != null ? null : item.previous_price } : (vDims && item.price_from && active ? { ...item, current_bid: item.price_from, previous_price: null } : item)} />
+          <PriceView lot={chosen ? { ...item, current_bid: listUnit, sale_price: unitCents, original_price: listUnit, on_sale: saleActive(item) && unitCents < listUnit, previous_price: chosen.price_cents != null ? null : item.previous_price } : (vDims && item.price_from && active ? { ...item, current_bid: item.price_from, sale_price: item.sale_price_from || item.sale_price, original_price: item.price_from, previous_price: null } : item)} />
           {stocked && active && !vDims ? <div className="stock-left" style={{ fontSize: 13, color: '#5C4A3A', marginTop: 4 }}>{item.quantity} available</div> : null}
           {item.listing_type !== 'fixed' && item.my_bid_state ? <div style={{ marginTop: 6 }}><BidStateBadge lot={item} /></div> : null}
         </div>
@@ -2101,7 +2104,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, alignItems: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
           {lot.price_from && lot.status === 'active'
-            ? <div style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}><span style={{ fontSize: 11, color: '#5C4A3A' }}>from</span><PriceView lot={{ ...lot, current_bid: lot.price_from, previous_price: null }} compact /></div>
+            ? <div style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}><span style={{ fontSize: 11, color: '#5C4A3A' }}>from</span><PriceView lot={lot.on_sale && lot.sale_price_from ? { ...lot, current_bid: lot.price_from, sale_price: lot.sale_price_from, original_price: lot.price_from } : { ...lot, current_bid: lot.price_from, previous_price: null, on_sale: false }} compact /></div>
             : <PriceView lot={lot} compact />}
           {lot.sold_out ? <div className="lot-sold-out" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Sold out</div> : lot.reserved && lot.status === 'active' ? <div className="lot-reserved" style={{ fontSize: 11, fontWeight: 700, color: '#7A3B16', whiteSpace: 'nowrap', flexShrink: 0 }}>Reserved</div> : lot.status === 'sold' ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>{isFixed ? 'Bought' : 'Won'}</div> : isFixed ? <div style={{ fontSize: 11, color: '#6b6b6b', whiteSpace: 'nowrap', flexShrink: 0 }}>Buy now</div> : <div style={{ fontSize: 11, color: '#a67c52', whiteSpace: 'nowrap' }}><Countdown endsAt={lot.ends_at} /></div>}
         </div>
@@ -2292,6 +2295,13 @@ export function priceDropActive(lot) {
   const cur = Number(lot.current_bid) || 0
   return t > 0 && prev > cur && (Math.floor(Date.now() / 1000) - t) < 7 * 86400
 }
+export function saleActive(lot) {
+  if (!lot || !lot.on_sale) return false
+  const ends = Number(lot.sale_ends_at) || 0
+  const price = Number(lot.sale_price) || 0
+  const orig = Number(lot.original_price) || Number(lot.current_bid) || 0
+  return ends > Math.floor(Date.now() / 1000) && price > 0 && price < orig
+}
 export function PriceView({ lot, compact }) {
   if (!lot) return null
   if (lot.status === 'sold' && lot.sold_at) {
@@ -2303,14 +2313,18 @@ export function PriceView({ lot, compact }) {
       </div>
     )
   }
-  const dropped = priceDropActive(lot)
-  const cur = compact ? '$' + Math.round((lot.current_bid || 0) / 100) : money(lot.current_bid)
-  const old = compact ? '$' + Math.round((lot.previous_price || 0) / 100) : money(lot.previous_price)
+  const onSale = saleActive(lot)
+  const dropped = !onSale && priceDropActive(lot)
+  const curCents = onSale ? lot.sale_price : lot.current_bid
+  const oldCents = onSale ? (lot.original_price || lot.current_bid) : lot.previous_price
+  const cur = compact ? '$' + Math.round((curCents || 0) / 100) : money(curCents)
+  const old = compact ? '$' + Math.round((oldCents || 0) / 100) : money(oldCents)
+  const tag = onSale ? saleTagLabel(lot) : (dropped ? 'Price dropped' : null)
   return (
     <div>
-      {dropped && <div style={{ fontSize: 10, fontWeight: 700, color: '#9a3412', background: '#ffedd5', display: 'inline-block', padding: '1px 6px', borderRadius: 8, marginBottom: 3 }}>Price dropped</div>}
+      {tag && <div className={onSale ? 'sale-tag' : ''} style={{ fontSize: 10, fontWeight: 700, color: '#9a3412', background: '#ffedd5', display: 'inline-block', padding: '1px 6px', borderRadius: 8, marginBottom: 3 }}>{tag}</div>}
       <div style={{ display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
-        {dropped && <span style={{ fontSize: compact ? 12 : 16, color: '#999', textDecoration: 'line-through', fontWeight: 500 }}>{old}</span>}
+        {(onSale || dropped) && <span className="sale-was" style={{ fontSize: compact ? 12 : 16, color: '#999', textDecoration: 'line-through', fontWeight: 500 }}>{old}</span>}
         <span className="price-view" style={{ fontSize: compact ? 15 : 26, fontWeight: 700 }}>{cur}</span>
       </div>
     </div>

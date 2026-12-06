@@ -1557,6 +1557,7 @@ export default function App() {
         {tab === 'account' && user && accountSection === 'listings' && (
           <MyListings
             lots={myLots}
+            onReload={loadMyLots}
             onOpen={openLot}
             onEdit={(lot) => setEditLot(lot)}
             onCreate={() => setShowCreate(true)}

@@ -17,6 +17,7 @@ import {
   miniBtn, miniBtnDark, NotificationList, NOTIF_PREF_LABELS, defaultSearchName, usePublicConfig, PriceNudgeCard, refreshLabel
 } from './lib.jsx'
 import { SALE_SOURCES, SALES_RANGES, DEFAULT_RANGE_DAYS } from '../../shared/insights.js'
+import { ShopSalePanel } from './ShopSale58.jsx'
 import { US_STATES, US_EXTRA_STATES, normalizeUsState, normalizeZip, isUsCountry, MAX_SAVED_ADDRESSES } from '../../shared/address.js'
 import { checkZipState } from '../../shared/zip-state.js'
 import { ShipFromCard, ShipFromNote, useShipFrom, ReplyLine } from './Away45.jsx'
@@ -100,7 +101,7 @@ export function RelistModal({ lot, onClose, onConfirm }) {
   )
 }
 
-export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onUnpublish, onRelist, onRefresh, onCreate, onBulk, onExport }) {
+export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onUnpublish, onRelist, onRefresh, onCreate, onBulk, onExport, onReload }) {
   const [tab, setTab] = useState('active')
   const [selected, setSelected] = useState(() => new Set())
   const [priceOpen, setPriceOpen] = useState(false)
@@ -161,6 +162,7 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
           {onCreate && <button type="button" onClick={onCreate} style={{ padding: '8px 14px', background: '#111', color: '#fff', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>List an item</button>}
         </div>
       </div>
+      <ShopSalePanel lots={lots} onChanged={onReload} />
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, overflowX: 'auto' }}>
         {tabs.map(([id, label, n]) => (
           <button key={id} type="button" onClick={() => { setTab(id); clearSel(); setPriceOpen(false); setPresetOpen(false); setErr('') }} style={{ padding: '8px 12px', borderRadius: 16, border: '1px solid #eee', background: tab === id ? '#111' : '#fff', color: tab === id ? '#fff' : '#333', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>{label} {n}</button>
