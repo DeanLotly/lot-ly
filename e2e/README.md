@@ -24,6 +24,7 @@ From the repo root: `npm run smoke`, `npm run e2e:prod`, and `npm run verify:pro
 08 auction proxy bid / outbid / quick-bid · 09 chat with photo + safety banner · 10 claim open + resolve · 11 return ·
 12 vacation mode, bulk price · 13 saved search, follow, share fallback · 14 help + support ticket · 15 wallet + CSV ·
 16 PWA offline page · 17 layout sweep (no horizontal overflow at 390/768/1024/1280, CLS budget on public and account pages).
+18–38 later features (auth, sales, claims, and more) · 39 follow from the item page and the public shop Sold tab.
 
 Every test also fails on an unexpected console error, page error or failed request (allow-list in `lib/config.mjs`:
 Unsplash/Pexels egress blocks, Cloudflare analytics beacon, aborted in-flight fetches).
