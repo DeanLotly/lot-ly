@@ -56,6 +56,7 @@ import { handleSupportRoutes } from "./support.js";
 import { handleE2eRoutes, purgeStaleQa } from "./e2e-admin.js";
 import { withQaView, qaHideSql } from "./qa-hide.js";
 import { loadHomePersonal } from "./home-personal.js";
+import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
@@ -2439,6 +2440,16 @@ const handleRequest = async (request, env, ctx) => {
       if (resv) { presented.reserved = resv.reserved; presented.reservation = { held_others: resv.held_others, mine: resv.mine, reservations: resv.reservations }; }
       presented.seller_sub_ratings = subRatingSummary({ sub_item_avg: lot.seller_sub_item_avg, sub_item_n: lot.seller_sub_item_n, sub_ship_avg: lot.seller_sub_ship_avg, sub_ship_n: lot.seller_sub_ship_n, sub_comm_avg: lot.seller_sub_comm_avg, sub_comm_n: lot.seller_sub_comm_n });
       for (const k of ["seller_sub_item_avg", "seller_sub_item_n", "seller_sub_ship_avg", "seller_sub_ship_n", "seller_sub_comm_avg", "seller_sub_comm_n"]) delete presented[k];
+      // Feature 56: follower count and whether this viewer follows the seller. Two indexed lookups, not cached for signed-in users.
+      try {
+        const [followRow, followingRow] = await Promise.all([
+          env.DB.prepare("SELECT COUNT(*) AS n FROM follows WHERE seller_id = ?").bind(lot.seller_id).first(),
+          viewer ? env.DB.prepare("SELECT 1 AS ok FROM follows WHERE follower_id = ? AND seller_id = ?").bind(viewer, lot.seller_id).first() : null,
+        ]);
+        Object.assign(presented, attachSellerFollow({}, { follower_count: followRow && followRow.n, following: !!(followingRow && followingRow.ok) }));
+      } catch (_e) {
+        Object.assign(presented, attachSellerFollow({}, {}));
+      }
       return json({ lot: presented, similar: publicizeLots(similar, viewer), more_from_seller: publicizeLots(more_from_seller, viewer), liker_offer, bid_history, show_demo: showDemo(env) });
       });
     }
@@ -2688,6 +2699,35 @@ const handleRequest = async (request, env, ctx) => {
       } catch (e) {
         return json({ error: e.message }, 400);
       }
+    }
+    if (path.match(/^\/api\/sellers\/[^/]+\/sold$/) && request.method === "GET") {
+      // Feature 56: paginated past sales for the public shop Sold tab. Cheaper than the full shop payload
+      // (no reviews or profile). QA sellers stay hidden through listLots. Rows are not buyable.
+      return publicGet(30, async () => {
+        const sellerId = decodeURIComponent(path.split("/")[3]);
+        let seller = await env.DB.prepare("SELECT id, is_demo FROM users WHERE id = ?").bind(sellerId).first();
+        if (!seller) seller = await env.DB.prepare("SELECT id, is_demo FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
+        if (!seller) return json({ error: "Seller not found" }, 404);
+        if (!showDemo(env) && seller.is_demo) return json({ error: "Seller not found" }, 404);
+        const viewer = await userIdFromRequest();
+        const listUrl = new URL(url);
+        listUrl.searchParams.set("seller_id", seller.id);
+        listUrl.searchParams.set("type", "sold");
+        if (!listUrl.searchParams.get("limit")) listUrl.searchParams.set("limit", "24");
+        try {
+          const result = await listLots(env, listUrl, viewer);
+          return json({
+            lots: (result.lots || []).map(shapeShopSoldItem).filter(Boolean),
+            total: result.total,
+            limit: result.limit,
+            next_cursor: result.next_cursor,
+            has_more: result.has_more,
+          });
+        } catch (e) {
+          if (isD1Failure(e)) throw e;
+          return json({ error: e.message }, 400);
+        }
+      });
     }
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       return publicGet(30, async () => {
