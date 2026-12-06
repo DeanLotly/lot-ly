@@ -137,6 +137,11 @@ export const publicizeLot = (lot, viewerId, nowSecs) => {
     delete out.reserve_price;
     delete out.auto_relist_max;
     delete out.auto_relist_count;
+    delete out.bumped_at;
+    delete out.can_refresh;
+    delete out.refresh_next_at;
+    delete out.refresh_remaining;
+    delete out.refresh_label;
     // Offer thresholds are private to the seller.
     delete out.auto_accept_cents;
     delete out.auto_decline_cents;

@@ -57,6 +57,7 @@ import { handleE2eRoutes, purgeStaleQa } from "./e2e-admin.js";
 import { withQaView, qaHideSql } from "./qa-hide.js";
 import { loadHomePersonal } from "./home-personal.js";
 import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
+import { NEWEST_SORT_SQL, NEWEST_SORT_EXPR, attachRefresh, countRecentRefreshes, refreshListing } from "./listing-refresh.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
@@ -1563,7 +1564,7 @@ const listLots = async (env, url, userId = null) => {
   let page = Math.min(200, Math.max(1, parseInt(q.get("page") || "1", 10) || 1)); // deep OFFSETs read every skipped row
 
   const SORT = {
-    newest: { sql: "l.created_at DESC, l.id DESC", col: "created_at", dir: "desc" },
+    newest: { sql: NEWEST_SORT_SQL, col: "newest_at", colExpr: NEWEST_SORT_EXPR, dir: "desc" },
     price_asc: { sql: "l.current_bid ASC, l.id ASC", col: "current_bid", dir: "asc" },
     price_desc: { sql: "l.current_bid DESC, l.id DESC", col: "current_bid", dir: "desc" },
     ending: { sql: "l.ends_at ASC, l.id ASC", col: "ends_at", dir: "asc" },
@@ -1640,8 +1641,9 @@ const listLots = async (env, url, userId = null) => {
   const cursor = q.get("cursor") ? b64urlDec(q.get("cursor")) : null;
   const useCursor = !!(cursor && cursor.id && cursor.k != null && cursor.sort === sortKey);
   if (useCursor) {
-    if (sort.dir === "desc") listWhere += ` AND (l.${sort.col} < ? OR (l.${sort.col} = ? AND l.id < ?))`;
-    else listWhere += ` AND (l.${sort.col} > ? OR (l.${sort.col} = ? AND l.id > ?))`;
+    const sortCol = sort.colExpr || ("l." + sort.col);
+    if (sort.dir === "desc") listWhere += ` AND (${sortCol} < ? OR (${sortCol} = ? AND l.id < ?))`;
+    else listWhere += ` AND (${sortCol} > ? OR (${sortCol} = ? AND l.id > ?))`;
     listBinds.push(cursor.k, cursor.k, cursor.id);
   }
   const offset = useCursor ? 0 : (page - 1) * limit;
@@ -1650,8 +1652,9 @@ const listLots = async (env, url, userId = null) => {
     ? ", EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited"
     : ", 0 AS favorited";
   const selectBinds = userId ? [userId] : [];
+  const newestSelect = sortKey === "newest" && !soldOnly ? `, ${NEWEST_SORT_EXPR} AS newest_at` : "";
   const { results } = await env.DB.prepare(`
-    SELECT ${LOT_LIST_SELECT}${favSelect}
+    SELECT ${LOT_LIST_SELECT}${favSelect}${newestSelect}
     FROM lots l LEFT JOIN users u ON u.id = l.seller_id
     WHERE ${listWhere}
     ORDER BY ${sort.sql}
@@ -1676,6 +1679,7 @@ const listLots = async (env, url, userId = null) => {
       for (const l of lots) if (map[l.id] != null) l.my_max = map[l.id];
     } catch (_e) { /* auction_maxes may not exist during rollout */ }
   }
+  for (const l of lots) { if (l && "newest_at" in l) delete l.newest_at; }
   return {
     lots: publicizeLots(lots, userId), total, limit,
     page: useCursor ? null : page,
@@ -2449,6 +2453,12 @@ const handleRequest = async (request, env, ctx) => {
         Object.assign(presented, attachSellerFollow({}, { follower_count: followRow && followRow.n, following: !!(followingRow && followingRow.ok) }));
       } catch (_e) {
         Object.assign(presented, attachSellerFollow({}, {}));
+      }
+      if (viewer && viewer === lot.seller_id) {
+        try {
+          const usage = await countRecentRefreshes(env, lot.seller_id, now);
+          attachRefresh(presented, usage, now);
+        } catch (_e) { /* refresh fields are optional on read */ }
       }
       return json({ lot: presented, similar: publicizeLots(similar, viewer), more_from_seller: publicizeLots(more_from_seller, viewer), liker_offer, bid_history, show_demo: showDemo(env) });
       });
@@ -3240,7 +3250,11 @@ const handleRequest = async (request, env, ctx) => {
           health: listingHealth(l),
         });
       }
-      return json({ lots: publicizeLots(lots, userId) });
+      let usage = { used: 0, oldest: null };
+      try { usage = await countRecentRefreshes(env, userId, now); } catch (_e) { /* optional */ }
+      const mine = publicizeLots(lots, userId);
+      for (const l of mine) attachRefresh(l, usage, now);
+      return json({ lots: mine });
     }
     if (path === "/api/my-lots.csv" && request.method === "GET") {
       const userId = await userIdFromRequest();
@@ -3387,6 +3401,25 @@ const handleRequest = async (request, env, ctx) => {
         } catch (e) {
           return json({ error: e.message }, 400);
         }
+      }
+    }
+    {
+      const rf = path.match(/^\/api\/lots\/([^/]+)\/refresh$/);
+      if (rf && request.method === "POST") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to refresh this listing" }, 401);
+        const out = await refreshListing(env, { userId, lotId: rf[1], now });
+        if (out.error) {
+          const headers = out.retry_after ? { "Retry-After": String(Math.min(86400, out.retry_after)) } : undefined;
+          return json({
+            error: out.error,
+            can_refresh: out.can_refresh,
+            refresh_next_at: out.refresh_next_at,
+            refresh_remaining: out.refresh_remaining,
+            refresh_label: out.refresh_label,
+          }, out.status, headers);
+        }
+        return json(out);
       }
     }
     if (path.startsWith("/api/lots/") && path.endsWith("/bids") && request.method === "GET") {
