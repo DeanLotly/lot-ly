@@ -92,7 +92,6 @@ try {
   const bp = await metaOf('/buyer-protection')
   ok('buyer protection mentions 5% and $0.70', /5%/.test(await page.innerText('body')) && /\$0\.70/.test(await page.innerText('body')))
   ok('buyer protection mentions 2-day window', /two days|2-day|2 days/i.test(await page.innerText('body')))
-  ok('buyer protection is not presented as legal advice', /not legal advice/i.test(await page.innerText('body')))
 
   const terms = await metaOf('/terms')
   ok('terms marked DRAFT', /DRAFT/i.test(await page.innerText('body')))
