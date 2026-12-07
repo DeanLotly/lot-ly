@@ -246,7 +246,7 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
             <div onClick={() => onOpen(lot)} style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
             <div style={{ fontSize: 13, color: '#555', margin: '2px 0 6px' }}>{money(lot.current_bid)} · {lot.listing_type === 'fixed' ? 'Fixed' : 'Auction'}{lot.closed_reason === 'sold_elsewhere' ? ' · sold elsewhere' : ''}{lot.auto_relist_max > 0 && lot.status === 'active' ? ` · auto-relist ${lot.auto_relist_count || 0}/${lot.auto_relist_max}` : ''}</div>
             {lot.status === 'scheduled' ? <div className="scheduled-label" style={{ fontSize: 12, fontWeight: 700, color: '#7A3B16', marginBottom: 2 }}>Scheduled · goes live {lot.scheduled_label || ''}</div> : null}
-            <div style={{ fontSize: 12, color: '#6b6b6b' }}>{lot.views || 0} views · {lot.favorite_count || 0} watching{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
+            <div style={{ fontSize: 12, color: '#6b6b6b' }}>{lot.views || 0} view{Number(lot.views || 0) === 1 ? '' : 's'} · {lot.favorite_count || 0} favorite{Number(lot.favorite_count || 0) === 1 ? '' : 's'}{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
             {lot.health && lot.health.hints && lot.health.hints.length > 0 && lot.status === 'active' && (
               <div style={{ fontSize: 11, color: '#8a5a10', marginTop: 4 }}>{lot.health.hints.join(' · ')}</div>
             )}
@@ -2242,7 +2242,7 @@ export function WalletPage({ wallet, onReload, onOpenOrder }) {
       </div>
       <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Transaction history</div>
       {txs.length === 0 ? (
-        <div style={{ color: '#6b6b6b', fontSize: 14 }}>No transactions yet. Sales, refunds, reversals, payouts and fees will show up here.</div>
+        <div style={{ color: '#6b6b6b', fontSize: 14 }}>{Number(wallet && wallet.pending) > 0 ? 'Nothing here yet. Your pending sales show up here once buyers confirm they got their item.' : 'No transactions yet. Sales, refunds, reversals, payouts and fees will show up here.'}</div>
       ) : txs.map(t => (
         <div key={t.id} onClick={() => t.order_id && onOpenOrder && onOpenOrder(t.order_id)} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: 12, marginBottom: 8, cursor: t.order_id ? 'pointer' : 'default', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
           <div style={{ minWidth: 0 }}>
@@ -2291,7 +2291,7 @@ export function OfferChainCard({ chain, user, onRespond }) {
     <div style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
         <div style={{ fontSize: 14, fontWeight: 600 }}>{latest.is_bundle && latest.item_count > 1 ? ((latest.title || 'Bundle') + ' + ' + (latest.item_count - 1) + ' more') : latest.title}{!latest.is_bundle && latest.variant_label ? <div className="offer-variant" style={{ fontSize: 12, fontWeight: 500, color: '#5C4A3A' }}>{latest.variant_label}</div> : null}</div>
-        <div style={{ fontSize: 12, color: statusColor[latest.status] || '#6b6b6b', fontWeight: 600, textTransform: 'capitalize', flexShrink: 0 }}>{latest.status}{latest.auto_action ? ' automatically' : ''}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
+        <div style={{ fontSize: 12, color: statusColor[latest.status] || '#6b6b6b', fontWeight: 600, flexShrink: 0 }}>{String(latest.status || '').replace(/^./, (c) => c.toUpperCase())}{latest.auto_action ? ' automatically' : ''}{latest.status === 'pending' && latest.expires_at ? ' · ' + offerTimeLeft(latest.expires_at) : ''}</div>
       </div>
       {latest.buyer_record && user && latest.seller_id === user.id ? <div style={{ marginBottom: 8 }}><BuyerChip record={latest.buyer_record} /></div> : null}
       {latest.list_price ? <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 8 }}>{latest.is_bundle ? 'Bundled price' : 'List price'} {money(latest.list_price)}{latest.min_offer_cents ? ' · Min offer ' + money(latest.min_offer_cents) : ''}</div> : null}
