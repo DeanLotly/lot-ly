@@ -498,7 +498,7 @@ export function LotRail({ title, lots, onOpen, subtitle, sold }) {
             </div>
             <div style={{ fontSize: 12, fontWeight: 600, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
             {sold
-              ? <div style={{ fontSize: 12, color: '#3f3f3f' }}><b>{money(lot.price != null ? lot.price : lot.current_bid)}</b> · sold {soldDateLabel(lot.sold_at)}{lot.condition ? <span style={{ display: 'block', color: '#5C4A3A', textTransform: 'capitalize' }}>{String(lot.condition).replace(/[-_]/g, ' ')}</span> : null}</div>
+              ? <div style={{ fontSize: 12, color: '#3f3f3f' }}><b>{money(lot.price != null ? lot.price : lot.current_bid)}</b> · sold {soldDateLabel(lot.sold_at)}{lot.condition ? <span style={{ display: 'block', color: '#5C4A3A' }}>{conditionLabel(lot.condition)}</span> : null}</div>
               : <div style={{ fontSize: 12, color: '#555' }}>{money(lot.current_bid)}</div>}
           </div>
         ))}
@@ -1983,7 +1983,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       )}
       {user && lot.seller_id === user.id && (
         <div style={{ fontSize: 13, color: '#555', background: '#f6f4f1', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
-          {lot.views || 0} views · {lot.favorite_count || 0} watching
+          {lot.views || 0} view{Number(lot.views || 0) === 1 ? '' : 's'} · {lot.favorite_count || 0} favorite{Number(lot.favorite_count || 0) === 1 ? '' : 's'}
           {lot.status === 'draft' ? ' · Draft' : ''}
           {item.sold_out && stocked ? ' · Sold out' : (stocked && Number(item.quantity) > 1 ? ' · ' + item.quantity + ' in stock' : '')}
           {lot.listing_type !== 'fixed' && Number(lot.buy_now_cents) > 0 ? ' · Buy It Now ' + money(lot.buy_now_cents) + (lot.buy_now_available ? '' : ' (ended)') : ''}
@@ -2232,14 +2232,14 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         {!!lot.seller_away && <div style={{ position: 'absolute', bottom: 8, left: 8, background: '#f3effb', color: '#5b4a8a', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Seller away</div>}
         {pick && pick.selectable && <div style={{ position: 'absolute', top: 36, left: 8, width: 22, height: 22, borderRadius: 6, background: pick.selected ? '#111' : 'rgba(255,255,255,0.92)', color: '#fff', border: '2px solid #111', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700 }}>{pick.selected ? '✓' : ''}</div>}
         {!!lot.seller_is_demo && <div className="badge-demo" style={{ position: 'absolute', top: 8, left: 88, background: '#efe6d0', color: '#6a5416', fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 10 }}>Demo</div>}
-        <button type="button" className={'watch-btn' + (watched ? ' is-on' : '') + (Number(lot.favorite_count) > 0 ? ' has-count' : '')} onClick={e => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }} aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} aria-pressed={!!watched}>
+        <button type="button" className={'watch-btn' + (watched ? ' is-on' : '') + (Number(lot.favorite_count) > 0 ? ' has-count' : '')} onClick={e => { e.preventDefault(); e.stopPropagation(); onWatch(lot.id) }} aria-label={watched ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={!!watched}>
           <HeartIcon on={watched} />{Number(lot.favorite_count) > 0 ? <span className="watch-count">{lot.favorite_count}</span> : null}
         </button>
       </div>
       <div style={{ padding: '10px 10px 12px', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
         <div className="lot-title" style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3, minHeight: '2.6em', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}><a href={itemPath(lot)} className="lot-card-open" onClick={(e) => { e.preventDefault(); onClick && onClick(e) }}>{lot.title}</a></div>
         <div className="lot-meta" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 3, minHeight: '1.2em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {[lot.brand, lot.size, Array.isArray(lot.variant_dims) && lot.variant_dims.length ? 'More ' + lot.variant_dims.map((d) => d.toLowerCase()).join(' & ') + ' options' : '', lot.condition && lot.condition.replace(/-/g, ' ')].filter(Boolean).join(' · ')}
+          {[lot.brand, lot.size, Array.isArray(lot.variant_dims) && lot.variant_dims.length ? 'More ' + lot.variant_dims.map((d) => d.toLowerCase()).join(' & ') + ' options' : '', lot.condition && conditionLabel(lot.condition)].filter(Boolean).join(' · ')}
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, alignItems: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
           {lot.price_from && lot.status === 'active'

@@ -21,7 +21,7 @@ test('header: icons with labels and tooltips, no text links, offers live inside 
   await anon.locator('.site-header').waitFor({ timeout: 25000 })
   for (const label of ['Home', 'Following', 'Account', 'Admin']) eq(await anon.locator('.site-header .header-nav').count(), 0, 'no text link nav')
   eq(await anon.locator('.site-header button', { hasText: /^(Home|Following|Watchlist|Account|Admin)$/ }).count(), 0, 'no text links in the header')
-  eq(await anon.locator('.site-header [aria-label="Watchlist"]').count(), 1, 'Watchlist heart')
+  eq(await anon.locator('.site-header [aria-label="Favorites"]').count(), 1, 'Favorites heart')
   eq(await anon.locator('.site-header [aria-label^="Messages"]').count(), 0, 'no Messages icon when signed out')
   if (phone) {
     const names = (await anon.locator('.tabbar .tab-item').allInnerTexts()).map((x) => x.trim())
@@ -51,7 +51,7 @@ test('header: icons with labels and tooltips, no text links, offers live inside 
     // Icons: label + tooltip on every one, in a sensible keyboard order.
     const info = await sp.evaluate(() => Array.from(document.querySelectorAll('.site-header a[href], .site-header button, .site-header input')).map((e) => ({ tag: e.tagName, label: e.getAttribute('aria-label') || e.textContent.trim(), title: e.getAttribute('title') || '' })))
     const names = info.map((i) => i.label.replace(/,.*$/, '').trim())
-    const order = ['Lot-ly home', 'Search listings', 'Sell', 'Watchlist', 'Cart', 'Messages', 'Notifications']
+    const order = ['Lot-ly home', 'Search listings', 'Sell', 'Favorites', 'Cart', 'Messages', 'Notifications']
     eq(names.slice(0, 7).join('|'), order.join('|'), 'focus order: ' + names.join(' | '))
     for (const i of info.slice(2, 7)) if (i.tag === 'BUTTON' && i.label !== 'Sell') ok(i.title, 'tooltip on ' + i.label)
     ok(/Account menu/.test(names[7]), 'avatar menu last: ' + names[7])
@@ -59,11 +59,11 @@ test('header: icons with labels and tooltips, no text links, offers live inside 
     await sp.locator('.site-wordmark').focus()
     const seen = []
     for (let i = 0; i < 6; i++) { await sp.keyboard.press('Tab'); seen.push(await sp.evaluate(() => (document.activeElement.getAttribute('aria-label') || document.activeElement.textContent || '').replace(/,.*$/, '').trim())) }
-    eq(seen.slice(0, 6).join('|'), 'Search listings|Sell|Watchlist|Cart|Messages|Notifications', 'Tab order')
+    eq(seen.slice(0, 6).join('|'), 'Search listings|Sell|Favorites|Cart|Messages|Notifications', 'Tab order')
     if (sh) await sp.screenshot({ path: sh + '/header-signed-in-desktop.png', clip: { x: 0, y: 0, width: 1280, height: 150 } })
     await sp.getByRole('button', { name: /Account menu/ }).click()
     const items = (await sp.locator('.account-menu-panel [role="menuitem"]').allInnerTexts()).map((x) => x.replace(/\d+$/, '').trim())
-    eq(items.join('|'), 'Purchases|Sales|Following|Favorites|Wallet|Settings|Log out', 'avatar menu')
+    eq(items.join('|'), 'Purchases|Sales|Following|Favorites|Wallet|Settings|Sign out', 'avatar menu')
     if (sh) await sp.screenshot({ path: sh + '/header-avatar-menu-desktop.png', clip: { x: 640, y: 0, width: 640, height: 420 } })
     await sp.keyboard.press('Escape')
   } else {

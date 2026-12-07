@@ -1136,7 +1136,7 @@ export default function App() {
       title = (ACCOUNT_LABELS[route.section] || 'Account') + ' — Account | Lot-ly'
       path = '/account' + (route.section && route.section !== 'overview' ? '/' + route.section : '')
     } else if (route.name === 'payouts') { title = 'Payout setup | Lot-ly'; path = '/payouts/' + route.kind }
-    else if (route.name === 'watchlist') { title = 'Watchlist | Lot-ly'; path = '/watchlist' }
+    else if (route.name === 'watchlist') { title = 'Favorites | Lot-ly'; path = '/watchlist' }
     else if (route.name === 'cart') { title = 'Your cart | Lot-ly'; path = '/cart' }
     else if (route.name === 'following') { title = 'Following | Lot-ly'; path = '/following' }
     else if (route.name === 'notfound') { title = 'Page not found | Lot-ly'; desc = 'That page is not here.'; path = window.location.pathname }
@@ -1941,7 +1941,7 @@ export default function App() {
           </div>
         )}
         {tab === 'cart' && <CartPage user={user} cart={cart} onOpenLot={(id) => openLot(id)} onSeller={(id) => openSeller(id)} onCheckout={() => openCheckout({ cart: true })} onNeedAuth={() => { setAuthIntent('checkout'); setAuthMode('login'); setShowAuth(true) }} onBrowse={() => go('/')} />}
-        {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Watchlist</div>}
+        {tab === 'watchlist' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Favorites</div>}
         {tab === 'following' && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Following</div>}
         {tab === 'following' && lotsLoading && !lots.length && <div style={{ textAlign: 'center', color: '#6b6b6b', padding: 40, fontSize: 14 }}>Loading listings…</div>}
         {tab === 'following' && !user && !lotsLoading && (
@@ -1967,7 +1967,7 @@ export default function App() {
           />
         )}
         {tab === 'watchlist' && watchLots.length === 0 && (
-          <EmptyState title="Your watchlist is quiet" body={user ? 'Tap the heart on something you like and it will land here.' : 'Sign in to save favorites to your watchlist.'} />
+          <EmptyState title="No favorites yet" body={user ? 'Tap the heart on something you like and it will land here.' : 'Sign in to save your favorites.'} />
         )}
         {(tab === 'home' || tab === 'watchlist' || (tab === 'following' && user && browseLots.length > 0)) && (
         <div className="market-grid-slot" ref={gridSlotRef} aria-busy={gridLoading ? 'true' : undefined} style={gridLoading ? { minHeight: narrow ? 560 : 640 } : (gridMinH ? { minHeight: gridMinH } : undefined)}>
