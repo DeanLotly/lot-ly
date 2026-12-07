@@ -264,7 +264,7 @@ export function SecuritySettings({ api, onToast, onLoggedOut, go }) {
             <button disabled={!!busy} onClick={() => revoke(s.id, s.current)} style={{ background: 'none', border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', fontSize: 13, cursor: 'pointer', minHeight: 36 }}>{s.current ? 'Sign out' : 'Revoke'}</button>
           </div>
         ))}
-        <button disabled={!!busy} onClick={logoutAll} style={{ marginTop: 14, width: '100%', background: '#fff', color: '#a11', border: '1px solid #f0c0c0', borderRadius: 10, padding: '12px 14px', fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 44 }}>Log out everywhere</button>
+        <button disabled={!!busy} onClick={logoutAll} style={{ marginTop: 14, width: '100%', background: '#fff', color: '#a11', border: '1px solid #f0c0c0', borderRadius: 10, padding: '12px 14px', fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 44 }}>Sign out everywhere</button>
       </div>
       <DeleteAccount api={api} onToast={onToast} onLoggedOut={onLoggedOut} go={go} />
     </div>

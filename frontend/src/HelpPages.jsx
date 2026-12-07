@@ -275,7 +275,7 @@ function Privacy({ go }) {
       <p style={p}>We record a few first-party analytics events: a listing view, a checkout start, and a search that returned no results. Those events include an event name, the time, and sometimes a listing id or the search words. They do not include your name, email, user id, or IP address.</p>
 
       <h2 style={h2}>Cookies and storage on your device</h2>
-      <p style={p}>Lot-ly does not use advertising cookies or third-party analytics cookies. Your sign-in is kept in local storage on your device (a token named lotly-token), not in a cookie. Your browser may also store a guest cart, a guest watchlist, recently viewed items, recent searches, and whether you have dismissed a hint, such as the install prompt or the photo-zoom tip.</p>
+      <p style={p}>Lot-ly does not use advertising cookies or third-party analytics cookies. Your sign-in is kept in local storage on your device (a token named lotly-token), not in a cookie. Your browser may also store a guest cart, guest favorites, recently viewed items, recent searches, and whether you have dismissed a hint, such as the install prompt or the photo-zoom tip.</p>
       <p style={p}>Session storage keeps short-lived choices for the current tab, such as your Home feed tab, a temporary bundle tray, and whether you dismissed the verify-email banner.</p>
       <p style={p}>Cloudflare, which hosts and protects the site, may set its own cookies or use Turnstile, a bot check we show when you create an account or request a password reset. Cloudflare may also collect limited traffic data to keep the site running and protected.</p>
 

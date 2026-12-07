@@ -107,7 +107,7 @@ export function AccountListMenu({ go, isAdmin, counts, onLogout }) {
         <Row key={a.id} title={a.label} help={a.blurb} badge={byArea[a.id]} onClick={() => go(pathOf(a.hub || a.landing))} last={!isAdmin && !onLogout && i === rows.length - 1} />
       ))}
       {isAdmin && <Row title="Admin" help="Queues, stats and tools" badge={bySection.admin} onClick={() => go('/account/admin')} last={!onLogout} />}
-      {onLogout && <button type="button" className="account-list-row" onClick={onLogout} style={{ borderTop: `1px solid ${border}` }}><span style={{ flex: 1, textAlign: 'left', fontSize: 16, fontWeight: 650, color: ink }}>Log out</span></button>}
+      {onLogout && <button type="button" className="account-list-row" onClick={onLogout} style={{ borderTop: `1px solid ${border}` }}><span style={{ flex: 1, textAlign: 'left', fontSize: 16, fontWeight: 650, color: ink }}>Sign out</span></button>}
     </nav>
   )
 }
@@ -190,7 +190,7 @@ export function AccountMenu({ user, go, onLogout, unreadMessages = 0, toShip = 0
           {item('Settings', '/account/settings-menu')}
           {user.is_admin ? item('Admin', '/account/admin') : null}
           <div style={{ borderTop: `1px solid ${border}`, margin: '4px 0' }} />
-          <button type="button" role="menuitem" className="account-menu-item" onClick={() => { setOpen(false); onLogout() }}>Log out</button>
+          <button type="button" role="menuitem" className="account-menu-item" onClick={() => { setOpen(false); onLogout() }}>Sign out</button>
         </div>
       )}
     </div>
