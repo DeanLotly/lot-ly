@@ -1813,6 +1813,7 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
   }
   const pending = !!(offer && offer.status === 'pending')
   const showActions = pending && user && onRespond && (offer.can_accept || offer.can_decline || offer.can_counter)
+  const showWithdraw = pending && user && onRespond && offer.can_withdraw && !showActions
   return (
     <div className="msg-offer">
       <div className="msg-offer-label">{offer && offer.is_bundle ? 'Bundle offer' : 'Offer'}</div>
@@ -1833,6 +1834,11 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
         {offer ? (offer.status === 'pending' && offer.expires_at ? 'Pending · ' + offerTimeLeft(offer.expires_at) : (offer.status || '').replace(/^./, (c) => c.toUpperCase())) : 'Offer'}
         {body ? <div style={{ marginTop: 4 }}>{body}</div> : null}
       </div>
+      {showWithdraw ? (
+        <div className="msg-offer-actions">
+          <button type="button" className="offer-withdraw" disabled={busy} onClick={() => act('withdrawn')} style={{ background: 'none', border: 'none', textDecoration: 'underline', color: '#5C4A3A', fontSize: 12, cursor: 'pointer' }}>Withdraw offer</button>
+        </div>
+      ) : null}
       {showActions ? (
         <div className="msg-offer-actions">
           <button type="button" className="is-accept" disabled={busy} onClick={() => act('accepted')}>Accept</button>
@@ -2286,7 +2292,7 @@ export function OfferChainCard({ chain, user, onRespond }) {
     setBusy(true)
     try { await onRespond(latest.id, action, amount) } finally { setBusy(false); setCounter('') }
   }
-  const statusColor = { pending: '#a67c52', accepted: '#2a7', declined: '#c00', expired: '#6b6b6b', countered: '#6b6b6b' }
+  const statusColor = { pending: '#a67c52', accepted: '#2a7', declined: '#c00', expired: '#6b6b6b', countered: '#6b6b6b', withdrawn: '#6b6b6b' }
   return (
     <div style={{ background: '#fff', borderRadius: 10, padding: 12, marginBottom: 8, border: '1px solid #eee' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
@@ -2313,6 +2319,11 @@ export function OfferChainCard({ chain, user, onRespond }) {
           {o.status !== 'pending' && o.id !== latest.id ? <span style={{ color: '#6b6b6b' }}> · {o.status}</span> : null}
         </div>
       ))}
+      {latest.can_withdraw && !(latest.can_accept || latest.can_decline || latest.can_counter) ? (
+        <div style={{ marginTop: 8 }}>
+          <button type="button" className="offer-withdraw" disabled={busy} onClick={() => act('withdrawn')} style={{ padding: '6px 0', background: 'none', border: 'none', color: '#5C4A3A', fontSize: 12, textDecoration: 'underline', cursor: 'pointer' }}>Withdraw offer</button>
+        </div>
+      ) : null}
       {latest.can_accept || latest.can_decline || latest.can_counter ? (
         <div style={{ marginTop: 10 }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

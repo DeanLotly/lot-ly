@@ -2324,6 +2324,7 @@ export const NOTIF_PREF_LABELS = {
   offer_accepted: 'Offers accepted',
   offer_declined: 'Offers declined',
   offer_countered: 'Offers countered',
+  offer_withdrawn: 'Offers withdrawn',
   item_sold: 'Item sold',
   order_shipped: 'Order shipped',
   order_delivered: 'Order delivered',

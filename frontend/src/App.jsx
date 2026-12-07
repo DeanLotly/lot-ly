@@ -1324,7 +1324,7 @@ export default function App() {
     const res = await apiFetch('/api/offers/respond', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
     const d = await res.json()
     if (d.error) { setToast(d.error); setTimeout(() => setToast(''), 2500); loadOffers(); return d }
-    const msg = action === 'accepted' ? 'Offer accepted' : action === 'declined' ? 'Offer declined' : action === 'countered' || action === 'counter' ? 'Counter-offer sent' : 'Offer updated'
+    const msg = action === 'accepted' ? 'Offer accepted' : action === 'declined' ? 'Offer declined' : action === 'countered' || action === 'counter' ? 'Counter-offer sent' : action === 'withdrawn' || action === 'withdraw' ? 'Offer withdrawn' : 'Offer updated'
     setToast(msg)
     setTimeout(() => setToast(''), 2000)
     loadOffers()
