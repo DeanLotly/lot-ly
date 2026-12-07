@@ -10,9 +10,11 @@ import { HeaderIcon } from './HeaderNav50.jsx'
 import { apiFetch, authHeaders, getToken, lotThumb, money } from './lib.jsx'
 import { AccountEmpty } from './Empty50.jsx'
 import { cartBundleNudge } from '../../shared/bundle-prompt.js'
+import { isLatestQuote } from '../../shared/cart-quote.js'
 
 export const CART_MAX = 50
 const LOCAL_KEY = 'lotly-cart'
+
 
 const readLocal = () => {
   try {
@@ -270,16 +272,21 @@ export function CartPage({ user, cart, onOpenLot, onSeller, onCheckout, onNeedAu
   const [notes, setNotes] = useState([])
   const userId = user && user.id
 
+  // A quote that started before the guest cart was merged can finish after the quote that includes the merged item.
+  // Ignore any response that is not from the latest request, so the page does not stay on "Your cart is empty".
+  const quoteSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++quoteSeq.current
     try {
       const r = await apiFetch('/api/cart/quote', { headers: authHeaders() })
       const d = await r.json()
+      if (!isLatestQuote(seq, quoteSeq.current)) return
       if (d.error) { setError(d.error); return }
       setError('')
       setData(d)
       if (d.removed && d.removed.length) { setNotes((n) => [...n, ...d.removed.filter((x) => !n.some((y) => y.lot_id === x.lot_id && y.note === x.note))]); cart.reload() }
-    } catch { setError('Could not load your cart. Please try again.') }
-    setLoading(false)
+    } catch { if (isLatestQuote(seq, quoteSeq.current)) setError('Could not load your cart. Please try again.') }
+    if (isLatestQuote(seq, quoteSeq.current)) setLoading(false)
   }, [userId])
 
   // Quote on open and after every add or remove (cart.rev changes), never in a loop.

@@ -44,7 +44,9 @@ test('header: icons with labels and tooltips, no text links, offers live inside 
   const want = (convs.unread_total || 0) + 1
   const msgSel = phone ? '.tabbar .tab-item:has-text("Inbox")' : '.site-header .hdr-msgs'
   await sp.locator(msgSel + ' .hdr-badge').waitFor({ timeout: 25000 })
-  eq((await sp.locator(msgSel + ' .hdr-badge').innerText()).trim(), String(want), 'badge = unread messages + offers waiting')
+  // The badge adds unread messages and offers waiting, which arrive in separate requests.
+  const badge = await until(async () => (await sp.locator(msgSel + ' .hdr-badge').innerText()).trim(), (v) => v === String(want), { what: 'badge = unread messages + offers waiting' })
+  eq(badge, String(want), 'badge = unread messages + offers waiting')
   if (!phone) {
     // Icons: label + tooltip on every one, in a sensible keyboard order.
     const info = await sp.evaluate(() => Array.from(document.querySelectorAll('.site-header a[href], .site-header button, .site-header input')).map((e) => ({ tag: e.tagName, label: e.getAttribute('aria-label') || e.textContent.trim(), title: e.getAttribute('title') || '' })))
