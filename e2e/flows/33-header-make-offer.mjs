@@ -73,7 +73,8 @@ test('header: icons with labels and tooltips, no text links, offers live inside 
   const h2 = await sp.locator('.site-header').boundingBox()
   eq(Math.round(h2.height), Math.round(h1.height), 'header keeps its height')
   // Offers live inside Messages.
-  const tabs = (await sp.locator('.inbox-tabs button').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim())
+  // The inbox tabs render before the notification poll fills the Offers count, so wait for the count.
+  const tabs = await until(async () => (await sp.locator('.inbox-tabs button').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim()), (t) => /^Messages/.test(t[0] || '') && /^Offers 1$/.test(t[1] || ''), { what: 'Offers tab shows 1' })
   ok(/^Messages/.test(tabs[0]) && /^Offers 1$/.test(tabs[1]), 'Messages and Offers tabs, offer counted: ' + tabs.join(' | '))
   await sp.locator('.inbox-tabs button', { hasText: 'Offers' }).click()
   await sp.waitForURL(/\/account\/offers/, { timeout: 15000 })

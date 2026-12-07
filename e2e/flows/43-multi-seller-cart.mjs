@@ -54,7 +54,8 @@ test('multi-seller cart: add as a guest, sign in, sold items drop out, one order
   await page.evaluate((tok) => localStorage.setItem('lotly-token', tok), buyer.token)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await until(async () => (await call('/api/cart', { token: buyer.token })).data.count, (n) => n === 1, { what: 'guest cart merged on the server' })
-  eq(await page.evaluate(() => localStorage.getItem('lotly-cart')), null, 'browser cart emptied after the merge')
+  // The server can record the merge before the page receives the response and clears the browser copy.
+  await until(() => page.evaluate(() => localStorage.getItem('lotly-cart')), (v) => v == null, { what: 'browser cart emptied after the merge' })
   await page.locator('.hdr-cart[aria-label*="1 item"]').waitFor({ timeout: 20000 })
 
   // 3. More items: one from the second seller through the page, the rest through the API.
