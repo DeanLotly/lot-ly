@@ -1874,3 +1874,7 @@ body.item-overlay-open .site-footer {
   [data-theme="hearth"] .filter-sort { min-height: 40px; }
   [data-theme="hearth"] .photo-zoom-open { min-height: 44px; }
 }
+/* On a listing, the item view covers the bottom bar, so the home-screen hint can sit at the bottom again. */
+@media (max-width: 839px) {
+  html[data-theme="hearth"] body.item-overlay-open .pwa-hint { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+}
