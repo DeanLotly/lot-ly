@@ -26,6 +26,7 @@ const memory = () => {
       name TEXT,
       email_verified_at INTEGER
     );
+    CREATE TABLE blocks (blocker_id TEXT NOT NULL, blocked_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (blocker_id, blocked_id));
   `);
   db.exec(readFileSync(new URL("../migrations/0054_listing_questions.sql", import.meta.url), "utf8"));
   return db;

@@ -61,6 +61,8 @@ import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
 import { NEWEST_SORT_SQL, NEWEST_SORT_EXPR, attachRefresh, countRecentRefreshes, refreshListing } from "./listing-refresh.js";
 import { listQuestions, askQuestion, answerQuestion, deleteQuestion, hideQuestion, countUnanswered, checkQuestionReport } from "./listing-questions.js";
 import { checkoutUnitPrice, currentShopSale, endShopSale, expireShopSales, hydrateSales, loadActiveSale, publicSale, startShopSale, syncLotEffectivePrice } from "./shop-sale.js";
+import { notBlockedByViewerSql, THREAD_MESSAGES_SQL } from "./blocks.js";
+import { deletionBlockers, deleteAccount, DELETE_WORD } from "./delete-account.js";
 import { NEW_SELLER_SALES, STANDARD_HOLD_DAYS, NEW_SELLER_HOLD_DAYS, holdSeconds, newSellerSql, sellerStatus, sellerStatuses, newSellerPriceError, ordersDueForAutoConfirm, acceptError } from "./new-seller.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
@@ -2218,6 +2220,26 @@ const handleRequest = async (request, env, ctx) => {
       await revokeAllSessions(env, userId, sess && sess.token_hash);
       return json({ ok: true });
     }
+    // Self-serve account deletion (App Store rule 5.1.1(v)). GET says what must be finished first; POST needs the password and the word DELETE.
+    if (path === "/api/me/delete-check" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      const blockers = await deletionBlockers(env, userId);
+      return json({ can_delete: blockers.length === 0, blockers });
+    }
+    if (path === "/api/me/delete" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      if (!(await rateAllow(env, `deleteacct:user:${userId}`, 6, 3600, now))) return tooMany();
+      const body = await readJson();
+      if (String(body.confirm || "").trim() !== DELETE_WORD) return json({ error: `Type ${DELETE_WORD} to confirm.` }, 400);
+      const user = await env.DB.prepare("SELECT id, password_hash FROM users WHERE id = ?").bind(userId).first();
+      const r = await verifyPassword(String(body.password || ""), user && user.password_hash);
+      if (!r.ok) return json({ error: "That password isn't right." }, 401);
+      const done = await deleteAccount(env, now, userId);
+      if (!done.ok) return json({ error: done.blockers[0].text, blockers: done.blockers }, 409);
+      return json({ ok: true });
+    }
     if (path === "/api/sessions" && request.method === "GET") {
       const sess = await getSession();
       if (!sess) return json({ error: "Unauthorized" }, 401);
@@ -2795,9 +2817,10 @@ const handleRequest = async (request, env, ctx) => {
     if (path.match(/^\/api\/sellers\/[^/]+$/) && request.method === "GET") {
       return publicGet(30, async () => {
       const sellerId = decodeURIComponent(path.split("/")[3]);
-      let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, combined_ship, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(sellerId).first();
-      if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, created_at, bundle_tiers, bundle_shipping_cents, combined_ship, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
+      let seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, deleted_at, created_at, bundle_tiers, bundle_shipping_cents, combined_ship, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE id = ?").bind(sellerId).first();
+      if (!seller) seller = await env.DB.prepare("SELECT id, name, username, email, is_demo, deleted_at, created_at, bundle_tiers, bundle_shipping_cents, combined_ship, vacation_mode, vacation_until, badge_fast_shipper, badge_top_rated, avatar_key, shop_city, shop_bio, shop_policies, shop_shipping, shop_returns FROM users WHERE LOWER(username) = LOWER(?)").bind(sellerId).first();
       if (!seller) return json({ error: "Seller not found" }, 404);
+      if (seller.deleted_at) return json({ error: "This member has deleted their account." }, 404);
       await ensureUsername(env, seller);
       const resolvedSellerId = seller.id;
       if (!showDemo(env) && seller.is_demo) return json({ error: "Seller not found" }, 404);
@@ -4118,6 +4141,7 @@ const handleRequest = async (request, env, ctx) => {
               FROM c LEFT JOIN lots l ON l.id = c.lot_id LEFT JOIN users u ON u.id = c.other_id
               LEFT JOIN conversation_state s ON s.user_id = ?1 AND s.other_id = c.other_id AND s.lot_id = COALESCE(c.lot_id, '')
               WHERE c.rn = 1 AND ${wantArchived ? "s.archived_at IS NOT NULL" : "s.archived_at IS NULL"}
+                AND ${notBlockedByViewerSql("?1", "c.other_id")}
               ORDER BY c.created_at DESC LIMIT 100`).bind(userId).all();
             const conversations = results.map((r) => ({
               id: `${r.lot_id || "none"}.${r.other_id}`,
@@ -4130,6 +4154,7 @@ const handleRequest = async (request, env, ctx) => {
               SELECT COUNT(*) AS n FROM messages m
               LEFT JOIN conversation_state s ON s.user_id = ?1 AND s.other_id = CASE WHEN m.from_user = ?1 THEN m.to_user ELSE m.from_user END AND s.lot_id = COALESCE(m.lot_id, '')
               WHERE m.to_user = ?1 AND m.read_at IS NULL AND s.archived_at IS NULL
+                AND ${notBlockedByViewerSql("?1", "m.from_user")}
             `).bind(userId).first();
             return json({ conversations, unread_total: Number(unreadRow && unreadRow.n) || 0, archived: wantArchived });
           }
@@ -4138,10 +4163,7 @@ const handleRequest = async (request, env, ctx) => {
           const sub = cm[2];
           if (!sub || sub === "messages") {
             if (request.method === "GET") {
-              const { results } = await env.DB.prepare(`
-                SELECT id, lot_id, from_user, to_user, body, created_at, read_at, kind, image_key, offer_id, safety_flag FROM messages
-                WHERE ((from_user = ?1 AND to_user = ?2) OR (from_user = ?2 AND to_user = ?1)) AND COALESCE(lot_id, '') = ?3
-                ORDER BY created_at ASC, rowid ASC LIMIT 500`).bind(userId, conv.otherId, conv.lotId || "").all();
+              const { results } = await env.DB.prepare(THREAD_MESSAGES_SQL).bind(userId, conv.otherId, conv.lotId || "").all();
               const lot = conv.lotId ? await env.DB.prepare("SELECT id, title, image_keys, current_bid, status, seller_id, listing_type, ends_at FROM lots WHERE id = ?").bind(conv.lotId).first() : null;
               if (conv.lotId && !lot && results.length === 0) return json({ error: "Listing not found" }, 404);
               const other = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(conv.otherId).first();
@@ -4164,10 +4186,11 @@ const handleRequest = async (request, env, ctx) => {
                 "SELECT archived_at FROM conversation_state WHERE user_id = ? AND other_id = ? AND lot_id = ?"
               ).bind(userId, conv.otherId, stateLotKey(conv.lotId)).first();
               const iamSeller = !!(lot && lot.seller_id === userId);
+              const blockedByMe = await env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(userId, conv.otherId).first();
               return json({
                 conversation: {
                   id: `${conv.lotId || "none"}.${conv.otherId}`,
-                  lot, order, other_id: conv.otherId,
+                  lot, order, other_id: conv.otherId, blocked: !!(blockedByMe && blockedByMe.ok),
                   other_name: other?.name || (conv.otherId === "demo" ? "Lot-ly seller" : "User"),
                   archived: !!(state && state.archived_at),
                   role: iamSeller ? "seller" : "buyer",
