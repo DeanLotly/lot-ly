@@ -29,6 +29,7 @@ export function offerThreadBody(action, { amount, title, previousAmount, itemCou
   if (action === "seller_sent") return `The seller offered ${price} on ${item}.`;
   if (action === "accepted") return `Offer of ${price} on ${item} was accepted.`;
   if (action === "declined") return `Offer of ${price} on ${item} was declined.`;
+  if (action === "withdrawn") return `The buyer withdrew their ${price} offer on ${item}.`;
   if (action === "countered") {
     const prev = previousAmount != null ? ` (was ${moneyText(previousAmount)})` : "";
     return `Counter-offer of ${price} on ${item}${prev}.`;

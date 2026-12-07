@@ -1054,6 +1054,13 @@ const offerCanRespond = (offer, userId, now) => {
   return role !== last;
 };
 
+// Only the buyer can take back a pending offer, and only one they sent (their own offer or their counter).
+const offerCanWithdraw = (o, userId, now) => {
+  if (!o || !userId || o.status !== "pending") return false;
+  if (o.expires_at && Number(o.expires_at) <= now) return false;
+  return userId === o.buyer_id && (o.from_role || "buyer") === "buyer";
+};
+
 const shapeOffer = (o, userId, now) => {
   const can = offerCanRespond(o, userId, now);
   const round = Number(o.round) || 1;
@@ -1065,6 +1072,7 @@ const shapeOffer = (o, userId, now) => {
     can_accept: can,
     can_decline: can,
     can_counter: can && round < OFFER_MAX_ROUNDS,
+    can_withdraw: offerCanWithdraw(o, userId, now),
     expired: o.status === "expired" || !!(o.status === "pending" && o.expires_at && Number(o.expires_at) <= now),
   };
 };
@@ -4778,6 +4786,29 @@ const handleRequest = async (request, env, ctx) => {
         const role = offerRoleOf(offer, userId);
         if (!role) return json({ error: "Not your offer" }, 403);
         const action = String(body.action || "");
+        if (action === "withdraw" || action === "withdrawn") {
+          // A buyer takes back their own pending offer. The seller's view then shows it as withdrawn.
+          if (role !== "buyer") return json({ error: "Only the buyer can withdraw this offer" }, 403);
+          if (offer.status !== "pending") return json({ error: `Offer already ${offer.status}` }, 409);
+          if (offer.expires_at && offer.expires_at <= now) {
+            await expireOffers(env, now);
+            return json({ error: "This offer has expired" }, 409);
+          }
+          if (!offerCanWithdraw(offer, userId, now)) return json({ error: "You can only withdraw an offer you sent while it's waiting on the seller" }, 409);
+          const gone = await env.DB.prepare("UPDATE offers SET status = 'withdrawn', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
+          if (!gone.meta.changes) return json({ error: "This offer was already updated" }, 409);
+          await notify(env, now, {
+            userId: offer.seller_id, actorId: userId, type: "offer_withdrawn",
+            title: "Offer withdrawn",
+            body: `The buyer withdrew their ${moneyText(offer.amount)} offer on ${offer.title || "a listing"}.`,
+            link: "/account/offers", entityType: "offer", entityId: offer.id, eventKey: `offer_withdrawn:${offer.id}`,
+          });
+          await postOfferThreadMessage(env, now, {
+            action: "withdrawn", offerId: offer.id, lotId: offer.lot_id, lotTitle: offer.title, amount: offer.amount,
+            fromUser: userId, toUser: offer.seller_id,
+          });
+          return json({ status: "withdrawn" });
+        }
         if (!["accepted", "declined", "countered", "counter"].includes(action)) return json({ error: "Invalid action" }, 400);
         const isCounter = action === "countered" || action === "counter";
         if (offer.status !== "pending") return json({ error: `Offer already ${offer.status}` }, 409);
