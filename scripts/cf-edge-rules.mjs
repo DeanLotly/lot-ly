@@ -56,8 +56,10 @@ const custom = [
     action: 'block',
   },
   {
+    // capacitor://localhost is the iPhone app and https://localhost the Android app (docs/MOBILE.md). A script can fake any Origin;
+    // this rule only stops lazy bots, so allowing the two app origins weakens nothing.
     description: 'lotly: block scripted writes (no Origin)',
-    expression: `${API_PATH} and http.request.method in {"POST" "PUT" "PATCH" "DELETE"} and not any(http.request.headers["origin"][*] eq "https://lot-ly.com") and ${NOT_HOOKS}`,
+    expression: `${API_PATH} and http.request.method in {"POST" "PUT" "PATCH" "DELETE"} and not any(http.request.headers["origin"][*] in {"https://lot-ly.com" "capacitor://localhost" "https://localhost"}) and ${NOT_HOOKS}`,
     action: 'block',
   },
 ]

@@ -160,6 +160,9 @@ export const listSessions = async (env, userId, now, currentHash) => {
 // ---- CORS (lot-ly.com, www, and localhost for dev) ----
 export const isAllowedOrigin = (origin) => {
   if (!origin) return false;
+  // The iPhone app (Capacitor) loads its bundled pages from capacitor://localhost; the Android app uses https://localhost.
+  // Compared as a plain string: URL parsing of non-http schemes differs between runtimes.
+  if (origin === "capacitor://localhost") return true;
   try {
     const u = new URL(origin);
     if (u.protocol === "https:" && (u.hostname === "lot-ly.com" || u.hostname === "www.lot-ly.com")) return true;
