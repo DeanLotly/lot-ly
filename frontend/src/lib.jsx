@@ -22,8 +22,13 @@ import ListingQuestions from './ListingQuestions.jsx'
 import { matchingSavedSearch } from '../../shared/saved-search.js'
 import { IMG_ORIGIN as VARIANT_ORIGIN, CARD_SIZES, RAIL_SIZES, HERO_SIZES, THUMB_SIZES, firstImageKey, isStoredKey, srcSetFor, widthsFor } from '../../shared/image-src.js'
 
-// The API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
-export const API = ''
+// In the iPhone and Android apps (Capacitor, see docs/MOBILE.md) the pages are bundled inside the app and load from
+// capacitor://localhost (iOS) or https://localhost (Android), so the API and share links must use the real site.
+// Sign-in is a Bearer token kept in localStorage (no cookies), so it works from either origin.
+export const IS_NATIVE = typeof window !== 'undefined' && !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform())
+export const SITE_ORIGIN = IS_NATIVE || typeof location === 'undefined' ? 'https://lot-ly.com' : location.origin
+// On the web the API is served from this site's own origin (/api/*), which is where the zone's WAF and rate limits apply.
+export const API = IS_NATIVE ? 'https://lot-ly.com' : ''
 // Uploaded photos are served straight from R2 on this domain: a static, cached host that never runs a Worker.
 export const IMG_ORIGIN = 'https://img.lot-ly.com'
 const LEGACY_IMG = /^https?:\/\/[^/]*(?:workers\.dev|lot-ly\.com)\/api\/image\/([^?#]+)/i
@@ -1053,7 +1058,7 @@ export function ListingSuccess({ lot, onView, onListAnother, onMyListings }) {
   useFocusTrap(true, boxRef, { onEscape: onView })
   const share = async () => {
     const path = itemPath(lot)
-    const url = window.location.origin + path
+    const url = SITE_ORIGIN + path
     const data = { title: lot.title || 'My listing on Lot-ly', text: (lot.title || 'My listing') + ' is for sale on Lot-ly.', url }
     if (typeof navigator.share === 'function') {
       try { await navigator.share(data); return } catch (e) { if (e && e.name === 'AbortError') return }
@@ -1389,7 +1394,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             <details className="shop-more">
               <summary className="shop-btn" aria-label="More actions for this shop">More</summary>
               <div className="shop-more-menu">
-                <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} style={{ border: 'none', background: 'none', textAlign: 'left', padding: '0 12px', fontSize: 14, borderRadius: 8 }} />
+                <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={SITE_ORIGIN + shopPath(seller)} style={{ border: 'none', background: 'none', textAlign: 'left', padding: '0 12px', fontSize: 14, borderRadius: 8 }} />
                 {!mine ? <button type="button" disabled={busy} onClick={block}>{seller.blocked ? 'Unblock' : 'Block'}</button> : null}
                 {!mine ? <button type="button" onClick={report}>Report</button> : null}
               </div>
@@ -2112,7 +2117,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       ) : null)}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {active && !reservedOut && !lot.seller_is_demo && !lot.seller_away && lot.listing_type !== 'fixed' && <input type="number" step="0.01" aria-label="Your max bid" placeholder="Your max bid" value={amount} onChange={e => setAmount(e.target.value)} style={{ flex: 1, minWidth: 80, minHeight: 44, padding: '12px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16 }} />}
-        <ShareButton title={lot.title ? lot.title + ' on Lot-ly' : 'Lot-ly'} text={lot.title || ''} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + itemPath(lot)} />
+        <ShareButton title={lot.title ? lot.title + ' on Lot-ly' : 'Lot-ly'} text={lot.title || ''} url={SITE_ORIGIN + itemPath(lot)} />
         <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
         {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
       </div>

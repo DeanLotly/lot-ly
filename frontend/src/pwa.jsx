@@ -15,6 +15,8 @@ export function isStandaloneDisplay() {
 
 export function registerServiceWorker({ onUpdate } = {}) {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return () => {}
+  // The store apps ship their pages inside the app, so there is nothing for a service worker to cache or update.
+  if (typeof window !== 'undefined' && window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) return () => {}
   let unsubscribed = false
   // If a worker already controls this page, reload once when a new one takes over
   // so listing photos that failed under the old worker (its CSP blocked Unsplash)

@@ -59,6 +59,7 @@ import {
   pageShellStyle,
   packMasonry,
   useLayoutMedia,
+  SITE_ORIGIN,
 } from './lib.jsx'
 
 const HelpPages = lazy(() => import('./HelpPages.jsx').then((m) => ({ default: m.HelpPages })))
@@ -1138,7 +1139,7 @@ export default function App() {
     else if (route.name === 'following') { title = 'Following | Lot-ly'; path = '/following' }
     else if (route.name === 'notfound') { title = 'Page not found | Lot-ly'; desc = 'That page is not here.'; path = window.location.pathname }
     document.title = title
-    const origin = /lot-ly\.com$/.test(location.hostname) ? location.origin : 'https://lot-ly.com'
+    const origin = SITE_ORIGIN
     const url = origin + path
     let link = document.querySelector('link[rel="canonical"]')
     if (!link) { link = document.createElement('link'); link.rel = 'canonical'; document.head.appendChild(link) }

@@ -2097,7 +2097,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
       ) : null}
       {lot && lot.listing_type !== 'fixed' && user ? <SecondChanceThread lotId={lot.id} userId={user.id} onCheckout={onCheckoutOrder} onChanged={() => load().catch(() => {})} /> : null}
       <div className="msg-stream" aria-live="polite" aria-relevant="additions">
-        {data && msgs.length === 0 && <div style={{ textAlign: 'center', color: '#8A7460', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
+        {data && msgs.length === 0 && !(conv && conv.blocked) && <div style={{ textAlign: 'center', color: '#8A7460', fontSize: 13, marginTop: 40 }}>No messages yet. Say hello!</div>}
         {msgs.map((m, i) => {
           const day = new Date(m.created_at * 1000).toDateString()
           const showDay = day !== lastDay
