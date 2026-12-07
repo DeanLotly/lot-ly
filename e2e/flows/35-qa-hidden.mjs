@@ -65,7 +65,7 @@ test('card heart: a soft round 32px button with no square box, filled when saved
   const s0 = await style(rail)
   eq(s0.w, 32, 'rail heart is 32px wide'); eq(s0.h, 32, 'rail heart is 32px tall')
   eq(s0.border, '0px', 'no outline box'); ok(parseFloat(s0.radius) >= 16, 'round: ' + s0.radius); ok(s0.shadow && s0.shadow !== 'none', 'soft shadow')
-  ok(/watchlist/i.test(s0.label), 'has an aria-label: ' + s0.label); eq(s0.pressed, 'false')
+  ok(/favorites|watchlist/i.test(s0.label), 'has an aria-label: ' + s0.label); eq(s0.pressed, 'false')
   // Saving fills the heart and moves nothing.
   const card = page.locator('.hearth-rail-card').first()
   const abs = () => card.evaluate((el) => { const r = el.getBoundingClientRect(); return JSON.stringify([Math.round(r.x + scrollX), Math.round(r.y + scrollY), Math.round(r.width), Math.round(r.height)]) })

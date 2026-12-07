@@ -44,6 +44,9 @@ test('cancel: buyer cancels in the grace period, seller cancels with a reason, s
   await click(sp, 'Cancel order')
   await sp.getByRole('combobox', { name: /Reason/ }).last().selectOption('out_of_stock')
   await click(sp, 'Confirm cancellation')
+  // Cancelled orders move to the Done tab, so open it to read the cancelled line.
+  await until(() => orderOf(buyer, b), (x) => x.status === 'refunded', { what: 'order B refunded' })
+  await sp.getByRole('tab', { name: /Done/ }).click()
   await waitBody(sp, /You cancelled this order: Item is no longer available/)
   o = await until(() => orderOf(buyer, b), (x) => x.status === 'refunded', { what: 'order B refunded' })
   eq(o.cancel_by, 'seller')

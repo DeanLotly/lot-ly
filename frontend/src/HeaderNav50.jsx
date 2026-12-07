@@ -33,7 +33,7 @@ export function HeaderIcon({ label, count = 0, countWord = 'new', active, onClic
 
 /** Desktop and phone: the Watchlist heart. Signed-in extras (Messages) come next to it. */
 export function WatchlistIcon({ active, onGo }) {
-  return <HeaderIcon label="Watchlist" className="hdr-watch" active={active} onClick={onGo}>{Icons.heart}</HeaderIcon>
+  return <HeaderIcon label="Favorites" className="hdr-watch" active={active} onClick={onGo}>{Icons.heart}</HeaderIcon>
 }
 
 export function MessagesIcon({ count, active, onGo }) {
