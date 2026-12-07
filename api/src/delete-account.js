@@ -102,6 +102,7 @@ export const deleteAccount = async (env, now, userId) => {
     st("DELETE FROM help_feedback WHERE user_id = ?", userId),
     st("DELETE FROM addresses WHERE user_id = ?", userId),
     st("DELETE FROM shipping_presets WHERE user_id = ?", userId),
+    st("DELETE FROM push_tokens WHERE user_id = ?", userId),
     st("DELETE FROM auth_tokens WHERE user_id = ?", userId),
     st("DELETE FROM sessions WHERE user_id = ?", userId),
     // The account itself: the row stays so records keep pointing at "Deleted member".

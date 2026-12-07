@@ -38,6 +38,7 @@ CREATE TABLE blocks (blocker_id TEXT, blocked_id TEXT, created_at INTEGER);
 CREATE TABLE conversation_state (user_id TEXT, other_id TEXT);
 CREATE TABLE notifications (id TEXT PRIMARY KEY, user_id TEXT);
 CREATE TABLE notification_prefs (user_id TEXT);
+CREATE TABLE push_tokens (id TEXT PRIMARY KEY, user_id TEXT, token TEXT);
 CREATE TABLE email_prefs (user_id TEXT);
 CREATE TABLE email_outbox (id TEXT PRIMARY KEY, user_id TEXT);
 CREATE TABLE email_log (id TEXT PRIMARY KEY, user_id TEXT);
