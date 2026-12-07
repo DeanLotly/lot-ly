@@ -157,7 +157,12 @@ export function escapeHtml(s) {
 
 export function compactText(s, max = 240) {
   const out = String(s || "").replace(/\s+/g, " ").trim();
-  return max ? out.slice(0, max) : out;
+  if (!max || out.length <= max) return out;
+  // Cut on a word boundary and end with "…" so search snippets and share cards never stop mid-word.
+  let cut = out.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  if (space > max * 0.6) cut = cut.slice(0, space);
+  return cut.replace(/[\s,;:.·—-]+$/, "") + "…";
 }
 
 /** The price a buyer actually pays: sale price when a shop-wide sale is on, otherwise the list price. */

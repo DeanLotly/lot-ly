@@ -7,6 +7,7 @@ import {
 } from "../shared/seo.js";
 import { helpSitemapPaths, helpStaticMeta } from "../shared/help.js";
 import { appLinksResponse } from "./app-links.js";
+import { srcSetFor, isStoredKey } from "../shared/image-src.js";
 import { guardApi, boundedBody, classify, isProbePath, tooLargeResponse } from "./guard.js";
 
 const API = "https://lot-ly-api.dean-holdings-fcc.workers.dev";
@@ -18,7 +19,9 @@ const IMG_ORIGIN = "https://img.lot-ly.com"; // uploaded photos: R2 public domai
 const apiFetch = (env, pathAndQuery, init = {}) => (env && env.API && typeof env.API.fetch === "function"
   ? env.API.fetch(new Request(PROD + pathAndQuery, init))
   : fetch(API + pathAndQuery, init));
-const DEFAULT_IMAGE = `${IMG_ORIGIN}/b176bb2f-ad69-424f-a532-d1ea04abea8c.jpg`;
+// Branded 1200x630 share card (Hearth Market awning and tagline). Used for every page that has no listing photo.
+const DEFAULT_IMAGE = `${PROD}/og-hearth.jpg`;
+const DEFAULT_IMAGE_SIZE = { width: 1200, height: 630 };
 const DEFAULT_DESC = "Buy and sell secondhand clothes, home goods, electronics and more on Lot-ly.";
 
 const esc = escapeHtml;
@@ -36,17 +39,37 @@ const firstImage = (keys, width = 1200) => {
 
 const HERO_WIDTH = 800;
 
-const injectLotBoot = (html, payload, heroUrl) => {
+// The early item photo (mobile only) uses the same pre-made AVIF/WebP sizes as the app, and only on phones.
+// Desktop hides it, so its <img> is a tiny inline placeholder there and nothing large is downloaded twice.
+const BOOT_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+const bootHero = (lot, heroUrl) => {
+  const key = String((lot && lot.image_keys) || "").split(",").map((x) => x.trim()).filter(Boolean)[0] || "";
+  const natW = Number(lot && lot.image_width) || 0;
+  const natH = Number(lot && lot.image_height) || 0;
+  const avif = isStoredKey(key) ? srcSetFor(IMG_ORIGIN, key, "avif", natW) : "";
+  const webp = isStoredKey(key) ? srcSetFor(IMG_ORIGIN, key, "webp", natW) : "";
+  const mobile = "(max-width:899px)";
+  const preload = avif
+    ? `<link rel="preload" as="image" type="image/avif" imagesrcset="${esc(avif)}" imagesizes="100vw" media="${mobile}" fetchpriority="high" />\n`
+    : (heroUrl ? `<link rel="preload" as="image" href="${esc(heroUrl)}" media="${mobile}" fetchpriority="high" />\n` : "");
+  const dims = natW > 0 && natH > 0 ? ` width="${natW}" height="${natH}"` : ` width="800" height="800"`;
+  const img = `<img src="${avif || webp ? BOOT_BLANK : esc(heroUrl)}" alt=""${dims} fetchpriority="high" decoding="async" />`;
+  const markup = avif || webp
+    ? `<picture>${avif ? `<source media="${mobile}" type="image/avif" srcset="${esc(avif)}" sizes="100vw" />` : ""}${webp ? `<source media="${mobile}" type="image/webp" srcset="${esc(webp)}" sizes="100vw" />` : ""}<source media="${mobile}" srcset="${esc(heroUrl)}" />${img}</picture>`
+    : img;
+  return { preload, markup };
+};
+
+const injectLotBoot = (html, payload, heroUrl, heroParts) => {
   if (!html || !payload) return html;
   const json = JSON.stringify(payload).replace(/</g, "\\u003c");
   const title = esc((payload.lot && payload.lot.title) || "");
-  const preload = heroUrl
-    ? `<link rel="preload" as="image" href="${esc(heroUrl)}" fetchpriority="high" />\n`
-    : "";
+  const parts = heroParts || { preload: heroUrl ? `<link rel="preload" as="image" href="${esc(heroUrl)}" fetchpriority="high" />\n` : "", markup: "" };
+  const preload = parts.preload;
   if (preload) html = html.replace("</head>", `${preload}</head>`);
   const boot = `<script type="application/json" id="lot-boot">${json}</script>\n` + (heroUrl ? `<script src="/item-boot.js" defer></script>\n` : "");
   const shell = heroUrl
-    ? `<style id="item-boot-photo-css">@media (max-width:899px){html.item-boot-open,body.item-boot-open{overflow:hidden}body.item-boot-open #main-content,body.item-boot-open .site-footer{visibility:hidden}#item-boot-photo{position:fixed;top:0;left:0;right:0;height:320px;z-index:301;overflow:hidden;background:#f5f5f5;pointer-events:none}#item-boot-photo img{width:100%;height:100%;object-fit:cover;display:block}#item-boot-rest{position:fixed;top:320px;left:0;right:0;bottom:0;z-index:300;background:#fff;pointer-events:none}}@media (min-width:900px){#item-boot-photo,#item-boot-rest{display:none!important}}</style>\n<div id="item-boot-photo" aria-hidden="true"><img src="${esc(heroUrl)}" alt="" width="800" height="800" fetchpriority="high" decoding="async" /></div>\n<div id="item-boot-rest" aria-hidden="true"></div>\n`
+    ? `<style id="item-boot-photo-css">@media (max-width:899px){html.item-boot-open,body.item-boot-open{overflow:hidden}body.item-boot-open #main-content,body.item-boot-open .site-footer{visibility:hidden}#item-boot-photo{position:fixed;top:0;left:0;right:0;height:320px;z-index:301;overflow:hidden;background:#f5f5f5;pointer-events:none}#item-boot-photo picture{display:block;width:100%;height:100%}#item-boot-photo img{width:100%;height:100%;object-fit:cover;display:block}#item-boot-rest{position:fixed;top:320px;left:0;right:0;bottom:0;z-index:300;background:#fff;pointer-events:none}}@media (min-width:900px){#item-boot-photo,#item-boot-rest{display:none!important}}</style>\n<div id="item-boot-photo" aria-hidden="true">${parts.markup || `<img src="${esc(heroUrl)}" alt="" width="800" height="800" fetchpriority="high" decoding="async" />`}</div>\n<div id="item-boot-rest" aria-hidden="true"></div>\n`
     : "";
   if (shell) {
     html = html.replace("<body>", '<body class="item-boot-open">');
@@ -88,6 +111,37 @@ const withSecurity = (res, extra) => {
 
 const ldScript = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, "\\u003c")}</script>`;
 
+const imageSizeTags = (image, w, h) => {
+  const size = image === DEFAULT_IMAGE ? DEFAULT_IMAGE_SIZE : (Number(w) > 0 && Number(h) > 0 ? { width: Number(w), height: Number(h) } : null);
+  if (!size) return [];
+  return [
+    `<meta property="og:image:width" content="${size.width}" />`,
+    `<meta property="og:image:height" content="${size.height}" />`,
+  ];
+};
+
+const siteJsonLd = (origin) => [
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "Lot-ly",
+    url: origin + "/",
+    description: "Your neighborhood market, online. Buy and sell secondhand clothes, home goods, electronics and more on Lot-ly.",
+    potentialAction: {
+      "@type": "SearchAction",
+      target: { "@type": "EntryPoint", urlTemplate: origin + "/search?q={search_term_string}" },
+      "query-input": "required name=search_term_string",
+    },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "Lot-ly",
+    url: origin + "/",
+    logo: origin + "/icon-512.png",
+  },
+];
+
 const injectMeta = (html, tags) => {
   const title = esc(tags.title);
   html = html.replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`);
@@ -104,6 +158,8 @@ const injectMeta = (html, tags) => {
     `<meta property="og:description" content="${esc(tags.description)}" />`,
     `<meta property="og:url" content="${esc(tags.url)}" />`,
     `<meta property="og:image" content="${esc(tags.image || DEFAULT_IMAGE)}" />`,
+    ...imageSizeTags(tags.image || DEFAULT_IMAGE, tags.imageWidth, tags.imageHeight),
+    tags.imageAlt ? `<meta property="og:image:alt" content="${esc(tags.imageAlt)}" />` : "",
     tags.priceAmount != null ? `<meta property="og:price" content="${esc(tags.price)}" />` : "",
     tags.priceAmount != null ? `<meta property="og:price:amount" content="${esc(tags.priceAmount)}" />` : "",
     tags.priceAmount != null ? `<meta property="og:price:currency" content="USD" />` : "",
@@ -113,6 +169,7 @@ const injectMeta = (html, tags) => {
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description" content="${esc(tags.description)}" />`,
     `<meta name="twitter:image" content="${esc(tags.image || DEFAULT_IMAGE)}" />`,
+    tags.imageAlt ? `<meta name="twitter:image:alt" content="${esc(tags.imageAlt)}" />` : "",
     tags.productCondition ? `<meta property="product:condition" content="${esc(tags.productCondition)}" />` : "",
     tags.condition ? `<meta name="twitter:label1" content="Condition" />` : "",
     tags.condition ? `<meta name="twitter:data1" content="${esc(tags.condition)}" />` : "",
@@ -217,6 +274,19 @@ const handle = async (request, env, ctx) => {
   const appLinks = appLinksResponse(url.pathname, request.method, env);
   if (appLinks) return withSecurity(appLinks);
 
+  // www.lot-ly.com serves the same pages as lot-ly.com. Send page visits to the main address so search engines
+  // and shared links all point at one site. /api/* is left alone so a POST from www is never turned into a GET.
+  if (url.hostname === "www.lot-ly.com" && (request.method === "GET" || request.method === "HEAD")
+      && !(url.pathname === "/api" || url.pathname.startsWith("/api/"))) {
+    return withSecurity(new Response(null, { status: 301, headers: { Location: PROD + url.pathname + url.search, "cache-control": "public, max-age=3600", "X-Lotly-Cache": "www-redirect" } }));
+  }
+
+  // Browsers and Google ask for /favicon.ico even when the page links an SVG icon.
+  if (url.pathname === "/favicon.ico" && (request.method === "GET" || request.method === "HEAD")) {
+    const icon = await env.ASSETS.fetch(new Request("https://assets.internal/favicon-32.png", { method: "GET" }));
+    if (icon.ok) return withSecurity(new Response(icon.body, { status: 200, headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } }));
+  }
+
   // Scanner probes (/.env, /wp-login.php, *.php ...) get a tiny 404: no asset lookup, no API, no database.
   if (isProbePath(path)) return withSecurity(new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } }));
 
@@ -293,6 +363,9 @@ const handle = async (request, env, ctx) => {
           const tags = shareItemTags(lot, { url: shareUrl, image, removed: data.removed, qaHidden: data.qa_hidden });
           html = injectMeta(html, {
             ...tags,
+            imageWidth: lot.image_width,
+            imageHeight: lot.image_height,
+            imageAlt: lot.title ? String(lot.title) : undefined,
             jsonLd: tags.hidden ? undefined : [productJsonLd(lot, { url: shareUrl, image }), itemBreadcrumbs(lot, self)],
           });
           const hero = firstImage(lot.image_keys, HERO_WIDTH);
@@ -301,7 +374,7 @@ const handle = async (request, env, ctx) => {
             similar: data.similar || [],
             more_from_seller: data.more_from_seller || [],
             bid_history: Array.isArray(data.bid_history) ? data.bid_history.slice(0, 20) : [],
-          }, hero);
+          }, hero, bootHero(lot, hero));
         } else {
           status = 404;
           const shareUrl = `${self}/item/${encodeURIComponent(param)}`;
@@ -383,8 +456,9 @@ const handle = async (request, env, ctx) => {
       const q = (url.searchParams.get("q") || "").trim();
       const title = q ? `“${q}” · Search | Lot-ly` : "Search | Lot-ly";
       const description = q ? `Search results for “${q}” on Lot-ly, a secondhand marketplace.` : "Search secondhand listings on Lot-ly.";
-      const shareUrl = `${self}/search${url.search || ""}`;
-      html = injectMeta(html, { title, description, url: shareUrl, image: DEFAULT_IMAGE });
+      // Search result pages are endless combinations of words and filters: keep them out of the index.
+      const shareUrl = `${self}/search`;
+      html = injectMeta(html, { title, description, url: shareUrl, image: DEFAULT_IMAGE, robots: "noindex, follow" });
       return withSecurity(new Response(html, { headers: htmlHeaders() }));
     }
 
@@ -424,8 +498,16 @@ const handle = async (request, env, ctx) => {
     if (page) {
       let html = await htmlIndex(env, url);
       const shareUrl = self + (path === "/" ? "/" : path);
-      const robots = path.startsWith("/account") || path === "/watchlist" ? "noindex, nofollow" : undefined;
-      html = injectMeta(html, { title: page.title, description: page.description, url: shareUrl, image: DEFAULT_IMAGE, robots });
+      const robots = path.startsWith("/account") || path === "/watchlist" || path === "/following" ? "noindex, nofollow" : undefined;
+      html = injectMeta(html, {
+        title: page.title,
+        description: page.description,
+        url: shareUrl,
+        image: DEFAULT_IMAGE,
+        imageAlt: page.title,
+        robots,
+        jsonLd: path === "/" ? siteJsonLd(self) : undefined,
+      });
       return withSecurity(new Response(html, { headers: htmlHeaders(path.startsWith("/account") ? { "cache-control": "private, no-store" } : {}) }));
     }
   }
