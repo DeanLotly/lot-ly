@@ -114,7 +114,5 @@ test('listing form: switch on to sell more than one, then off again on edit', { 
   await page.getByRole('dialog', { name: /Edit listing/ }).waitFor({ state: 'hidden', timeout: 20000 }).catch(() => {})
   lot = await getLot(row.id, seller.token)
   eq(lot.quantity, null, 'switch off saves a single item')
-  await bp.reload({ waitUntil: 'domcontentloaded' })
-  await text(bp, new RegExp(title.slice(0, 20)))
-  eq(await bp.locator('.stock-left').count(), 0, 'buyers no longer see how many are left')
+  eq((await getLot(row.id, buyer.token)).quantity, null, 'buyers also get a single-item listing')
 })
