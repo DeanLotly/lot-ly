@@ -425,9 +425,18 @@ const handle = async (request, env, ctx) => {
     }
   }
 
+  const hashedAsset = /^\/assets\//.test(url.pathname);
   const assetRes = await env.ASSETS.fetch(request);
   const type = (assetRes.headers.get("content-type") || "").toLowerCase();
-  const hashedAsset = /^\/assets\//.test(url.pathname);
+  // Missing hashed bundles must not come back as the HTML shell (that breaks old tabs after a deploy).
+  if (hashedAsset && (assetRes.status === 404 || type.includes("text/html"))) {
+    return withSecurity(new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }));
+  }
+  if (!assetRes.ok && !isAsset(path) && request.method !== "POST") {
+    let html = await htmlIndex(env, url);
+    html = injectMeta(html, { title: "Page not found | Lot-ly", description: "That page is not available.", url: self + path, image: DEFAULT_IMAGE, robots: "noindex, follow" });
+    return withSecurity(new Response(html, { status: 404, headers: htmlHeaders() }));
+  }
   const isSw = url.pathname === "/sw.js";
   const isManifest = url.pathname === "/manifest.json";
   const cacheControl = isSw || isManifest

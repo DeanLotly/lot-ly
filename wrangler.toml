@@ -5,7 +5,8 @@ compatibility_date = "2024-12-01"
 [assets]
 directory = "./frontend/dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
+# Do not serve index.html for missing files. Hashed /assets/* URLs must 404 after a deploy, or an old tab
+# will try to run HTML as a module script. The Worker still serves the HTML shell for pages.
 html_handling = "none"
 # Static files (hashed bundles, icons, the service worker) are served by the asset layer, which is free and does not
 # count as a Worker request. The Worker runs for pages (SEO tags), /api/* and everything unknown. Headers for the

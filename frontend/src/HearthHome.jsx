@@ -17,7 +17,7 @@ export function usePastTiles(active) {
     const el = ref.current
     if (!el) return
     const io = new IntersectionObserver(([entry]) => {
-      setPast(entry.boundingClientRect.top < 0 && !entry.isIntersecting)
+      setPast(entry.boundingClientRect.bottom <= 0 && !entry.isIntersecting)
     }, { threshold: 0 })
     io.observe(el)
     return () => io.disconnect()
