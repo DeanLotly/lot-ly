@@ -6,6 +6,7 @@ import {
   parseSitemapRequest, buildUrlsetXml, buildSitemapIndexXml, sitemapIndexLocs,
 } from "../shared/seo.js";
 import { helpSitemapPaths, helpStaticMeta } from "../shared/help.js";
+import { appLinksResponse } from "./app-links.js";
 import { guardApi, boundedBody, classify, isProbePath, tooLargeResponse } from "./guard.js";
 
 const API = "https://lot-ly-api.dean-holdings-fcc.workers.dev";
@@ -211,6 +212,10 @@ const handle = async (request, env, ctx) => {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const origin = originOf(url);
   const self = origin;
+
+  // Universal Links / App Links: the store apps ask for these two files before they will open lot-ly.com links.
+  const appLinks = appLinksResponse(url.pathname, request.method, env);
+  if (appLinks) return withSecurity(appLinks);
 
   // Scanner probes (/.env, /wp-login.php, *.php ...) get a tiny 404: no asset lookup, no API, no database.
   if (isProbePath(path)) return withSecurity(new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } }));
