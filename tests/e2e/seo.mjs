@@ -105,7 +105,10 @@ try {
   ok('privacy title is Privacy', /Privacy — Lot-ly/.test(privacy.title))
   ok('privacy is not a draft', !/draft/i.test(privacy.title) && !/DRAFT/.test(privacyBody) && !/drafts for review/i.test(privacyBody))
   ok('privacy says we do not sell personal data', /do not sell your personal data/i.test(privacyBody))
-  ok('privacy names disputes contact', /disputes@lot-ly\.com/.test(privacyBody))
+  ok('privacy has no contact email', !/disputes@lot-ly\.com/.test(privacyBody) && !/mailto:/i.test(privacyBody))
+  ok('privacy points to in-app support', /Account → Support/.test(privacyBody) && /Help Center/.test(privacyBody))
+  ok('terms has no contact email', !/disputes@lot-ly\.com/.test(termsBody) && !/mailto:/i.test(termsBody))
+  ok('terms points to in-app support', /Account → Support/.test(termsBody) && /Help Center/.test(termsBody))
 
   ok('sitemap cache allows a one-hour edge TTL', /s-maxage=3600/.test(sm.headers.get('cache-control') || ''))
   ok('sitemap is a modest size', sm.body.length > 500 && sm.body.length < 5_000_000, String(sm.body.length))

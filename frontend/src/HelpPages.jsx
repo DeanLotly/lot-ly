@@ -233,7 +233,7 @@ function Terms({ go }) {
       <p style={p}>You can block a member and report a listing, message, or user. Reports go to Lot-ly staff. A blocked member cannot buy from you, bid, make offers, or message you.</p>
 
       <h2 style={h2}>8. Ending or suspending an account</h2>
-      <p style={p}>You can stop using Lot-ly at any time. There is not yet a button to delete your account yourself. To close your account or ask us to delete your data, write to <a href="mailto:disputes@lot-ly.com" style={linkStyle}>disputes@lot-ly.com</a> or message us in support chat from the Help Center or <A href="/account/support">Account → Support</A>.</p>
+      <p style={p}>You can stop using Lot-ly at any time. There is not yet a button to delete your account yourself. To close your account or ask us to delete your data, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>.</p>
       <p style={p}>We may suspend or close an account, or remove listings, if we believe these terms have been broken, if we have to by law, or to protect members or the site. A suspended account cannot list, buy, bid, offer, or message.</p>
 
       <h2 style={h2}>9. Disclaimers and limits</h2>
@@ -241,14 +241,14 @@ function Terms({ go }) {
       <p style={p}>To the extent the law allows, Lot-ly is not responsible for items, listings, or disagreements between members, or for delays or outages. If we are liable to you, that liability is limited to the Buyer Protection fees you paid us in the 12 months before the claim, or $100, whichever is more. This does not limit responsibility that the law does not allow us to limit, such as for fraud or for injury we cause.</p>
 
       <h2 style={h2}>10. Disputes with Lot-ly</h2>
-      <p style={p}>If you have a problem with Lot-ly itself, contact us first at <a href="mailto:disputes@lot-ly.com" style={linkStyle}>disputes@lot-ly.com</a> or in support chat, and we will try to resolve it with you informally. If we cannot, you may bring a claim in small claims court or in the state or federal courts in Oklahoma. Oklahoma law governs these terms. These terms do not require arbitration, and they do not ask you to give up a class action.</p>
+      <p style={p}>If you have a problem with Lot-ly itself, message us first through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>, and we will try to resolve it with you informally. If we cannot, you may bring a claim in small claims court or in the state or federal courts in Oklahoma. Oklahoma law governs these terms. These terms do not require arbitration, and they do not ask you to give up a class action.</p>
       <p style={p}>Claims and returns between a buyer and a seller follow the Buyer Protection and return process above, not this section.</p>
 
       <h2 style={h2}>11. Changes</h2>
       <p style={p}>We may update these terms. When we do, we will change the date at the top of this page. If a change is significant, we may also email the address on your account. If you keep using Lot-ly after the updated terms are posted, you agree to them. If you do not agree, stop using the site and contact us to close your account.</p>
 
       <h2 style={h2}>12. How to reach us</h2>
-      <p style={p}>For questions about these terms, privacy, or a dispute with Lot-ly, write to <a href="mailto:disputes@lot-ly.com" style={linkStyle}>disputes@lot-ly.com</a> or message us in support chat from the Help Center or <A href="/account/support">Account → Support</A>.</p>
+      <p style={p}>For questions about these terms, privacy, or a dispute with Lot-ly, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>. You need to be signed in. Replies appear under Account → Support.</p>
       <p style={muted}><A href="/privacy">Privacy</A> · <A href="/help">Help Center</A></p>
     </article>
   )
@@ -302,17 +302,17 @@ function Privacy({ go }) {
 
       <h2 style={h2}>Your choices</h2>
       <p style={p}>While you are signed in, you can update your profile, addresses, password, email, and notification settings, delete a saved address, clear recently viewed items and recent searches, and edit or remove your listings.</p>
-      <p style={p}>To ask for a copy of your data, a correction, or deletion of your account, write to <a href="mailto:disputes@lot-ly.com" style={linkStyle}>disputes@lot-ly.com</a> or message us in support chat from the Help Center or <A href="/account/support">Account → Support</A>. Lot-ly does not yet have a self-serve account deletion button. We will handle these requests, though we may keep records we still need for orders, claims, security, or the law.</p>
+      <p style={p}>To ask for a copy of your data, a correction, or deletion of your account, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>. Lot-ly does not yet have a self-serve account deletion button. We will handle these requests, though we may keep records we still need for orders, claims, security, or the law.</p>
       <p style={p}>You can unsubscribe from notification emails with the link in those emails, or in Account → Email. Password-reset and account emails still send when you request them.</p>
 
       <h2 style={h2}>People under 18</h2>
-      <p style={p}>Lot-ly is for adults only. We do not knowingly collect personal information from anyone under 18. If you think a minor has an account, contact us and we will delete it.</p>
+      <p style={p}>Lot-ly is for adults only. We do not knowingly collect personal information from anyone under 18. If you think a minor has an account, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A> and we will delete it.</p>
 
       <h2 style={h2}>Changes</h2>
       <p style={p}>We may update this policy. When we do, we will change the date at the top of this page. If a change is significant, we may also email the address on your account.</p>
 
       <h2 style={h2}>How to reach us</h2>
-      <p style={p}>For privacy questions, write to <a href="mailto:disputes@lot-ly.com" style={linkStyle}>disputes@lot-ly.com</a> or message us in support chat from the Help Center or <A href="/account/support">Account → Support</A>.</p>
+      <p style={p}>For privacy questions, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>. You need to be signed in. Replies appear under Account → Support.</p>
       <p style={muted}><A href="/terms">Terms of use</A> · <A href="/help">Help Center</A></p>
     </article>
   )
