@@ -1,0 +1,76 @@
+# Sample Codemagic workflows for Lot-ly (copy to the repo root as codemagic.yaml). Written from Codemagic's Capacitor
+# and signing docs and NOT yet run on a live account: expect a round or two of fixes on the first build.
+# See docs/MOBILE.md for the one-time setup (App Store Connect key named lotly_asc, Android keystore named lotly_upload).
+workflows:
+  ios-release:
+    name: iOS release (App Store / TestFlight)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: lotly_asc
+    environment:
+      node: 22
+      xcode: latest            # must be Xcode 26 or later
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.lotly.app
+      vars:
+        APP_STORE_APPLE_ID: 0000000000   # the app's numeric Apple ID, from App Store Connect
+    scripts:
+      - name: Build the web app
+        script: cd frontend && npm ci && npm run build
+      - name: Create the native iOS project
+        script: |
+          cd mobile && npm ci
+          pip3 install pillow
+          node scripts/setup-native.mjs
+      - name: Add the privacy manifest to the Xcode target
+        script: |
+          gem install xcodeproj
+          ruby -e 'require "xcodeproj"; p = Xcodeproj::Project.open("mobile/ios/App/App.xcodeproj"); t = p.targets.first; g = p.main_group.find_subpath("App", true); r = g.new_file("PrivacyInfo.xcprivacy"); t.add_resources([r]); p.save'
+      - name: Set up signing
+        script: xcode-project use-profiles
+      - name: Build number
+        script: cd mobile/ios/App && agvtool new-version -all $PROJECT_BUILD_NUMBER
+      - name: Build the IPA
+        script: xcode-project build-ipa --project "mobile/ios/App/App.xcodeproj" --scheme App
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+  android-release:
+    name: Android release (Google Play)
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      node: 22
+      java: 21
+      android_signing:
+        - lotly_upload
+      groups:
+        - google_play            # GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+    scripts:
+      - name: Build the web app
+        script: cd frontend && npm ci && npm run build
+      - name: Create the native Android project
+        script: |
+          cd mobile && npm ci
+          pip3 install pillow
+          node scripts/setup-native.mjs
+      - name: Build the app bundle
+        script: |
+          cd mobile/android
+          chmod +x gradlew
+          ./gradlew bundleRelease \
+            -Pandroid.injected.signing.store.file=$CM_KEYSTORE_PATH \
+            -Pandroid.injected.signing.store.password=$CM_KEYSTORE_PASSWORD \
+            -Pandroid.injected.signing.key.alias=$CM_KEY_ALIAS \
+            -Pandroid.injected.signing.key.password=$CM_KEY_PASSWORD
+    artifacts:
+      - mobile/android/app/build/outputs/bundle/release/*.aab
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
