@@ -77,12 +77,15 @@ export const listQuestions = async (env, { lotId, viewerId = null, isAdmin = fal
   const binds = [lotId];
   let vis = visibleSql(viewerId, isAdmin);
   if (!isAdmin && viewerId) binds.push(viewerId, viewerId);
+  // Questions from members the viewer has blocked stay hidden from them (App Store: blocking must hide that person's content).
+  const blockSql = viewerId ? " AND q.asker_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)" : "";
+  if (viewerId) binds.push(viewerId);
   const { results } = await env.DB.prepare(
     `SELECT q.id, q.lot_id, q.asker_id, q.seller_id, q.question, q.answer, q.answered_at, q.hidden_at, q.created_at,
             u.name AS asker_name
      FROM listing_questions q
      LEFT JOIN users u ON u.id = q.asker_id
-     WHERE q.lot_id = ? AND q.deleted_at IS NULL AND ${vis}
+     WHERE q.lot_id = ? AND q.deleted_at IS NULL AND ${vis}${blockSql}
      ORDER BY q.created_at ASC, q.id ASC
      LIMIT 100`
   ).bind(...binds).all();
@@ -153,6 +156,9 @@ export const askQuestion = async (env, { userId, lotId, body = {}, now, verified
   if (!lot) return { error: "Listing not found", status: 404 };
   if (lot.seller_id === userId) return { error: "You can't ask a question on your own listing", status: 400 };
   if (lotClosed(lot)) return { error: "Questions are closed on sold listings", status: 409, code: "closed" };
+  // A member who is blocked (or who blocked the seller) can't ask. The wording doesn't say who blocked whom.
+  const blk = await env.DB.prepare("SELECT 1 AS ok FROM blocks WHERE (blocker_id = ?1 AND blocked_id = ?2) OR (blocker_id = ?2 AND blocked_id = ?1) LIMIT 1").bind(userId, lot.seller_id).first();
+  if (blk) return { error: "You can't ask a question on this listing.", status: 403, code: "unavailable" };
   const limited = await caps(env, { userId, lotId, now });
   if (limited.error) return limited;
   const id = crypto.randomUUID();
