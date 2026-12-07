@@ -109,7 +109,8 @@ test('listing form: switch on to sell more than one, then off again on edit', { 
   eq(await editor.getByRole('switch', { name: /I have more than one of these/ }).isChecked(), true)
   eq(await editor.getByLabel('How many are you selling?').inputValue(), '4')
   await editor.getByRole('switch', { name: /I have more than one of these/ }).uncheck()
-  eq(await editor.locator('input[name=quantity]').count(), 0, 'quantity hides when the switch is off')
+  // The field unmounts on the next render; a tight count() can still see the old input.
+  await editor.locator('input[name=quantity]').waitFor({ state: 'detached', timeout: 8000 })
   await page.getByRole('button', { name: /^(Save changes|Update listing|Save)$/ }).first().click()
   await page.getByRole('dialog', { name: /Edit listing/ }).waitFor({ state: 'hidden', timeout: 20000 }).catch(() => {})
   lot = await getLot(row.id, seller.token)

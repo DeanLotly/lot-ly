@@ -125,19 +125,27 @@ test('category chip shows one sort row and does not jump', { quick: true, quickM
   if (home.forYouBtn) ok(home.newestBtn, 'home can show For you / Newest')
 
   // Sticky chips appear once the category tiles have left the top of the viewport.
-  // A fixed 900px scroll is about the height of the desktop window (1280×900), so the
-  // sentinel can sit on the edge and the chips never render. Scroll it past the top.
+  // One scroll can undershoot on desktop if the home rails are still settling, and
+  // Sports can sit off-screen in the chip row. Scroll until the sentinel is past the
+  // top, wait for any chip, then bring Sports into view.
   await page.locator('.tiles-sentinel').waitFor({ timeout: 15000 })
-  await page.evaluate(() => {
-    const s = document.querySelector('.tiles-sentinel')
-    const y = s ? Math.ceil(window.scrollY + s.getBoundingClientRect().bottom + 24) : (window.scrollY + window.innerHeight)
-    window.scrollTo(0, y)
-  })
-  await page.waitForTimeout(200)
+  for (let i = 0; i < 8; i++) {
+    const past = await page.evaluate(() => {
+      const s = document.querySelector('.tiles-sentinel')
+      if (!s) return false
+      const bottom = s.getBoundingClientRect().bottom
+      if (bottom <= 0) return true
+      window.scrollTo(0, Math.ceil(window.scrollY + bottom + 48))
+      return false
+    })
+    if (past) break
+    await page.waitForTimeout(150)
+  }
+  await page.locator('.cat-chip').first().waitFor({ timeout: 15000 })
   await resetMetrics(page)
   const chip = page.locator('.cat-chip', { hasText: /^Sports$/ }).first()
-  await chip.waitFor({ timeout: 15000 })
   await chip.scrollIntoViewIfNeeded()
+  await chip.waitFor({ state: 'visible', timeout: 10000 })
   await chip.click()
   await page.waitForURL(/\/c\/sports/, { timeout: 15000 })
   await waitBody(page, /Matching items/)
