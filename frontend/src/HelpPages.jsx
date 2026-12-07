@@ -238,7 +238,7 @@ function Terms({ go }) {
       <p style={p}>You can block a member and report a listing, message, or user. Reports go to Lot-ly staff. A blocked member cannot buy from you, bid, make offers, or message you.</p>
 
       <h2 style={h2}>8. Ending or suspending an account</h2>
-      <p style={p}>You can stop using Lot-ly at any time. There is not yet a button to delete your account yourself. To close your account or ask us to delete your data, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>.</p>
+      <p style={p}>You can stop using Lot-ly at any time. To delete your account, go to Account → Settings → Security and choose “Delete my account.” You will need your password. You can’t delete while you have an open order, claim, return, or payout, or an auction with bids. Finish those first and then try again.</p>
       <p style={p}>We may suspend or close an account, or remove listings, if we believe these terms have been broken, if we have to by law, or to protect members or the site. A suspended account cannot list, buy, bid, offer, or message.</p>
 
       <h2 style={h2}>9. Disclaimers and limits</h2>
@@ -307,7 +307,8 @@ function Privacy({ go }) {
 
       <h2 style={h2}>Your choices</h2>
       <p style={p}>While you are signed in, you can update your profile, addresses, password, email, and notification settings, delete a saved address, clear recently viewed items and recent searches, and edit or remove your listings.</p>
-      <p style={p}>To ask for a copy of your data, a correction, or deletion of your account, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>. Lot-ly does not yet have a self-serve account deletion button. We will handle these requests, though we may keep records we still need for orders, claims, security, or the law.</p>
+      <p style={p}>To ask for a copy of your data or a correction, message us through <A href="/help">support in the Help Center</A> or <A href="/account/support">Account → Support</A>.</p>
+      <p style={p}><strong>Delete your account yourself:</strong> go to Account → Settings → Security and choose “Delete my account.” Type your password and the word DELETE. This removes your name, email, username, photo, bio, and saved addresses, ends your active listings, deletes your drafts, favorites, follows, saved searches, notifications, and preferences, and signs you out everywhere. We keep the records of past orders, claims, returns, payments, reviews, and messages with other members, because they involve other people and we may need them for security, disputes, or the law. Those show you as “Deleted member.” You can’t delete while you have an open order, claim, return, payout, or an auction with bids; the screen tells you what to finish first.</p>
       <p style={p}>You can unsubscribe from notification emails with the link in those emails, or in Account → Email. Password-reset and account emails still send when you request them.</p>
 
       <h2 style={h2}>People under 18</h2>

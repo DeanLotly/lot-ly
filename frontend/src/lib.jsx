@@ -1273,7 +1273,13 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
   }
   const block = async () => {
     if (!user) { onNeedAuth && onNeedAuth(); return }
-    if (!window.confirm('Block this member? You will stop seeing each other\u2019s listings, and they won\u2019t be able to buy, bid, make offers or message you.')) return
+    if (seller.blocked) {
+      setBusy(true)
+      try { await apiFetch('/api/blocks/' + encodeURIComponent(seller.id), { method: 'DELETE', headers: authHeaders() }); await load() } catch { /* ignore */ }
+      setBusy(false)
+      return
+    }
+    if (!window.confirm('Block this member? You will stop seeing each other\u2019s listings and messages, and they won\u2019t be able to buy, bid, make offers or message you.')) return
     setBusy(true)
     try {
       await apiFetch('/api/blocks', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ user_id: seller.id }) })
@@ -1384,7 +1390,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
               <summary className="shop-btn" aria-label="More actions for this shop">More</summary>
               <div className="shop-more-menu">
                 <ShareButton title={name + ' on Lot-ly'} text={'Shop ' + name + ' on Lot-ly'} url={(typeof location !== 'undefined' ? location.origin : 'https://lot-ly.com') + shopPath(seller)} style={{ border: 'none', background: 'none', textAlign: 'left', padding: '0 12px', fontSize: 14, borderRadius: 8 }} />
-                {!mine ? <button type="button" disabled={busy} onClick={block}>{seller.blocked ? 'Blocked' : 'Block'}</button> : null}
+                {!mine ? <button type="button" disabled={busy} onClick={block}>{seller.blocked ? 'Unblock' : 'Block'}</button> : null}
                 {!mine ? <button type="button" onClick={report}>Report</button> : null}
               </div>
             </details>

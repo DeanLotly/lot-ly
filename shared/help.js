@@ -457,7 +457,21 @@ export const HELP_ARTICLES = [
       p("Create an account with your email and a password, then verify your email when prompted. In Account you can update your profile, addresses, password, and email, and choose which notifications you want (in-app, and email for the types you enable)."),
       p("Wallet, orders, returns, claims, bids, offers, messages, favorites, shops you follow, recently viewed items, saved searches, and Preferences all live under Account."),
       p("When you are signed in, Home has a For you feed beside Newest. For you ranks active listings from things you have liked, viewed, saved, followed, and the interests you pick in Preferences (or during a short, skippable setup after you join). Tune your feed from the Home page whenever you want."),
-      p("If you need help from Lot-ly, use Contact support from the Help Center or Account → Support. You must be signed in. Replies appear under Account → Support and as an in-app notification. Support does not send email copies of those replies."),
+      p("You can delete your account yourself under Account → Settings → Security. If you need help from Lot-ly, use Contact support from the Help Center or Account → Support. You must be signed in. Replies appear under Account → Support and as an in-app notification. Support does not send email copies of those replies."),
+    ],
+  },
+  {
+    category: "account-safety",
+    slug: "deleting-your-account",
+    title: "Deleting your account",
+    description: "Delete your account yourself in Account settings. Here is what happens and what you need to finish first.",
+    body: [
+      p("Open Account, then Settings, then Security, and choose \u201cDelete my account.\u201d Enter your password and type the word DELETE to confirm. You can do this any time you are signed in."),
+      h2("What happens"),
+      p("Your name, email, username, photo, bio and saved addresses are removed. Your active listings end and your drafts are deleted. Your favorites, follows, saved searches, notifications and preferences are deleted, and you are signed out on every device."),
+      p("Records that involve other people stay: past orders, claims, returns, payments, reviews and messages with other members. They show you as \u201cDeleted member.\u201d Deleting can\u2019t be undone. You can join again later with the same email, but you start with a fresh account."),
+      h2("What to finish first"),
+      p("You can\u2019t delete while you have an open purchase or sale, an open claim or return, a payout or refund still being sent, money in your Lot-ly balance, or an auction with bids. The screen lists what is in the way and links to it. Message support from Account \u2192 Support if you need money cashed out before you go."),
     ],
   },
   {

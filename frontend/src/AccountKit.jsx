@@ -1998,6 +1998,15 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
   }
 
   const conv = data && data.conversation
+  // Block / Unblock from the thread. Blocking asks first, then reloads so their messages disappear at once.
+  const toggleBlockHere = async () => {
+    setMenuOpen(false)
+    if (!conv) return
+    if (!conv.blocked && !window.confirm('Block ' + (conv.other_name || 'this member') + '? You won\u2019t see their messages, and they won\u2019t be able to message you, make offers, or buy from you.')) return
+    try { await onBlock({ id: conv.other_id, name: conv.other_name, blocked: !!conv.blocked }) } catch { /* the toast shows the error */ }
+    try { await load() } catch { /* keep what we have */ }
+    onChanged && onChanged()
+  }
   const msgs = data ? data.messages : []
   const lastMineIdx = msgs.map(m => m.mine).lastIndexOf(true)
   const lot = conv && conv.lot
@@ -2049,7 +2058,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
           {menuOpen ? (
             <div className="msg-menu-list">
               <button type="button" onClick={() => archive(!conv?.archived)}>{conv && conv.archived ? 'Unarchive' : 'Archive'}</button>
-              {onBlock && conv ? <button type="button" onClick={() => { setMenuOpen(false); onBlock({ id: conv.other_id, name: conv.other_name }) }}>Block</button> : null}
+              {onBlock && conv ? <button type="button" onClick={toggleBlockHere}>{conv.blocked ? 'Unblock' : 'Block'}</button> : null}
               {onReport && conv ? <button type="button" onClick={() => { setMenuOpen(false); onReport({ type: 'user', user: { id: conv.other_id, name: conv.other_name } }) }}>Report user</button> : null}
               {onReport && lot ? <button type="button" onClick={() => { setMenuOpen(false); onReport({ type: 'listing', lot }) }}>Report listing</button> : null}
             </div>
@@ -2130,18 +2139,24 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
       </div>
       {error && <div style={{ color: '#8B3410', fontSize: 12, padding: '6px 12px' }}>{error}</div>}
       {safetyNotice && <div className="msg-safety-warn" role="status">Please keep payment and contact on Lot-ly. The other person will see a reminder to stay protected and pay only through Lot-ly.</div>}
-      {activeLot ? (
+      {conv && conv.blocked ? (
+        <div className="msg-blocked" role="status" style={{ padding: '14px 16px', borderTop: '1px solid #E0CDB6', background: '#FBF6EE', fontSize: 14, lineHeight: 1.5 }}>
+          You blocked {conv.other_name || 'this member'}. You won't see their messages, and they can't message you or make offers on your items.
+          <div style={{ marginTop: 8 }}><button type="button" onClick={toggleBlockHere} style={{ minHeight: 44, padding: '10px 16px', borderRadius: 10, border: '1px solid #ddd', background: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Unblock</button></div>
+        </div>
+      ) : null}
+      {!(conv && conv.blocked) && activeLot ? (
         <div className="msg-quick">
           {!isSeller ? <button type="button" onClick={() => send('Still available?')}>Still available?</button> : null}
           {isSeller ? <button type="button" onClick={() => send('Yes, still available')}>Yes, still available</button> : null}
         </div>
       ) : null}
-      <div className="msg-composer">
+      {!(conv && conv.blocked) ? <div className="msg-composer">
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) attachPhoto(f) }} />
         <button type="button" className="msg-attach" aria-label="Attach a photo" disabled={uploading || sending} onClick={() => fileRef.current && fileRef.current.click()}>📷</button>
         <textarea value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} rows={1} maxLength={2000} placeholder="Write a message..." />
         <button type="button" className="msg-send" onClick={() => send()} disabled={sending || uploading || !text.trim()}>Send</button>
-      </div>
+      </div> : null}
     </div>
   )
 }
