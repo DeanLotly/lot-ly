@@ -16,8 +16,10 @@ const ASKED_KEY = 'lotly-push-asked'
 const TOKEN_KEY = 'lotly-push-token'
 
 /** Called after something the member would want to hear back about (first message sent, first listing published). */
+let engagedBefore = false // true once they have done it, even if the server's config had not arrived yet
 export function markEngaged() {
   if (!IS_NATIVE) return
+  engagedBefore = true
   try { window.dispatchEvent(new Event('lotly:engaged')) } catch { /* ignore */ }
 }
 
@@ -97,6 +99,7 @@ export default function NativeBridge({ user, go, pushOn }) {
       } catch { /* ignore */ }
     }
     window.addEventListener('lotly:engaged', onEngaged)
+    if (engagedBefore) onEngaged()
     return () => window.removeEventListener('lotly:engaged', onEngaged)
   }, [user && user.id, pushOn])
 
