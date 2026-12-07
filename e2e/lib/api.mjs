@@ -23,7 +23,7 @@ let seq = 0
 export async function seedUser(label, opts = {}) {
   const tag = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'user'
   const email = `qa-e2e-${tag}-${++seq}-${RUN}@lot-ly.test`
-  const r = await admin('/api/admin/e2e/seed-user', { method: 'POST', json: { email, password: PASSWORD, name: opts.name || `E2E ${label}`, fresh: !!opts.fresh, balance_cents: opts.balanceCents || 0 } })
+  const r = await admin('/api/admin/e2e/seed-user', { method: 'POST', json: { email, password: PASSWORD, name: opts.name || `E2E ${label}`, fresh: !!opts.fresh, balance_cents: opts.balanceCents || 0, limits_lifted: !!opts.limitsLifted } })
   if (!r.ok) throw new Error(`seed ${email} failed: ${r.status} ${JSON.stringify(r.data).slice(0, 160)}`)
   // Skip the first-login onboarding sheet unless the test is about it.
   if (!opts.fresh) await call('/api/me/feed-prefs', { method: 'PUT', token: r.data.token, json: { skipped: true } })
@@ -91,4 +91,6 @@ export async function buyNow(buyer, lotId) {
   return id
 }
 export const orderOf = (u, id) => call('/api/orders/' + id, { token: u.token }).then((r) => r.data.order)
+/** Move a delivered order's delivery time back (Feature 67) and run the sweeps, which include the auto-confirm. */
+export const ageDelivery = (orderId, seconds) => admin('/api/admin/e2e/age', { method: 'POST', json: { order_id: orderId, delivered_seconds: seconds } })
 export const orderAction = (u, id, action, json) => call(`/api/orders/${id}/${action}`, { method: 'POST', token: u.token, json })

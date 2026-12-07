@@ -34,8 +34,8 @@ test('order details: timeline and one clear next step from paid to delivered, re
   // Delivered: confirm or open a claim, and the review/claim controls live on the same page.
   await orderAction(buyer, oid, 'deliver')
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await text(page, /Delivered\. Is everything right\?/)
-  await page.getByRole('button', { name: /Confirm/ }).first().waitFor({ timeout: 20000 })
+  await text(page, /Did your item arrive OK\?/)
+  await page.getByRole('button', { name: "Everything's OK" }).waitFor({ timeout: 20000 })
   if (sh) await page.screenshot({ path: sh + `/order-details-delivered-${t.project}.png`, fullPage: true })
   // Straight to the link in a fresh page works too, and a stranger gets a polite refusal instead of the order.
   t.allowErrors(/status of 40[34].*\/api\/orders\/[0-9a-f-]+/)
@@ -43,7 +43,8 @@ test('order details: timeline and one clear next step from paid to delivered, re
   const op = await t.page(other)
   await goto(op, t.base, '/account/orders/' + oid)
   await until(() => op.locator('body').innerText(), (b) => !b.includes(title), { what: 'someone else does not see this order' })
-  await page.getByRole('button', { name: /Confirm/ }).first().click()
+  await page.getByRole('button', { name: "Everything's OK" }).click()
+  await page.getByRole('button', { name: "Yes, everything's OK" }).click()
   await text(page, /All done/, 25000)
   eq(await page.locator('.od-timeline li .od-dot').filter({ hasText: '✓' }).count(), 4, 'every step done')
   if (sh) await page.screenshot({ path: sh + `/order-details-done-${t.project}.png`, fullPage: true })

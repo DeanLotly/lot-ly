@@ -53,8 +53,9 @@ test('buy now, ship with tracking, deliver, confirm and review', { quick: true, 
   // Buyer marks delivered, then confirms receipt in the UI.
   await goto(bp, t.base, '/account/orders')
   await click(bp, 'Mark as delivered')
-  await bp.getByRole('button', { name: 'Confirm I received it' }).waitFor({ timeout: 20000 })
-  await bp.getByRole('button', { name: 'Confirm I received it' }).click()
+  await bp.getByRole('button', { name: "Everything's OK" }).waitFor({ timeout: 20000 })
+  await bp.getByRole('button', { name: "Everything's OK" }).click()
+  await bp.getByRole('button', { name: "Yes, everything's OK" }).click()
   await text(bp, /Order complete/)
   eq((await orderOf(buyer, ord.id)).status, 'confirmed')
 
