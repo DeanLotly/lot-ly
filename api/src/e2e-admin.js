@@ -166,6 +166,8 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
     await env.DB.prepare(
       "INSERT INTO users (id, email, password_hash, name, username, created_at, email_verified_at, is_qa) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(id, email, await deps.hashPassword(password), name, username, created, body.fresh ? null : now, now).run();
+    // Feature 67: seeded sellers are new sellers (price cap, 5-day hold) unless the test asks for the limits to be lifted.
+    if (body.limits_lifted) await env.DB.prepare("UPDATE users SET seller_limits_lifted = 1 WHERE id = ?").bind(id).run();
     if (body.balance_cents) {
       await env.DB.prepare("UPDATE users SET balance = ? WHERE id = ?").bind(Math.max(0, Math.min(500000, Math.round(Number(body.balance_cents)))), id).run();
     }
@@ -196,6 +198,13 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
       if (!o || !(await owned(o.buyer_id, o.seller_id))) return json({ error: "Not an e2e order" }, 404);
       const shift = Math.max(0, Math.min(30 * DAY, Math.round(Number(body.seconds) || 0)));
       if (shift) await env.DB.prepare("UPDATE orders SET created_at = created_at - ?, checkout_due_at = CASE WHEN checkout_due_at IS NULL THEN NULL ELSE checkout_due_at - ? END WHERE id = ? AND status = 'awaiting_checkout'").bind(shift, shift, o.id).run();
+    }
+    // Feature 67: move a delivered order's delivery time back, so the 2-day and 5-day auto-confirm can be checked without waiting.
+    if (body.order_id && body.delivered_seconds) {
+      const back = Math.max(0, Math.min(30 * DAY, Math.round(Number(body.delivered_seconds) || 0)));
+      if (back && (await owned(...(await env.DB.prepare("SELECT buyer_id, seller_id FROM orders WHERE id = ?").bind(String(body.order_id)).first().then((r) => (r ? [r.buyer_id, r.seller_id] : [null])))))) {
+        await env.DB.prepare("UPDATE orders SET delivered_at = CASE WHEN delivered_at IS NULL THEN NULL ELSE delivered_at - ? END, picked_up_at = CASE WHEN picked_up_at IS NULL THEN NULL ELSE picked_up_at - ? END WHERE id = ? AND status IN ('delivered', 'picked_up')").bind(back, back, String(body.order_id)).run();
+      }
     }
     // Feature 45: end a vacation on its return date without waiting for the cron (the sweep below runs the same code).
     if (body.vacation_user_id) {

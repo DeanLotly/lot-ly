@@ -61,6 +61,7 @@ import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
 import { NEWEST_SORT_SQL, NEWEST_SORT_EXPR, attachRefresh, countRecentRefreshes, refreshListing } from "./listing-refresh.js";
 import { listQuestions, askQuestion, answerQuestion, deleteQuestion, hideQuestion, countUnanswered, checkQuestionReport } from "./listing-questions.js";
 import { checkoutUnitPrice, currentShopSale, endShopSale, expireShopSales, hydrateSales, loadActiveSale, publicSale, startShopSale, syncLotEffectivePrice } from "./shop-sale.js";
+import { NEW_SELLER_SALES, STANDARD_HOLD_DAYS, NEW_SELLER_HOLD_DAYS, holdSeconds, newSellerSql, sellerStatus, sellerStatuses, newSellerPriceError, ordersDueForAutoConfirm, acceptError } from "./new-seller.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
@@ -75,7 +76,7 @@ import {
   releaseStripeOrder, refundStripeOrder, expireUnpaidOrders, retryDueTransfers, pruneStripeEvents, startOrderPayment, connectOnboard,
   connectStatus, loadPayoutUser, payoutSummary, handleStripeWebhook, adminPayments, clearOrderFlag,
 } from "./payments.js";
-const CLAIM_WINDOW = 2 * 86400; // buyer can claim until 2 days after delivery; also when auto-confirm happens
+const CLAIM_WINDOW = STANDARD_HOLD_DAYS * 86400; // buyer can claim until 2 days after delivery (5 for a new seller's sales, see new-seller.js); also when auto-confirm happens
 const ACTIVE_CLAIM = "('open','return_offered','return_accepted','disputed','escalated')";
 const CLOSE_LIMIT = 25;
 const STUCK_UNSHIPPED_DAYS = 10; // paid, unshipped this long (the seller is not away): the cron cancels at about this point, so a lingering order needs eyes
@@ -159,7 +160,7 @@ const notify = async (env, now, rec) => {
       now
     ).run();
     const inserted = !!(r && r.meta && r.meta.changes);
-    if (inserted) {
+    if (inserted && !rec.noEmail) {
       try { queueNotificationEmail(env, now, { ...rec, id, eventKey }); } catch (_e) { /* email must never break notify */ }
     }
     return inserted;
@@ -422,14 +423,16 @@ const refundBuyer = async (env, now, order) => {
 };
 
 const autoConfirmDue = async (env, now) => {
-  const { results } = await env.DB.prepare(`SELECT id, buyer_id, seller_id, lot_id, amount, shipping, payment_method FROM orders o WHERE status IN ('delivered', 'picked_up') AND payout_status = 'pending' AND COALESCE(admin_flag, '') != 'dispute' AND COALESCE(delivered_at, picked_up_at) <= ? AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = o.id AND c.status IN ${ACTIVE_CLAIM}) AND NOT EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id AND r.status IN ('requested','accepted','shipped','escalated')) LIMIT 25`).bind(now - CLAIM_WINDOW).all();
+  // 2 days after delivery, or 5 for a new seller's sales (new-seller.js). The buyer can confirm sooner with "Everything's OK".
+  const results = await ordersDueForAutoConfirm(env, now, ACTIVE_CLAIM);
   for (const o of results) {
     const ok = await releaseToSeller(env, now, o, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
     if (ok) {
-      const title = "Order auto-confirmed";
-      const body = "This order was automatically confirmed after the buyer-protection window, and the seller has been paid.";
-      await notify(env, now, { userId: o.seller_id, type: "order_confirmed", title, body, link: "/account/sales", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
-      await notify(env, now, { userId: o.buyer_id, type: "order_confirmed", title, body, link: "/account/orders", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
+      const title = "Order confirmed automatically";
+      const sellerBody = "The buyer didn't report a problem, so this order was confirmed automatically and your payout was released.";
+      const buyerBody = "You didn't report a problem in time, so this order was confirmed automatically and the seller was paid.";
+      await notify(env, now, { userId: o.seller_id, type: "order_confirmed", title, body: sellerBody, link: "/account/sales", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}` });
+      await notify(env, now, { userId: o.buyer_id, type: "order_confirmed", title, body: buyerBody, link: "/account/orders", entityType: "order", entityId: o.id, eventKey: `order_confirmed:${o.id}`, noEmail: true });
     }
   }
 };
@@ -681,7 +684,14 @@ const attachShipment = async (env, orders) => {
   const list = orders || [];
   const map = await loadShipmentEvents(env, list.map((o) => o.id));
   const labelsOn = labelsEnabled(env);
-  return list.map((o) => ({ ...o, shipment_events: map[o.id] || [], usps_labels_enabled: labelsOn }));
+  // Feature 67: how long each delivered order is held before it confirms by itself (2 days, or 5 for a new seller's sales).
+  const waiting = list.filter((o) => o.status === "delivered" || o.status === "picked_up");
+  let sellers = new Map();
+  if (waiting.length) { try { sellers = await sellerStatuses(env, waiting.map((o) => o.seller_id)); } catch (_e) { /* falls back to the standard hold */ } }
+  return list.map((o) => {
+    const st = sellers.get(o.seller_id);
+    return { ...o, shipment_events: map[o.id] || [], usps_labels_enabled: labelsOn, ...(waiting.includes(o) ? { hold_days: st && st.is_new ? NEW_SELLER_HOLD_DAYS : STANDARD_HOLD_DAYS } : {}) };
+  });
 };
 
 const runMaintenance = async (env, now, { hourly = true } = {}) => {
@@ -1839,7 +1849,8 @@ const handleRequest = async (request, env, ctx) => {
       const o = clockOf(o0);
       const role = o.seller_id === userId ? "seller" : "buyer";
       const deliveredAt = o.delivered_at || o.picked_up_at;
-      const deadline = deliveredAt ? deliveredAt + CLAIM_WINDOW : null;
+      const holdDays = Number(o.hold_days) || STANDARD_HOLD_DAYS;
+      const deadline = deliveredAt ? deliveredAt + holdDays * 86400 : null;
       const claimActive = ["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(o.claim_status);
       const windowOpen = o.status === "shipped" || ((o.status === "delivered" || o.status === "picked_up") && now < deadline);
       const policy = parseReturnPolicy(o.return_policy);
@@ -1851,7 +1862,7 @@ const handleRequest = async (request, env, ctx) => {
       const handling = o.handling_days ? Number(o.handling_days) : null;
       const shipBy = shipByOf(o, now);
       return { ...o, role, stripe_session_id: undefined, stripe_payment_intent: undefined, stripe_charge_id: undefined, stripe_transfer_id: undefined, stripe_refund_id: undefined, stripe_dispute_id: undefined, admin_flag: undefined, admin_flag_note: undefined, admin_flagged_at: undefined, payment_error: o.payment_status === 'failed' || o.status === 'awaiting_payment' ? o.payment_error : undefined,
-        needs_payment: o.status === "awaiting_payment" && role === "buyer", claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, claim_active: claimActive,
+        needs_payment: o.status === "awaiting_payment" && role === "buyer", claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, auto_confirm_at: (o.status === "delivered" || o.status === "picked_up") && o.payout_status === "pending" ? deadline : null, hold_days: (o.status === "delivered" || o.status === "picked_up") ? holdDays : undefined, claim_active: claimActive,
         can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
         needs_checkout: o.status === "awaiting_checkout" && role === "buyer",
         pay_by: o.status === "awaiting_checkout" ? (Number(o.checkout_due_at) || (Number(o.created_at) + CHECKOUT_WINDOW_SEC)) : null,
@@ -1892,7 +1903,7 @@ const handleRequest = async (request, env, ctx) => {
     if (supportRes) return supportRes;
 
     // ---- Feature 34: admin-only seed/cleanup for the e2e regression suite (qa-e2e-*@lot-ly.test only) ----
-    const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession, closeAuctions: closeExpiredAuctions, sweeps: async (e, t) => ({ unpaid: await sweepUnpaidOrders(e, t, { notify, postOrderThreadEvent }), second_chance: await sweepSecondChances(e, t, { notify }), vacation: await sweepVacations(e, t, { notify }) }) } });
+    const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession, closeAuctions: closeExpiredAuctions, sweeps: async (e, t) => ({ unpaid: await sweepUnpaidOrders(e, t, { notify, postOrderThreadEvent }), second_chance: await sweepSecondChances(e, t, { notify }), vacation: await sweepVacations(e, t, { notify }), auto_confirm: await autoConfirmDue(e, t) }) } });
     if (e2eRes) return e2eRes;
     const analyticsRes = await handleAnalyticsRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, ctx, clientIp, cors });
     if (analyticsRes) return analyticsRes;
@@ -2597,11 +2608,13 @@ const handleRequest = async (request, env, ctx) => {
         let oldPrice = Number(lot.current_bid) || 0;
         let newPrice = oldPrice;
         let parsedPrice = null;
+        const capPrices = []; // Feature 67: every price this edit sets, checked against the new-seller cap below
         if (body.starting_bid != null && body.starting_bid !== "") parsedPrice = Math.round(Number(body.starting_bid));
         else if (body.current_bid != null && body.current_bid !== "" && body.price == null) parsedPrice = Math.round(Number(body.current_bid));
         else if (body.price != null && body.price !== "") parsedPrice = Math.round(parseFloat(body.price) * 100);
         if (parsedPrice != null) {
           if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) return json({ error: "Enter a valid price" }, 400);
+          capPrices.push(parsedPrice);
           if (lot.listing_type !== "fixed") {
             const bidCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM bids WHERE lot_id = ?").bind(lot.id).first();
             if ((bidCount && bidCount.n) || (Number(lot.current_bid) || 0) !== (Number(lot.starting_bid) || 0)) {
@@ -2634,7 +2647,7 @@ const handleRequest = async (request, env, ctx) => {
           if (rules.error) return json({ error: rules.error + (parsedPrice != null && !rules.touched ? " Adjust it along with the new price." : "") }, 400);
           if (rules.touched) {
             if (rules.kind === "fixed") { sets.push("auto_accept_cents = ?", "auto_decline_cents = ?"); binds.push(rules.accept, rules.decline); }
-            else { sets.push("buy_now_cents = ?"); binds.push(rules.buyNow); }
+            else { sets.push("buy_now_cents = ?"); binds.push(rules.buyNow); capPrices.push(rules.buyNow); }
           }
         }
         if (publishing) {
@@ -2676,6 +2689,7 @@ const handleRequest = async (request, env, ctx) => {
           const keysNow = body.image_keys != null || body.image_key != null ? normalizeImageKeys(body.image_keys != null ? body.image_keys : body.image_key).keys : lot.image_keys;
           const stockIn = resolveStockInput(body, { listingType: lot.listing_type === "fixed" ? "fixed" : "auction", basePrice: priceNow, imageKeys: keysNow });
           if (stockIn.error) return json({ error: stockIn.error }, 400);
+          if (stockIn.touched && stockIn.stock) capPrices.push(stockIn.stock.priceFrom, ...((stockIn.stock.rows || []).map((r) => r.price_cents)));
           if (stockIn.touched) {
             const wasClassic = lot.quantity == null;
             const nowClassic = !stockIn.stock.dims && stockIn.stock.quantity == null;
@@ -2696,6 +2710,12 @@ const handleRequest = async (request, env, ctx) => {
           }
         }
         if (!sets.length) return json({ error: "No changes" }, 400);
+        {
+          // Feature 67: going live (publish or schedule) checks the price already on the listing too.
+          if (publishing || scheduling) capPrices.push(lot.current_bid, lot.buy_now_cents, lot.reserve_price);
+          const capErr = await newSellerPriceError(env, userId, capPrices);
+          if (capErr) return json({ error: capErr, code: "new_seller_price_cap" }, 400);
+        }
         if (body.title != null && !String(body.title).trim() && (lot.status !== "draft" || publishing)) return json({ error: "Title is required" }, 400);
         const mergedListing = {
           title: body.title != null ? body.title : lot.title,
@@ -2890,6 +2910,12 @@ const handleRequest = async (request, env, ctx) => {
         // Feature 41: quantity and variations (buy now only).
         const stockIn = resolveStockInput(body, { listingType: listingType === "fixed" ? "fixed" : "auction", basePrice: Math.round(Number(body.starting_bid)) || 100, imageKeys: imgs.keys });
         if (stockIn.error) return json({ error: stockIn.error }, 400);
+        {
+          // Feature 67: new sellers can't list over the price cap.
+          const st = stockIn.stock || {};
+          const capErr = await newSellerPriceError(env, sellerId, [Math.round(Number(body.starting_bid)) || 100, reserve, lotRules.buyNow, st.priceFrom, ...((st.rows || []).map((r) => r.price_cents))]);
+          if (capErr) return json({ error: capErr, code: "new_seller_price_cap" }, 400);
+        }
         if (!asDraft) {
           const cap = await assertAccountCap(env, sellerId, now, "listing", { extraActive: 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
@@ -3084,6 +3110,11 @@ const handleRequest = async (request, env, ctx) => {
             if (!went) return json({ error: "Listing could not be published" }, 409);
             const live = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
             return json({ lot: live, status: "created" });
+          }
+          {
+            // Feature 67: a draft over the new-seller price cap can't go live.
+            const capErr = await newSellerPriceError(env, userId, [lot.current_bid, lot.starting_bid, lot.buy_now_cents, lot.reserve_price, lot.price_from]);
+            if (capErr) return json({ error: capErr, code: "new_seller_price_cap" }, 400);
           }
           const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
@@ -3369,6 +3400,10 @@ const handleRequest = async (request, env, ctx) => {
               }
               const { oldPrice, newPrice } = nextBulkPrice(lot, parsed.price);
               if (newPrice === oldPrice) { updated.push({ id, status: lot.status, price: newPrice }); continue; }
+              if (newPrice > oldPrice) {
+                const capErr = await newSellerPriceError(env, userId, [newPrice]);
+                if (capErr) { errors.push({ id, error: capErr }); continue; }
+              }
               {
                 const fits = lot.listing_type === "fixed"
                   ? parseOfferRules(lot.auto_accept_cents, lot.auto_decline_cents, newPrice)
@@ -3445,6 +3480,11 @@ const handleRequest = async (request, env, ctx) => {
           if (opts.error) return json({ error: opts.error }, 400);
           const relistScan = scanListing(listingFieldsOf(lot));
           if (relistScan.hard) return json({ error: prohibitedBlockMessage(relistScan.hard), help: PROHIBITED_HELP }, 400);
+          {
+            // Feature 67: new sellers can't relist over the price cap either.
+            const capErr = await newSellerPriceError(env, userId, [opts.starting, opts.reserve, lot.buy_now_cents]);
+            if (capErr) return json({ error: capErr, code: "new_seller_price_cap" }, 400);
+          }
           const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
           const id = await insertListingCopy(env, now, lot, {
@@ -4283,7 +4323,10 @@ const handleRequest = async (request, env, ctx) => {
             if (order.status === "refunded") return json({ error: "This order was already refunded" }, 409);
             if (order.status === "pending") return json({ error: "The order hasn't shipped yet" }, 409);
             const deliveredAt = order.delivered_at || order.picked_up_at;
-            if ((order.status === "delivered" || order.status === "picked_up") && deliveredAt && now >= deliveredAt + CLAIM_WINDOW) return json({ error: "The 2-day claim window after delivery has closed" }, 409);
+            if ((order.status === "delivered" || order.status === "picked_up") && deliveredAt) {
+              const claimDays = (await sellerStatus(env, order.seller_id)).is_new ? NEW_SELLER_HOLD_DAYS : STANDARD_HOLD_DAYS;
+              if (now >= deliveredAt + claimDays * 86400) return json({ error: `The ${claimDays}-day claim window after delivery has closed` }, 409);
+            }
             const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM claims WHERE order_id = ?").bind(order.id).first();
             if (count.n >= 3) return json({ error: "Too many claims were opened on this order" }, 409);
             const id = crypto.randomUUID();
@@ -4535,8 +4578,8 @@ const handleRequest = async (request, env, ctx) => {
             result = await env.DB.prepare("UPDATE orders SET status = 'delivered', delivered_at = ?, updated_at = ? WHERE id = ? AND status = 'shipped'").bind(now, now, order.id).run();
           } else {
             if (!isBuyer) return json({ error: "Only the buyer can confirm receipt" }, 403);
-            if (order.status !== "delivered" && order.status !== "picked_up") return json({ error: `Cannot confirm an order that is ${order.status}` }, 409);
-            if (["open", "return_offered", "return_accepted", "disputed", "escalated"].includes(order.claim_status)) return json({ error: "A buyer protection claim is open on this order. Resolve or withdraw it before confirming." }, 409);
+            const acceptErr = acceptError(order, order.claim_status);
+            if (acceptErr) return json({ error: acceptErr }, 409);
             // Release the held funds to the seller exactly once (atomic; blocked by an active claim even if one is opened concurrently).
             const ok = await releaseToSeller(env, now, order, "", [], `AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.order_id = orders.id AND c.status IN ${ACTIVE_CLAIM})`);
             result = { meta: { changes: ok ? 1 : 0 } };
@@ -4588,8 +4631,8 @@ const handleRequest = async (request, env, ctx) => {
           } else if (action === "confirm") {
             await notify(env, now, {
               userId: order.seller_id, actorId: userId, type: "order_confirmed",
-              title: "Order confirmed", body: order.payment_method === "stripe" ? "The buyer confirmed receipt. Your payout is being sent through Stripe." : "The buyer confirmed receipt. Payout has been released to your balance.",
-              link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_confirmed:${order.id}`,
+              title: "The buyer says everything's OK", body: (order.title ? order.title + ": " : "") + (order.payment_method === "stripe" ? "the buyer confirmed it arrived as described. Your payout is being sent through Stripe." : "the buyer confirmed it arrived as described. Your payout was released to your balance."),
+              link: "/account/sales", entityType: "order", entityId: order.id, eventKey: `order_confirmed:${order.id}`,
             });
           }
           const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
@@ -5994,16 +6037,21 @@ const handleRequest = async (request, env, ctx) => {
       const id = (url.searchParams.get("id") || "").trim();
       let rows;
       if (id) {
-        rows = await env.DB.prepare("SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason FROM users WHERE id = ?").bind(id).all();
+        rows = await env.DB.prepare("SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason, COALESCE(seller_limits_lifted, 0) AS seller_limits_lifted FROM users WHERE id = ?").bind(id).all();
       } else {
         const like = "%" + escapeLike(q) + "%";
         rows = await env.DB.prepare(
-          `SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason
+          `SELECT id, email, name, username, is_admin, is_demo, balance, created_at, suspended_at, suspend_reason, COALESCE(seller_limits_lifted, 0) AS seller_limits_lifted
            FROM users WHERE LOWER(email) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(name,'')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(username,'')) LIKE LOWER(?) ESCAPE '\\' OR id = ?
            ORDER BY created_at DESC LIMIT 50`
         ).bind(like, like, like, q).all();
       }
-      return json({ users: rows.results || [] });
+      const found = rows.results || [];
+      try {
+        const st = await sellerStatuses(env, found.map((u) => u.id));
+        for (const u of found) { const x = st.get(u.id); u.seller_is_new = !!(x && x.is_new); u.completed_sales = x ? x.completed : 0; }
+      } catch (_e) { /* status is a nicety */ }
+      return json({ users: found });
     }
     if (path === "/api/admin/reviews" && request.method === "GET") {
       const userId = await userIdFromRequest();
@@ -6059,6 +6107,23 @@ const handleRequest = async (request, env, ctx) => {
          ${sqlStatus} ORDER BY COALESCE(r.escalated_at, r.requested_at) ASC LIMIT 100`
       ).bind(...binds).all();
       return json({ returns: results || [] });
+    }
+    {
+      // Feature 67: lift (or restore) the new-seller price cap and payout hold for one seller.
+      const sl = path.match(/^\/api\/admin\/users\/([^/]+)\/seller-limits$/);
+      if (sl && request.method === "POST") {
+        const adminId = await userIdFromRequest();
+        if (!adminId || !(await isAdmin(adminId))) return json({ error: "Admin only" }, 403);
+        const body = await request.json().catch(() => ({}));
+        if (typeof body.lifted !== "boolean") return json({ error: "Say whether to lift the limits (lifted: true or false)" }, 400);
+        const id = decodeURIComponent(sl[1]);
+        const target = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
+        if (!target) return json({ error: "User not found" }, 404);
+        await env.DB.prepare("UPDATE users SET seller_limits_lifted = ? WHERE id = ?").bind(body.lifted ? 1 : 0, id).run();
+        try { await writeAudit(env, now, { adminId, action: body.lifted ? "lift_seller_limits" : "restore_seller_limits", targetType: "user", targetId: id, note: null }); } catch (_e) { /* audit is best-effort */ }
+        const st = await sellerStatus(env, id);
+        return json({ user_id: id, seller_limits_lifted: body.lifted ? 1 : 0, seller_is_new: st.is_new, completed_sales: st.completed });
+      }
     }
     {
       const am = path.match(/^\/api\/admin\/(users|listings|returns)\/([^/]+)(?:\/(suspend|unsuspend|hide|refund|dismiss))?$/);

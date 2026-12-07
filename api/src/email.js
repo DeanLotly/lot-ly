@@ -31,6 +31,7 @@ export const EMAIL_TYPE_LABELS = {
   return_refunded: "A return is refunded",
   return_escalated: "A return is escalated",
   order_picked_up: "An order is marked picked up",
+  order_confirmed: "An order is confirmed and your payout is released (sellers)",
   order_cancelled: "An order is cancelled",
   order_cancel_requested: "A buyer asks to cancel an order",
   order_cancel_declined: "A cancellation request is declined",
