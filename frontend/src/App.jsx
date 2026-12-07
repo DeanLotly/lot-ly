@@ -3,6 +3,7 @@ import { rulesOf } from '../../shared/combined-shipping.js'
 import { MoreFromSeller, FavoriteRows } from './SellerMore51.jsx'
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { flushSync } from 'react-dom'
+import NativeBridge, { markEngaged, unregisterNativePush, nativePlatform } from './native.jsx'
 import { InstallHint, registerServiceWorker, reloadWithWaitingWorker } from './pwa.jsx'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
@@ -833,6 +834,7 @@ export default function App() {
 
   const showListed = (lot, extras = {}) => {
     if (!lot || !lot.id) return
+    markEngaged()
     setToast('')
     setListingSuccess({
       id: lot.id,
@@ -1225,6 +1227,7 @@ export default function App() {
 
   const logout = () => {
     const token = (typeof localStorage !== 'undefined' && localStorage.getItem('lotly-token')) || ''
+    unregisterNativePush()
     if (token) apiFetch('/api/logout', { method: 'POST' }).catch(() => {})
     clearStoredSession()
     setUser(null)
@@ -2015,6 +2018,7 @@ export default function App() {
       )}
       <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} cart={cart} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
       {toast && !checkout && !listingSuccess && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
+      <NativeBridge user={user} go={go} pushOn={!!(publicCfg && publicCfg.push && publicCfg.push[nativePlatform()])} />
       {swUpdate && (
         <div className="site-toast" role="status" style={{ position: 'fixed', bottom: phone ? 'calc(128px + env(safe-area-inset-bottom, 0px))' : 88, left: '50%', transform: 'translateX(-50%)', background: '#2A1C12', color: '#F8F0E4', padding: '12px 16px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center', display: 'flex', gap: 10, alignItems: 'center' }}>
           <span>New version available, reload</span>

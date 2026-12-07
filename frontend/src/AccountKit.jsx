@@ -1,4 +1,5 @@
 import { DeliveryChoice, HowThisWorks, FEE_LINE } from './CheckoutExplain49.jsx'
+import { markEngaged } from './native.jsx'
 import { AcceptItem, sellerPayoutLine } from './Accept67.jsx'
 import { NEW_SELLER_SALES, NEW_SELLER_HOLD_DAYS, priceCapText } from '../../shared/new-seller-limits.js'
 import { useEffect, useRef, useState } from 'react'
@@ -1967,6 +1968,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
           return { ...prev, messages: [...prev.messages, d.message] }
         })
         onChanged && onChanged()
+        markEngaged()
       }
     } catch { setError('Could not send message') }
     setSending(false)
