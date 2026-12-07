@@ -433,9 +433,11 @@ const handle = async (request, env, ctx) => {
     return withSecurity(new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }));
   }
   if (!assetRes.ok && !isAsset(path) && request.method !== "POST") {
+    // Keep 200 so the app can render "We couldn't find that page" (a 404 document
+    // trip the browser console and our e2e error monitor). Missing /assets/* still 404 above.
     let html = await htmlIndex(env, url);
     html = injectMeta(html, { title: "Page not found | Lot-ly", description: "That page is not available.", url: self + path, image: DEFAULT_IMAGE, robots: "noindex, follow" });
-    return withSecurity(new Response(html, { status: 404, headers: htmlHeaders() }));
+    return withSecurity(new Response(html, { headers: htmlHeaders() }));
   }
   const isSw = url.pathname === "/sw.js";
   const isManifest = url.pathname === "/manifest.json";
