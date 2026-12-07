@@ -25,6 +25,10 @@ test('create a listing with photos and attributes', { quick: true, quickMobile: 
     { name: 'detail.png', mimeType: 'image/png', buffer: makePng(320, 240, [90, 90, 160]) },
   ])
   await page.getByRole('button', { name: 'Fixed price' }).click()
+  const more = page.getByRole('switch', { name: /I have more than one of these/ })
+  await more.waitFor({ state: 'visible', timeout: 10000 })
+  eq(await more.isChecked(), false, 'quantity switch starts off')
+  eq(await page.locator('input[name=quantity]').count(), 0, 'quantity field is hidden by default')
   await page.getByPlaceholder(/Starting bid|Price/).first().fill('25')
   await page.getByRole('button', { name: 'List item' }).click()
 
@@ -50,9 +54,66 @@ test('create a listing with photos and attributes', { quick: true, quickMobile: 
   eq(lot.color, 'Black'); eq(lot.material, 'Polyester'); eq(lot.shipping_type, 'free')
   eq(String(lot.image_keys).split(',').filter(Boolean).length, 2, 'two photos stored')
   eq(lot.starting_bid, 2500)
+  eq(lot.quantity, null, 'a listing with the switch off is a single item')
 
   // Public item page renders it.
   await goto(page, t.base, '/item/' + row.id)
   await text(page, new RegExp(title.slice(0, 20)))
   await text(page, /Nike/)
+  eq(await page.locator('.stock-left').count(), 0, 'single-item listings do not show stock to buyers')
+  ok(!(/in stock/i.test(await page.locator('body').innerText())), 'no in-stock wording on a single item')
+})
+
+test('listing form: switch on to sell more than one, then off again on edit', { quick: true, quickMobile: true }, async (t) => {
+  const seller = await t.user('qtylister')
+  const buyer = await t.user('qtybuyer')
+  const page = await t.page(seller)
+  const title = `E2E stone mugs ${t.run} ${t.project}${t.attempt}`
+  await goto(page, t.base, '/')
+  await page.locator('.btn-sell, .tabbar .tab-item:has-text("Sell")').first().click({ timeout: 20000 })
+  await page.getByPlaceholder('Title').fill(title)
+  await page.getByPlaceholder("Description (flaws, what's included)").fill('A set of the same mug. No chips.')
+  await page.locator('input[type=file]').first().setInputFiles([
+    { name: 'mug.png', mimeType: 'image/png', buffer: makePng(320, 240, [160, 80, 40]) },
+  ])
+  await page.getByRole('button', { name: 'Fixed price' }).click()
+  await page.getByPlaceholder(/Starting bid|Price/).first().fill('8')
+  const more = page.getByRole('switch', { name: /I have more than one of these/ })
+  await more.check()
+  const qty = page.getByLabel('How many are you selling?')
+  await qty.waitFor({ state: 'visible', timeout: 8000 })
+  eq(await qty.inputValue(), '2')
+  await qty.fill('4')
+  await page.getByRole('button', { name: 'List item' }).click()
+  const success = page.getByRole('dialog', { name: 'Your item is live' })
+  await success.waitFor({ state: 'visible', timeout: 30000 })
+  await success.getByRole('button', { name: 'View listing' }).click()
+  await success.waitFor({ state: 'hidden', timeout: 15000 })
+
+  const mine = (await call('/api/my-lots', { token: seller.token })).data
+  const row = (mine.lots || mine).find((l) => l.title === title)
+  ok(row, 'listing exists')
+  let lot = await getLot(row.id, seller.token)
+  eq(lot.quantity, 4)
+  eq(lot.status, 'active')
+
+  // Buyers see how many are left, not on a single-item listing.
+  const bp = await t.page(buyer)
+  await goto(bp, t.base, '/item/' + row.id)
+  await text(bp, /4 available/)
+
+  // Edit: the switch stays on; turning it off makes it a single item again.
+  await page.getByRole('button', { name: 'Edit listing' }).click({ timeout: 25000 })
+  const editor = page.locator('section.stock-editor')
+  await editor.waitFor({ state: 'visible', timeout: 20000 })
+  eq(await editor.getByRole('switch', { name: /I have more than one of these/ }).isChecked(), true)
+  eq(await editor.getByLabel('How many are you selling?').inputValue(), '4')
+  await editor.getByRole('switch', { name: /I have more than one of these/ }).uncheck()
+  eq(await editor.locator('input[name=quantity]').count(), 0, 'quantity hides when the switch is off')
+  await page.getByRole('button', { name: /^(Save changes|Update listing|Save)$/ }).first().click()
+  await page.getByRole('dialog', { name: /Edit listing/ }).waitFor({ state: 'hidden', timeout: 20000 }).catch(() => {})
+  lot = await getLot(row.id, seller.token)
+  eq(lot.quantity, null, 'switch off saves a single item')
+  await goto(bp, t.base, '/item/' + row.id)
+  eq(await bp.locator('.stock-left').count(), 0)
 })

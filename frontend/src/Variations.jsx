@@ -1,5 +1,5 @@
 // Feature 41: multi-quantity listings and variations (buy now only).
-// - StockEditor: quantity field + optional variations editor (up to 2 types, e.g. Size and Colour) on the listing form.
+// - StockEditor: hidden quantity by default, with "I have more than one of these" to show it and the optional variations editor.
 // - VariantPicker: accessible radio groups on the item page; sold-out combinations are disabled.
 // - QuantitySelect: how many to buy (capped by stock and the per-order limit).
 import { useId } from 'react'
@@ -17,11 +17,12 @@ const splitValues = (s) => {
 }
 const comboKey = (a, b) => String(a || '').toLowerCase() + '\u0001' + String(b || '').toLowerCase()
 
-/** Form state from a listing (edit) or blank (new). */
+/** Form state from a listing (edit) or blank (new). One item by default; multi is on when the listing already has stock or options. */
 export function initialStock(lot, photos) {
   const dims = lot && Array.isArray(lot.variant_dims) ? lot.variant_dims : null
   const vs = (lot && Array.isArray(lot.variants)) ? lot.variants : []
   const photoIdFor = (key) => { const p = (photos || []).find((ph) => ph.key && ph.key === key); return p ? p.id : '' }
+  const heldUnits = Number(lot && lot.held_units) || 0
   if (dims && dims.length) {
     const values = dims.map((_, i) => {
       const seen = []
@@ -30,9 +31,10 @@ export function initialStock(lot, photos) {
     })
     const rows = {}
     for (const v of vs) rows[comboKey(v.opt1, v.opt2)] = { quantity: String(v.quantity), price: v.price_cents != null ? (v.price_cents / 100).toFixed(2) : '', photoId: v.image_key ? photoIdFor(v.image_key) : '' }
-    return { quantity: '', on: true, dims: dims.map((name, i) => ({ name, values: values[i] })), rows }
+    return { quantity: '', multi: true, on: true, dims: dims.map((name, i) => ({ name, values: values[i] })), rows, heldUnits }
   }
-  return { quantity: lot && lot.quantity != null ? String(lot.quantity) : '', on: false, dims: [{ name: 'Size', values: '' }], rows: {} }
+  const q = lot && lot.quantity != null ? Number(lot.quantity) : 0
+  return { quantity: q > 1 ? String(q) : '', multi: q > 1, on: false, dims: [{ name: 'Size', values: '' }], rows: {}, heldUnits }
 }
 
 /** Every combination of the entered values, in order. */
@@ -46,10 +48,10 @@ export function stockCombos(stock) {
   return out.slice(0, MAX_VARIANTS)
 }
 
-/** What the API gets: { quantity } or { variants: { dims, variants } }. photoKeys maps a form photo id to its uploaded key. */
+/** What the API gets: { quantity } or { variants: { dims, variants } }. photoKeys maps a form photo id to its uploaded key. Switch off always sends quantity 1 (the API stores that as a single item). */
 export function stockPayload(stock, photoKeys) {
   if (!stock) return {}
-  if (stock.on) {
+  if (stock.on && stock.multi !== false) {
     const dims = (stock.dims || []).filter((d) => d.name.trim()).slice(0, MAX_DIMS)
     const variants = stockCombos(stock).map((c) => {
       const r = stock.rows[c.key] || { quantity: '1' }
@@ -58,8 +60,10 @@ export function stockPayload(stock, photoKeys) {
     })
     return { quantity: null, variants: { dims: dims.map((d) => d.name.trim()), variants } }
   }
+  if (!stock.multi) return { quantity: 1, variants: { dims: [] } }
   const q = String(stock.quantity || '').trim()
-  return { quantity: q === '' ? null : parseInt(q, 10), variants: { dims: [] } }
+  const n = q === '' ? 1 : parseInt(q, 10)
+  return { quantity: Number.isFinite(n) ? n : 1, variants: { dims: [] } }
 }
 
 export function StockEditor({ value, onChange, photos, basePrice }) {
@@ -70,14 +74,46 @@ export function StockEditor({ value, onChange, photos, basePrice }) {
   const combos = value.on ? stockCombos(value) : []
   const total = combos.reduce((n, c) => n + (parseInt((value.rows[c.key] || { quantity: '1' }).quantity, 10) || 0), 0)
   const photoOptions = (photos || []).map((p, i) => ({ id: p.id, label: 'Photo ' + (i + 1) }))
+  const heldUnits = Math.max(0, Number(value.heldUnits) || 0)
+  const minQty = Math.max(1, heldUnits)
+  const multi = !!value.multi
+  const setMulti = (on) => {
+    if (!on) {
+      if (heldUnits > 1) { set({ multi: true, floorErr: true }); return }
+      set({ multi: false, on: false, quantity: '1', floorErr: false })
+      return
+    }
+    const q = parseInt(value.quantity, 10)
+    set({ multi: true, quantity: !q || q < 2 ? '2' : value.quantity, floorErr: false })
+  }
+  const switchRow = (
+    <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14, color: '#2A1C12', cursor: 'pointer', lineHeight: 1.4 }}>
+      <input type="checkbox" role="switch" name="has_more_than_one" checked={multi} onChange={(e) => setMulti(e.target.checked)} aria-describedby={value.floorErr && heldUnits > 1 ? uid + '-floor' : undefined} style={{ marginTop: 3 }} />
+      <span>I have more than one of these</span>
+    </label>
+  )
+  const floorNote = (multi && heldUnits > 1) ? (
+    <div id={uid + '-floor'} role={value.floorErr ? 'alert' : undefined} style={{ fontSize: 12, color: value.floorErr ? '#A33B24' : '#5C4A3A' }}>
+      {heldUnits} {heldUnits === 1 ? 'item is' : 'items are'} reserved for buyers, so you need to keep at least {heldUnits}.
+    </div>
+  ) : null
+  if (!multi) {
+    return (
+      <section className="stock-editor" style={{ display: 'grid', gap: 4 }}>
+        {switchRow}
+      </section>
+    )
+  }
   return (
     <section className="stock-editor" aria-labelledby={uid + '-h'} style={{ display: 'grid', gap: 8, padding: 12, border: '1px solid #E0CDB6', borderRadius: 12, background: '#FBF6EE' }}>
-      <div id={uid + '-h'} style={{ fontSize: 14, fontWeight: 700, color: '#2A1C12' }}>Quantity and variations</div>
+      <div id={uid + '-h'} style={{ fontSize: 14, fontWeight: 700, color: '#2A1C12' }}>More than one of these</div>
+      {switchRow}
+      {floorNote}
       {!value.on && (
         <div style={{ display: 'grid', gap: 4 }}>
-          <label htmlFor={uid + '-qty'} style={{ fontSize: 13, color: '#5C4A3A' }}>Quantity available</label>
-          <input id={uid + '-qty'} name="quantity" type="number" min="1" max={MAX_QUANTITY} step="1" inputMode="numeric" placeholder="1" value={value.quantity} onChange={(e) => set({ quantity: e.target.value })} aria-describedby={uid + '-qty-help'} style={input} />
-          <div id={uid + '-qty-help'} style={{ fontSize: 12, color: '#5C4A3A' }}>Selling more than one of the same item? Enter how many. Leave blank or 1 for a single item.</div>
+          <label htmlFor={uid + '-qty'} style={{ fontSize: 13, color: '#5C4A3A' }}>How many are you selling?</label>
+          <input id={uid + '-qty'} name="quantity" type="number" min={minQty} max={MAX_QUANTITY} step="1" inputMode="numeric" placeholder="2" value={value.quantity} onChange={(e) => set({ quantity: e.target.value })} aria-describedby={uid + '-qty-help'} style={input} />
+          <div id={uid + '-qty-help'} style={{ fontSize: 12, color: '#5C4A3A' }}>Buyers can take more than one in the same order. Turn the switch off if you only have one.</div>
         </div>
       )}
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, color: '#2A1C12', cursor: 'pointer' }}>

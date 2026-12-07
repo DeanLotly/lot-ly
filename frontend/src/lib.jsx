@@ -1857,7 +1857,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         <div style={{ fontSize: 12, color: '#5C4A3A' }}>{item.listing_type === 'fixed' ? (vDims && !chosen && item.price_from ? 'From' : 'Price') : 'Current bid'}</div>
         <div aria-live="polite" aria-atomic="true">
           <PriceView lot={chosen ? { ...item, current_bid: listUnit, sale_price: unitCents, original_price: listUnit, on_sale: saleActive(item) && unitCents < listUnit, previous_price: chosen.price_cents != null ? null : item.previous_price } : (vDims && item.price_from && active ? { ...item, current_bid: item.price_from, sale_price: item.sale_price_from || item.sale_price, original_price: item.price_from, previous_price: null } : item)} />
-          {stocked && active && !vDims ? <div className="stock-left" style={{ fontSize: 13, color: '#5C4A3A', marginTop: 4 }}>{item.quantity} available</div> : null}
+          {stocked && active && !vDims && Number(item.quantity) > 1 ? <div className="stock-left" style={{ fontSize: 13, color: '#5C4A3A', marginTop: 4 }}>{item.quantity} available</div> : null}
           {item.listing_type !== 'fixed' && item.my_bid_state ? <div style={{ marginTop: 6 }}><BidStateBadge lot={item} /></div> : null}
         </div>
       </div>
@@ -1974,7 +1974,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
         <div style={{ fontSize: 13, color: '#555', background: '#f6f4f1', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
           {lot.views || 0} views · {lot.favorite_count || 0} watching
           {lot.status === 'draft' ? ' · Draft' : ''}
-          {stocked ? ' · ' + (item.sold_out ? 'Sold out' : (Number(item.quantity) || 0) + ' in stock') : ''}
+          {item.sold_out && stocked ? ' · Sold out' : (stocked && Number(item.quantity) > 1 ? ' · ' + item.quantity + ' in stock' : '')}
           {lot.listing_type !== 'fixed' && Number(lot.buy_now_cents) > 0 ? ' · Buy It Now ' + money(lot.buy_now_cents) + (lot.buy_now_available ? '' : ' (ended)') : ''}
         </div>
       )}
