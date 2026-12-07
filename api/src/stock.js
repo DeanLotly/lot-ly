@@ -165,6 +165,27 @@ export const resolveStockInput = (body, { listingType, basePrice, imageKeys }) =
 };
 
 /**
+ * When a seller lowers stock or turns a multi-quantity listing back into a single item, they can't go
+ * below units already reserved for buyers. Sold units are already subtracted from lots.quantity.
+ * `stock` is the object from resolveStockInput. Returns a plain error string, or null if the change is fine.
+ */
+export const stockEditTooLow = async (env, lot, stock, now = Math.floor(Date.now() / 1000)) => {
+  if (!lot || !lot.id || !stock) return null;
+  const row = await env.DB.prepare(
+    "SELECT COALESCE(SUM(quantity), 0) AS n FROM reservations WHERE lot_id = ? AND status = 'active' AND expires_at > ?"
+  ).bind(lot.id, now).first();
+  const held = Number(row && row.n) || 0;
+  if (held < 1) return null;
+  const next = stock.dims
+    ? (stock.rows || []).reduce((n, r) => n + (Number(r.quantity) || 0), 0)
+    : (stock.quantity == null ? 1 : Number(stock.quantity));
+  if (!Number.isFinite(next) || next >= held) return null;
+  return held === 1
+    ? "One item is reserved for a buyer, so you need to keep at least 1."
+    : held + " items are reserved for buyers, so you need to keep at least " + held + ".";
+};
+
+/**
  * What a buyer asked for on a stocked listing: the variant (required when the listing has variations) and a quantity
  * within stock and the per-order cap. Returns { variant, qty, unit, label, stock } or { error, code, status }.
  */

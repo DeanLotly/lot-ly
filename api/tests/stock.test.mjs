@@ -6,7 +6,7 @@ import {
   parseQuantity, parseVariants, variantLabel, optionState, findVariant, parseBuyQty, maxBuyQty, lineLabel, priceFromOf,
   planVariantSync, isSizeDim, unitPriceOf, MAX_BUY_QTY,
 } from "../../shared/variants.js";
-import { sellFromStock, stockWriteStatements, loadVariants, decrementStatement, stockLineStatement, afterSaleStatements, purchaseLotGate } from "../src/stock.js";
+import { sellFromStock, stockWriteStatements, stockEditTooLow, resolveStockInput, loadVariants, decrementStatement, stockLineStatement, afterSaleStatements, purchaseLotGate } from "../src/stock.js";
 
 // ---- pure helpers
 
@@ -284,5 +284,27 @@ test("purchaseLotGate: a sold listing tells the next buyer it sold out (409), no
   assert.deepEqual(purchaseLotGate({ status: "ended" }), { error: "Lot not available", status: 400 });
   assert.equal(purchaseLotGate({ status: "active" }), null);
   assert.deepEqual(purchaseLotGate(null), { error: "Lot not found", status: 404 });
+});
+
+
+test("resolveStockInput: quantity 1 is a classic single item; more than 1 is stocked", () => {
+  assert.deepEqual(resolveStockInput({ quantity: 1 }, { listingType: "fixed" }), { touched: true, stock: { quantity: null } });
+  assert.deepEqual(resolveStockInput({ quantity: 5 }, { listingType: "fixed" }), { touched: true, stock: { quantity: 5 } });
+  assert.deepEqual(resolveStockInput({ quantity: null }, { listingType: "fixed" }), { touched: true, stock: { quantity: null } });
+  assert.equal(resolveStockInput({}, { listingType: "fixed" }).touched, false);
+});
+
+test("stockEditTooLow: cannot drop stock below units reserved for buyers", async () => {
+  const { raw, env, lot } = setup();
+  const id = lot({ quantity: 5 });
+  assert.equal(await stockEditTooLow(env, { id }, { quantity: 1 }, NOW), null, "nothing reserved");
+  raw.prepare("INSERT INTO reservations (id, lot_id, seller_id, buyer_id, scope, quantity, hours, status, created_at, expires_at) VALUES ('r1', ?, 's1', 'b1', 'units', 3, 24, 'active', ?, ?)")
+    .run(id, NOW, NOW + 3600);
+  assert.match(await stockEditTooLow(env, { id }, { quantity: 1 }, NOW), /keep at least 3/);
+  assert.match(await stockEditTooLow(env, { id }, { quantity: null }, NOW), /keep at least 3/, "classic single item is quantity 1");
+  assert.equal(await stockEditTooLow(env, { id }, { quantity: 3 }, NOW), null, "equal to reserved is fine");
+  assert.equal(await stockEditTooLow(env, { id }, { quantity: 4 }, NOW), null);
+  raw.prepare("UPDATE reservations SET status = 'released', ended_at = ? WHERE id = 'r1'").run(NOW);
+  assert.equal(await stockEditTooLow(env, { id }, { quantity: 1 }, NOW), null, "released hold does not count");
 });
 

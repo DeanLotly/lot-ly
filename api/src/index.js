@@ -7,7 +7,7 @@ import { similarSold, priceSuggestion } from "./pricing.js";
 import { dropAlertsApply, isMeaningfulDrop, priceDropNote, cartPriceDropNote, priceDropEventKey, underDropCap, DROP_NOTE_WINDOW } from "./price-drop.js";
 import { claimBuyItNow } from "./buy-it-now.js";
 import { priceNudgesFor, salesBreakdown, forgetInsights, watchersToNotify } from "./insights.js";
-import { sellFromStock, pickStock, resolveStockInput, stockWriteStatements, loadVariants, loadVariantsFor, publicVariant, decrementStatement, stockLineStatement, afterSaleStatements, purchaseLotGate } from "./stock.js";
+import { sellFromStock, pickStock, resolveStockInput, stockWriteStatements, stockEditTooLow, loadVariants, loadVariantsFor, publicVariant, decrementStatement, stockLineStatement, afterSaleStatements, purchaseLotGate } from "./stock.js";
 import { variantLabel, lineLabel, parseDims, isStocked, normSize, MAX_BUY_QTY } from "../../shared/variants.js";
 import { parseBuyNow, parseOfferRules, offerDecision, bundleOfferRules, AUTO_DECLINE_MESSAGE, buyNowAvailable } from "../../shared/negotiate.js";
 import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel.js";
@@ -2680,7 +2680,11 @@ const handleRequest = async (request, env, ctx) => {
             const wasClassic = lot.quantity == null;
             const nowClassic = !stockIn.stock.dims && stockIn.stock.quantity == null;
             if (soldOutStock && nowClassic) return json({ error: "Add stock to put this listing back on sale" }, 400);
-            if (!(wasClassic && nowClassic)) { stockEdit = stockIn.stock; if (!sets.length) sets.push("id = id"); }
+            if (!(wasClassic && nowClassic)) {
+              const floor = await stockEditTooLow(env, lot, stockIn.stock, now);
+              if (floor) return json({ error: floor }, 400);
+              stockEdit = stockIn.stock; if (!sets.length) sets.push("id = id");
+            }
           }
           if (stockEdit == null && parsedPrice != null && parseDims(lot.variant_dims)) {
             // the cheapest in-stock price may move with the listing price
