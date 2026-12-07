@@ -31,7 +31,7 @@ export const INSTANT_EMAIL_TYPES = new Set([
   "auction_won", "auction_outbid", "auction_winning", "auction_ending_soon", "auction_lost",
   "new_message", "late_shipment",
   "return_requested", "return_accepted", "return_declined", "return_shipped", "return_received", "return_refunded", "return_escalated",
-  "order_picked_up", "price_drop",
+  "order_picked_up", "order_confirmed", "price_drop",
   "order_cancelled", "order_cancel_requested", "order_cancel_declined",
 ])
 

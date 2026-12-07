@@ -13,6 +13,10 @@ export const HELP_CATEGORIES = [
   { slug: "account-safety", title: "Account & safety", blurb: "Your account, reviews, follows, blocking, and reports." },
 ];
 
+import { NEW_SELLER_SALES, STANDARD_HOLD_DAYS, NEW_SELLER_HOLD_DAYS, word, priceCapText } from "./new-seller-limits.js";
+// "two days, or five days for a seller's first sales"
+const HOLD = `${word(STANDARD_HOLD_DAYS)} days, or ${word(NEW_SELLER_HOLD_DAYS)} days for a seller’s first ${word(NEW_SELLER_SALES)} sales`;
+
 const p = (text) => ({ t: "p", text });
 const h2 = (text) => ({ t: "h2", text });
 const ul = (items) => ({ t: "ul", items });
@@ -42,7 +46,7 @@ export const HELP_ARTICLES = [
       L(p("Checkout records your order on Lot-ly’s ledger. Card payments are coming soon, and no real money is charged today. You choose shipping or local pickup when the seller offers it, enter an address for shipped orders, and see the item price, shipping (if any), and the Buyer Protection fee before you confirm.")),
       C(p("Checkout sends you to a secure Stripe page to pay by card. You choose shipping or local pickup when the seller offers it, enter an address for shipped orders, and pay the item price, shipping (if any), and the Buyer Protection fee in one card payment. Lot-ly never sees or stores your card number. The item is held for you for about 30 minutes while you pay; if the payment does not go through, it is released and you can try again.")),
       h2("After you pay"),
-      p("The seller is asked to ship (or hand off a pickup) within their handling time. When the order is marked delivered or picked up, you have two days to confirm you received it or to open a claim. If you do neither, and there is no open claim or active return, the order is confirmed automatically after those two days. The seller’s payout is released only after confirmation."),
+      p(`The seller is asked to ship (or hand off a pickup) within their handling time. When the order is marked delivered or picked up, you can tap Everything’s OK to confirm it right away, or open a claim if something is wrong. If you do neither, and there is no open claim or active return, the order is confirmed automatically after ${HOLD}. The seller’s payout is released only after confirmation.`),
       p("You can leave a review for 14 days after the order is confirmed."),
     ],
   },
@@ -88,12 +92,24 @@ export const HELP_ARTICLES = [
     title: "Getting paid",
     description: "When payouts are held, what you receive, and how you are paid.",
     body: [
-      p("When a buyer pays, the item price and shipping are held on the platform until the order is confirmed. Confirmation happens when the buyer confirms receipt, or automatically two days after the order is marked delivered or picked up — unless there is an open claim or an active return."),
+      p(`When a buyer pays, the item price and shipping are held on the platform until the order is confirmed. Confirmation happens when the buyer confirms receipt, or automatically ${HOLD} after the order is marked delivered or picked up — unless there is an open claim or an active return.`),
       p("You receive the item price (or accepted offer / discounted bundle subtotal) plus shipping. You do not receive the Buyer Protection fee. Pending payouts appear in your wallet separately from your available balance."),
       L(note("Bank payouts are coming soon. Until then your earnings are recorded in your Lot-ly wallet.")),
       C(p("Payouts go to your bank through Stripe. Before you can be paid, set up payouts once from Account → Wallet → Set up payouts. Stripe asks for your identity and bank details; Lot-ly never stores them.")),
       C(p("When an order is confirmed, Lot-ly sends the item price plus shipping to your Stripe account, and Stripe pays it out to your bank on its normal schedule. If you have not finished setup yet, the money is kept safe and sent as soon as setup is complete.")),
       C(note("If a buyer disputes the charge with their bank, the payout for that order is held until the dispute is resolved.")),
+    ],
+  },
+  {
+    category: "selling",
+    slug: "new-seller-limits",
+    title: "New seller limits",
+    description: "The price limit and the longer payout hold for a seller's first sales, and when they lift.",
+    body: [
+      p(`Everyone starts as a new seller. Until you have ${word(NEW_SELLER_SALES)} completed sales, two things are different: you can list items up to ${priceCapText()}, and your payout is held ${word(NEW_SELLER_HOLD_DAYS)} days after delivery instead of ${word(STANDARD_HOLD_DAYS)}.`),
+      p(`A sale is completed when the buyer confirms the order, or it confirms automatically, and no claim was decided against you. Once you reach ${word(NEW_SELLER_SALES)} completed sales, both limits lift on their own.`),
+      p("If a buyer taps Everything’s OK after delivery, you are paid right away. The longer hold only applies when the buyer doesn’t respond. If a claim or return is open, the payout waits until it is resolved, as it does for every seller."),
+      p("Think a limit is holding back a trusted seller? Ask support in the app and we can lift it."),
     ],
   },
   {
@@ -139,7 +155,7 @@ export const HELP_ARTICLES = [
       L(note("Paying with a card is coming soon.")),
       L(p("Offers, auction wins, and bundles check out the same way. Funds for the seller stay pending until the order is confirmed.")),
       C(p("Buyers pay by card through Stripe. The whole total (item, shipping, and Buyer Protection fee) is charged once and held by Lot-ly while the order ships.")),
-      C(p("When the buyer confirms receipt — or two days after delivery or pickup with no open claim or return — Lot-ly sends the item price plus shipping to the seller’s Stripe account and keeps the Buyer Protection fee.")),
+      C(p(`When the buyer confirms receipt — or ${HOLD} after delivery or pickup with no open claim or return — Lot-ly sends the item price plus shipping to the seller’s Stripe account and keeps the Buyer Protection fee.`)),
       C(p("Refunds from claims and returns go back to the buyer’s card. If the seller was already paid, that payout is reversed first.")),
       C(p("Offers, auction wins, and bundles all pay the same way. An order that is not paid within about 30 minutes is released so the item can sell to someone else.")),
     ],
@@ -164,7 +180,7 @@ export const HELP_ARTICLES = [
     description: "What the fee covers and when a seller is paid.",
     body: [
       p("Buyer Protection is included on checkout. The fee is 5% of the item subtotal plus $0.70, rounded to the nearest cent. On a bundle it is charged once on the discounted subtotal. The seller does not receive this fee."),
-      p("A seller’s payout is held until you confirm you received the order, or until two days after it is marked delivered or picked up. If a claim or return is open, that automatic confirmation waits."),
+      p(`A seller’s payout is held until you confirm you received the order (tap Everything’s OK), or until ${HOLD} after it is marked delivered or picked up. If a claim or return is open, that automatic confirmation waits.`),
       p("If something is wrong — it never arrived, it is not as described, or it arrived damaged — you can open a claim during the claim window. Lot-ly can refund you, keep the payout held, or ask for a return, depending on how the claim is resolved."),
     ],
   },
@@ -174,7 +190,7 @@ export const HELP_ARTICLES = [
     title: "Opening a claim",
     description: "When you can claim, what to include, and how many claims you get.",
     body: [
-      p("You can open a claim while the order is marked shipped, or within two days after it is marked delivered or picked up. You cannot open a claim on an order that is still waiting to be shipped, already confirmed, already refunded, or after that two-day window."),
+      p(`You can open a claim while the order is marked shipped, or until the order confirms automatically (${HOLD} after it is marked delivered or picked up). You cannot open a claim on an order that is still waiting to be shipped, already confirmed, already refunded, or after that window closes. Once you tap Everything’s OK, the order is confirmed and you can no longer open a claim.`),
       p("An order can have at most three claims, and only one claim open at a time. You can claim that the item was not received, is not as described, arrived damaged, appears counterfeit, or some other problem. Include a short description; you can attach up to five photos."),
       p("Opening a claim holds the seller’s payout until it is resolved. The seller can refund you, offer a return, or dispute the claim. You can accept a return or withdraw your claim (which lets confirmation go ahead again). Either of you can escalate to Lot-ly. An admin can refund you or release the payout to the seller."),
       L(p("If a claim is resolved in your favor, or the seller refunds the order, you get a full refund of the order total — the item amount (after any bundle discount), the Buyer Protection fee, and shipping — recorded on your Lot-ly ledger. The seller is not paid for a refunded order and can relist those items.")),
