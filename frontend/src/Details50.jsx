@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { OrderCard, fmtDate } from './AccountKit.jsx'
+import { AcceptItem } from './Accept67.jsx'
 import { apiJson, lotThumb, money, trackingUrl, formatShipAddr } from './lib.jsx'
 import { buildTimeline, nextStep } from '../../shared/order-timeline.js'
 
@@ -61,7 +62,11 @@ export function OrderDetails({ order, loading, error, onBack, onAction, onClaim,
         <div className="od-total">{money(order.total)}</div>
       </section>
 
-      <section className="od-next" role="status" aria-live="polite" style={{ background: bg, color: fg }}>
+      {step.key === 'confirm' && (
+        <AcceptItem order={order} busy={busy} onAccept={() => act('confirm')}
+          onProblem={() => (order.can_claim ? run('claim') : run('message'))} />
+      )}
+      {step.key !== 'confirm' && <section className="od-next" role="status" aria-live="polite" style={{ background: bg, color: fg }}>
         <div className="od-next-title">{step.title}</div>
         <div className="od-next-body">{step.body}{step.key === 'checkout' && order.pay_by ? ' Please check out soon: unpaid orders are cancelled after a few days.' : ''}</div>
         {payError ? <div role="alert" style={{ color: '#A33B24', fontSize: 13, marginTop: 6 }}>{payError}</div> : null}
@@ -72,7 +77,7 @@ export function OrderDetails({ order, loading, error, onBack, onAction, onClaim,
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
       <section className="od-card" aria-labelledby="od-tl">
         <h3 id="od-tl" className="od-h">Where it is</h3>
@@ -115,7 +120,7 @@ export function OrderDetails({ order, loading, error, onBack, onAction, onClaim,
       <section className="od-more" id="order-review" aria-label="Reviews, claims and returns">
         <OrderCard detail order={order} onAction={onAction} onClaim={onClaim} onViewClaim={onViewClaim} onReview={onReview} onCheckout={onCheckout} onReload={onReload} />
       </section>
-      <p className="od-help">Buyer Protection: the seller is only paid once you confirm your item arrived. If it doesn't, or isn't as described, open a claim within 2 days of delivery.</p>
+      <p className="od-help">Buyer Protection: the seller is paid once you confirm your item is OK, or automatically 2 days after delivery if you don't respond (5 days for a seller's first sales). If it doesn't arrive, or isn't as described, open a claim before then.</p>
     </div>
   )
 }

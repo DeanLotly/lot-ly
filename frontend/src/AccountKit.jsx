@@ -1,4 +1,6 @@
 import { DeliveryChoice, HowThisWorks, FEE_LINE } from './CheckoutExplain49.jsx'
+import { AcceptItem, sellerPayoutLine } from './Accept67.jsx'
+import { NEW_SELLER_SALES, NEW_SELLER_HOLD_DAYS, priceCapText } from '../../shared/new-seller-limits.js'
 import { useEffect, useRef, useState } from 'react'
 import { CLAIM_HELP } from '../../shared/help.js'
 import { AccountEmpty } from './Empty50.jsx'
@@ -859,7 +861,11 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
             <div key={u.id} style={{ background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 12, marginBottom: 8 }}>
               <div style={{ fontWeight: 600 }}>{u.name || u.username || u.email} {u.is_demo ? '· demo' : ''}{u.is_admin ? ' · admin' : ''}</div>
               <div style={{ fontSize: 12, color: '#666' }}>{u.email} · id {u.id.slice(0, 8)}{u.suspended_at ? ' · SUSPENDED: ' + (u.suspend_reason || '') : ''}</div>
+              <div className="admin-seller-limits" style={{ fontSize: 12, color: '#444', marginTop: 4 }}>
+                {u.is_admin || u.is_demo ? 'Seller limits: not applied (admin or demo account)' : u.seller_limits_lifted ? 'Seller limits: lifted by an admin' : u.seller_is_new ? 'New seller (' + (u.completed_sales || 0) + ' of ' + NEW_SELLER_SALES + ' sales): ' + priceCapText() + ' price limit, ' + NEW_SELLER_HOLD_DAYS + '-day payout hold' : 'Seller limits: none (' + NEW_SELLER_SALES + ' or more completed sales)'}
+              </div>
               <button type="button" onClick={() => loadTrust(u.id)} style={{ marginTop: 8, marginRight: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Trust signals</button>
+              {!u.is_admin && !u.is_demo && <button type="button" className="admin-lift-limits" onClick={() => act('/api/admin/users/' + u.id + '/seller-limits', { lifted: !u.seller_limits_lifted })} style={{ marginTop: 8, marginRight: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>{u.seller_limits_lifted ? 'Put new-seller limits back' : 'Lift new-seller limits'}</button>}
               {!u.is_admin && !u.suspended_at && <button type="button" onClick={() => { const reason = window.prompt('Reason for suspension?'); if (!reason) return; act('/api/admin/users/' + u.id + '/suspend', { reason }) }} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Suspend</button>}
               {u.suspended_at && !u.is_admin && <button type="button" onClick={() => act('/api/admin/users/' + u.id + '/unsuspend', { action: 'unsuspend' })} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd', background: '#fff', fontSize: 12 }}>Unsuspend</button>}
             </div>
@@ -1326,14 +1332,11 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
       {order.status === 'shipped' && !(detail && !isSeller) && (
         <button disabled={busy} onClick={() => act('deliver')} style={btn}>Mark as delivered</button>
       )}
-      {!isSeller && !detail && order.status === 'delivered' && !order.claim_active && (
-        <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I received it</button>
-      )}
-      {!isSeller && !detail && order.status === 'picked_up' && !order.claim_active && (
-        <button disabled={busy} onClick={() => act('confirm')} style={{ ...btn, background: '#2a7' }}>Confirm I picked it up</button>
+      {!isSeller && !detail && (order.status === 'delivered' || order.status === 'picked_up') && !order.claim_active && (
+        <AcceptItem compact order={order} busy={busy} onAccept={() => act('confirm')} onProblem={() => (order.can_claim && onClaim ? onClaim(order) : onDetails && onDetails(order))} />
       )}
       {!isSeller && !detail && order.status === 'pending' && <div style={{ fontSize: 12, color: '#6b6b6b' }}>{pickup ? 'Waiting for pickup. The seller will mark it when you collect the item.' : (order.handling_paused ? 'Waiting for the seller to ship. They are away right now, so the shipping clock is paused until they are back.' : 'Waiting for the seller to ship.')}</div>}
-      {isSeller && (order.status === 'delivered' || order.status === 'picked_up') && <div style={{ fontSize: 12, color: '#6b6b6b' }}>Waiting for the buyer to confirm {pickup ? 'pickup' : 'receipt'}.</div>}
+      {isSeller && (order.status === 'delivered' || order.status === 'picked_up') && <div className="seller-payout-line" style={{ fontSize: 12, color: '#6b6b6b' }}>{sellerPayoutLine(order) || ('Waiting for the buyer to confirm ' + (pickup ? 'pickup' : 'receipt') + '.')}</div>}
       {order.status === 'confirmed' && !detail && <div style={{ fontSize: 12, color: '#2a7', fontWeight: 600 }}>Order complete</div>}
       {order.status === 'confirmed' && (() => {
         const mine = localReview || order.my_review

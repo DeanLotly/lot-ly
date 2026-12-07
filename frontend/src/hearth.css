@@ -1833,3 +1833,19 @@ body.item-overlay-open .site-footer {
     padding: 24px 20px calc(20px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+
+/* ---- Feature 67: accept item ---- */
+[data-theme="hearth"] .accept-card { background: #E8F4EC; color: #1C4A32; border: 1.5px solid #B9D9C5; border-radius: 14px; padding: 16px; }
+[data-theme="hearth"] .accept-title { font-family: var(--font-display); font-size: 21px; font-weight: 700; margin-bottom: 4px; }
+[data-theme="hearth"] .accept-title.is-small { font-size: 16px; }
+[data-theme="hearth"] .accept-body { font-size: 14.5px; line-height: 1.45; }
+[data-theme="hearth"] .accept-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+[data-theme="hearth"] .accept-btn { flex: 1 1 160px; min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1.5px solid #1C4A32; background: #fff; color: #1C4A32; font-size: 15px; font-weight: 700; cursor: pointer; }
+[data-theme="hearth"] .accept-btn.is-primary { background: #1C6B45; border-color: #1C6B45; color: #fff; }
+[data-theme="hearth"] .accept-btn:disabled { opacity: 0.6; cursor: default; }
+[data-theme="hearth"] .accept-timer { margin-top: 12px; font-size: 13.5px; color: #1C4A32; }
+[data-theme="hearth"] .accept-card.is-compact { padding: 12px; margin-top: 6px; }
+[data-theme="hearth"] .accept-card.is-compact .accept-body { font-size: 13px; }
+[data-theme="hearth"] .accept-card.is-compact .accept-btn { min-height: 44px; font-size: 14px; }
+@media (max-width: 520px) { [data-theme="hearth"] .accept-btn { flex-basis: 100%; } }
