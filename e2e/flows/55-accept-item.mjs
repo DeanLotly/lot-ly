@@ -37,12 +37,12 @@ test("accept item: a prominent card with the date, 'Everything's OK' asks first,
   await card.getByRole('button', { name: 'I have a problem' }).waitFor({ timeout: 10000 })
   const o = await overflow(page)
   ok(o.over <= 0 && !o.wide.length, 'no sideways scroll ' + JSON.stringify(o))
-  if (sh) await page.screenshot({ path: sh + `/accept-card-${t.project}.png`, fullPage: true })
+  if (sh) { await page.screenshot({ path: sh + `/accept-card-${t.project}.png`, fullPage: true }); await card.screenshot({ path: sh + `/accept-card-only-${t.project}.png` }) }
 
   // Tapping Everything's OK asks once, and "Go back" changes nothing.
   await card.getByRole('button', { name: "Everything's OK" }).click()
   await text(page, /you can't open a claim/)
-  if (sh) await page.screenshot({ path: sh + `/accept-confirm-${t.project}.png`, fullPage: true })
+  if (sh) { await page.screenshot({ path: sh + `/accept-confirm-${t.project}.png`, fullPage: true }); await card.screenshot({ path: sh + `/accept-confirm-only-${t.project}.png` }) }
   await page.getByRole('button', { name: 'Go back' }).click()
   eq((await orderOf(buyer, oid)).status, 'delivered', 'still waiting after Go back')
   await card.getByRole('button', { name: "Everything's OK" }).click()
@@ -73,7 +73,7 @@ test("accept item: 'I have a problem' goes straight to the claim form, and the p
   eq((await orderOf(buyer, oid)).status, 'delivered', 'nothing is confirmed by looking at the form')
 })
 
-test('new seller guards: 5-day hold, 2-day hold once trusted, $250 cap on create, edit and relist, and the admin override', { quick: true, quickMobile: false, timeout: 240000 }, async (t) => {
+test('new seller guards: 5-day hold, 2-day hold once trusted, $250 cap on create and edit, and the admin override', { quick: true, quickMobile: false, timeout: 240000 }, async (t) => {
   const seller = await t.user('grd67seller'), buyer = await t.user('grd67buyer'), trusted = await t.user('grd67trusted', { limitsLifted: true })
   const msg = 'New sellers can list items up to $250. This limit lifts after your first 3 completed sales.'
   // Price cap: $250.00 is fine, one cent over is not; the same for an edit.
