@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DeleteAccount } from './DeleteAccount.jsx'
 
 const card = { background: '#fff', borderRadius: 16, border: '1px solid #eee', padding: 24, maxWidth: 440, margin: '24px auto' }
 const input = { width: '100%', padding: 14, border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15, boxSizing: 'border-box' }
@@ -200,7 +201,7 @@ function ago(ts) {
   return Math.floor(s / 86400) + ' days ago'
 }
 
-export function SecuritySettings({ api, onToast, onLoggedOut }) {
+export function SecuritySettings({ api, onToast, onLoggedOut, go }) {
   const [sessions, setSessions] = useState([])
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState('')
@@ -265,6 +266,7 @@ export function SecuritySettings({ api, onToast, onLoggedOut }) {
         ))}
         <button disabled={!!busy} onClick={logoutAll} style={{ marginTop: 14, width: '100%', background: '#fff', color: '#a11', border: '1px solid #f0c0c0', borderRadius: 10, padding: '12px 14px', fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 44 }}>Log out everywhere</button>
       </div>
+      <DeleteAccount api={api} onToast={onToast} onLoggedOut={onLoggedOut} go={go} />
     </div>
   )
 }

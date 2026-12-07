@@ -19,7 +19,7 @@ export const SECTION_HELP = {
   orders: 'Track, return or review what you bought', sales: 'Orders to ship, track and review', bids: 'Auctions you are bidding on', offers: 'Offers you made and received', returns: 'Start or follow a return', claims: 'Buyer Protection claims',
   dashboard: 'Sales, orders to ship and payouts', listings: 'Edit, relist or end your listings', settings: 'Vacation mode, shipping rules and replies',
   favorites: 'Listings you saved', following: 'Sellers you follow', recent: 'Listings you looked at lately', searches: 'Searches you saved, with alerts',
-  preferences: 'Tune your feed and categories', notifications: 'What you have been told about', email: 'Which emails we send you', security: 'Password and signing in', addresses: 'Where we ship your orders', support: 'Help and your support tickets',
+  preferences: 'Tune your feed and categories', notifications: 'What you have been told about', email: 'Which emails we send you', security: 'Password, signing in and deleting your account', addresses: 'Where we ship your orders', support: 'Help and your support tickets',
 }
 
 export const HUB_SECTIONS = ACCOUNT_AREAS.filter((a) => a.hub).map((a) => a.hub)
