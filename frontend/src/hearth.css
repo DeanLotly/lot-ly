@@ -1849,3 +1849,28 @@ body.item-overlay-open .site-footer {
 [data-theme="hearth"] .accept-card.is-compact .accept-body { font-size: 13px; }
 [data-theme="hearth"] .accept-card.is-compact .accept-btn { min-height: 44px; font-size: 14px; }
 @media (max-width: 520px) { [data-theme="hearth"] .accept-btn { flex-basis: 100%; } }
+
+/* Polish pass (Dec 7, 2026) */
+/* Keep the home-screen hint above the phone bottom bar so neither covers the other. */
+@media (max-width: 839px) {
+  [data-theme="hearth"] .pwa-hint { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+}
+/* iPhone Safari zooms the page in when a text field is smaller than 16px. Keep fields at 16px on phones. */
+@media (max-width: 767px) {
+  [data-theme="hearth"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  [data-theme="hearth"] select,
+  [data-theme="hearth"] textarea,
+  [data-theme="hearth"] .site-search.is-inline input {
+    font-size: 16px !important;
+  }
+}
+/* Bigger tap area for the logo link without changing how it looks. */
+@media (max-width: 767px) {
+  [data-theme="hearth"] .site-wordmark { display: inline-flex; align-items: center; min-height: 44px; }
+}
+/* Search filter chips and sort: at least 40px tall so they are easy to tap. */
+@media (max-width: 767px) {
+  [data-theme="hearth"] .filter-pill,
+  [data-theme="hearth"] .filter-sort { min-height: 40px; }
+  [data-theme="hearth"] .photo-zoom-open { min-height: 44px; }
+}

@@ -1151,7 +1151,8 @@ export default function App() {
     md.setAttribute('content', desc)
     let robots = document.querySelector('meta[name="robots"]')
     const gone = route.name === 'item' && selected && matchesItemParam(selected, route.id) && selected.status && selected.status !== 'active'
-    if (gone || route.name === 'notfound' || route.name === 'account' || route.name === 'payouts' || route.name === 'cart') {
+    const thinPage = route.name === 'search' || route.name === 'following'
+    if (gone || thinPage || route.name === 'notfound' || route.name === 'account' || route.name === 'payouts' || route.name === 'cart') {
       if (!robots) { robots = document.createElement('meta'); robots.setAttribute('name', 'robots'); document.head.appendChild(robots) }
       robots.setAttribute('content', (route.name === 'account' || route.name === 'payouts' || route.name === 'cart') ? 'noindex, nofollow' : 'noindex, follow')
     } else if (robots && !/^\/(account|cart|payouts|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {

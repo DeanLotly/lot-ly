@@ -1826,13 +1826,13 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
       <LotPicture keys={lot.image_keys} index={idx} lot={lot} alt={lotPhotoAlt(lot, idx)} sizes={HERO_SIZES} priority={idx === 0} loading={idx === 0 ? 'eager' : 'lazy'} draggable={false} onClick={() => { if (!swiped.current && list.length > 0) setZoomOpen(true) }} imgStyle={{ cursor: list.length > 0 ? 'zoom-in' : undefined }} />
       {list.length > 0 && <button type="button" className="photo-zoom-open" onClick={() => setZoomOpen(true)} aria-label="Zoom photo" style={{ position: 'absolute', bottom: 8, left: 10, background: 'rgba(0,0,0,0.55)', color: '#fff', border: 'none', borderRadius: 999, minWidth: 36, height: 36, padding: '0 11px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>⤢ Zoom</button>}
       {list.length > 1 && <div style={{ position: 'absolute', bottom: 10, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 10 }}>{idx + 1} / {list.length}</div>}
-      <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
-      <button onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
+      <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 22, cursor: 'pointer' }}>×</button>
+      <button onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'absolute', top: 12, left: 12, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 18, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
       {item.my_bid_state ? <div className="lot-photo" style={{ position: 'absolute', top: 14, left: 56 }}><BidStateBadge lot={item} /></div> : null}
       {list.length > 1 && (
         <>
-          <button onClick={prev} aria-label="Previous photo" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>‹</button>
-          <button onClick={next} aria-label="Next photo" style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>›</button>
+          <button onClick={prev} aria-label="Previous photo" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 22, cursor: 'pointer' }}>‹</button>
+          <button onClick={next} aria-label="Next photo" style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 22, cursor: 'pointer' }}>›</button>
         </>
       )}
     </div>
@@ -1872,7 +1872,7 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
           {item.listing_type !== 'fixed' && item.my_bid_state ? <div style={{ marginTop: 6 }}><BidStateBadge lot={item} /></div> : null}
         </div>
       </div>
-      {item.listing_type !== 'fixed' && active && <div style={{ fontSize: 14, color: '#a67c52', fontWeight: 600 }}><Countdown endsAt={item.ends_at} /></div>}
+      {item.listing_type !== 'fixed' && active && <div style={{ fontSize: 14, color: '#8B3410', fontWeight: 600 }}><Countdown endsAt={item.ends_at} /></div>}
     </div>
   )
 
@@ -2180,11 +2180,11 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
     <>
     {!desktop && typeof document !== 'undefined' && createPortal(
       <div data-item-boot-controls="1">
-        <button type="button" onClick={onClose} aria-label="Close" style={{ position: 'fixed', top: 12, right: 12, zIndex: 302, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>×</button>
-        <button type="button" onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'fixed', top: 12, left: 12, zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 16, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
+        <button type="button" onClick={onClose} aria-label="Close" style={{ position: 'fixed', top: 12, right: 12, zIndex: 302, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 22, cursor: 'pointer' }}>×</button>
+        <button type="button" onClick={() => onWatch && onWatch(lot.id)} aria-label={watched ? 'Unfavorite' : 'Favorite'} style={{ position: 'fixed', top: 12, left: 12, zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 18, cursor: 'pointer' }}>{watched ? '♥' : '♡'}</button>
         {photoCount > 1 ? <>
-          <button type="button" onClick={prev} aria-label="Previous photo" style={{ position: 'fixed', left: 10, top: 160, transform: 'translateY(-50%)', zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>‹</button>
-          <button type="button" onClick={next} aria-label="Next photo" style={{ position: 'fixed', right: 10, top: 160, transform: 'translateY(-50%)', zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 36, height: 36, fontSize: 20, cursor: 'pointer' }}>›</button>
+          <button type="button" onClick={prev} aria-label="Previous photo" style={{ position: 'fixed', left: 10, top: 160, transform: 'translateY(-50%)', zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 22, cursor: 'pointer' }}>‹</button>
+          <button type="button" onClick={next} aria-label="Next photo" style={{ position: 'fixed', right: 10, top: 160, transform: 'translateY(-50%)', zIndex: 302, background: 'rgba(255,255,255,0.9)', border: 'none', borderRadius: '50%', width: 44, height: 44, fontSize: 22, cursor: 'pointer' }}>›</button>
         </> : null}
       </div>,
       document.body

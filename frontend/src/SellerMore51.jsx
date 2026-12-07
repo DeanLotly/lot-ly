@@ -1,4 +1,4 @@
-import { lotThumb, money, parseTiers } from './lib.jsx'
+import { money, parseTiers, LotPicture } from './lib.jsx'
 import { CombinedShipNote } from './Away46.jsx'
 import { bundlePrompt } from '../../shared/bundle-prompt.js'
 
@@ -39,7 +39,7 @@ export function MoreFromSeller({ lot, items, cart, onOpen, onSeeAll }) {
             <div role="listitem" key={it.id} style={{ width: 140, flex: '0 0 140px' }}>
               <button type="button" onClick={() => onOpen && onOpen(it)} aria-label={`${it.title}, ${money(it.current_bid)}`} style={{ display: 'block', width: '100%', padding: 0, border: 'none', background: 'none', textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit' }}>
                 <span style={{ display: 'block', height: 140, borderRadius: 10, overflow: 'hidden', background: '#f0ebe6' }}>
-                  <img src={lotThumb(it.image_keys)} alt="" width="140" height="140" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                  <LotPicture keys={it.image_keys} lot={it} alt="" sizes="140px" />
                 </span>
                 <span style={{ display: 'block', fontSize: 12, fontWeight: 600, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</span>
                 <span style={{ display: 'block', fontSize: 12, color: '#4a3d30' }}>{money(it.current_bid)}</span>
@@ -85,7 +85,9 @@ export function FavoriteRows({ lots, onOpen, nowSec }) {
           return (
             <li key={l.id}>
               <button type="button" onClick={() => onOpen(l)} style={{ display: 'flex', gap: 12, alignItems: 'center', width: '100%', textAlign: 'left', background: '#fff', border: '1px solid ' + (d ? '#f0c9a8' : '#eee'), borderRadius: 12, padding: 10, cursor: 'pointer', font: 'inherit', color: 'inherit', minHeight: 64 }}>
-                <img src={lotThumb(l.image_keys)} alt="" width="56" height="56" loading="lazy" decoding="async" style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', background: '#f0ebe6', flex: '0 0 56px' }} />
+                <span style={{ display: 'block', width: 56, height: 56, borderRadius: 8, overflow: 'hidden', background: '#f0ebe6', flex: '0 0 56px' }}>
+                  <LotPicture keys={l.image_keys} lot={l} alt="" sizes="56px" />
+                </span>
                 <span style={{ minWidth: 0, flex: 1 }}>
                   <span style={{ display: 'block', fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title}</span>
                   <span style={{ display: 'block', fontSize: 13, color: '#4a3d30' }}>
