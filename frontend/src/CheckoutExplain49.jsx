@@ -38,8 +38,8 @@ export function HowThisWorks({ pickup }) {
       {open && (
         <div id="how-this-works-panel" style={{ fontSize: 13, color: '#333', paddingTop: 2 }}>
           <p style={row}><b>What you pay.</b> The item, the Buyer Protection fee{pickup ? '' : ' and shipping'}. That's all. The fee is 5% of the item price plus $0.70.</p>
-          <p style={row}><b>When the seller is paid.</b> Only after you confirm your item arrived{pickup ? ' (or you collected it)' : ''}. If you don't confirm, it happens by itself 2 days after delivery.</p>
-          <p style={row}><b>If something is wrong.</b> If it doesn't arrive or isn't as described, open a claim within 2 days of delivery for a full refund.</p>
+          <p style={row}><b>When the seller is paid.</b> Only after you confirm your item arrived{pickup ? ' (or you collected it)' : ''}. If you don't confirm, it happens by itself 2 days after delivery (5 days for a seller's first sales).</p>
+          <p style={row}><b>If something is wrong.</b> If it doesn't arrive or isn't as described, open a claim before then (2 days after delivery, or 5 for a seller's first sales) for a full refund.</p>
           <p style={{ ...row, marginBottom: 0 }}><a href={BUYER_PROTECTION_HELP} style={{ color: '#1b6b45' }}>How Buyer Protection works</a> · <a href={FEE_HELP} style={{ color: '#1b6b45' }}>Fees</a></p>
         </div>
       )}

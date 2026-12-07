@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { INFO_ROUTES, isInfoRoute, PAGE_META } from './page-meta.js'
 import { apiFetch, authHeaders, usePublicConfig } from './lib.jsx'
 import { ContactSupportForm } from './SupportInbox.jsx'
+import { NEW_SELLER_SALES, STANDARD_HOLD_DAYS, NEW_SELLER_HOLD_DAYS, word, priceCapText } from '../../shared/new-seller-limits.js'
 import {
   HELP_ARTICLES, HELP_CATEGORIES, articlesInCategory, helpArticle, helpArticlePath,
   helpBody, helpCategory, helpCategoryPath, parseHelpPath, searchHelp,
@@ -9,6 +10,9 @@ import {
 } from '../../shared/help.js'
 
 export { INFO_ROUTES, isInfoRoute, PAGE_META }
+
+// "two days, or five days for a seller's first three sales"
+const HOLD = `${word(STANDARD_HOLD_DAYS)} days, or ${word(NEW_SELLER_HOLD_DAYS)} days for a seller’s first ${word(NEW_SELLER_SALES)} sales`
 
 const wrap = { maxWidth: 720, margin: '0 auto 24px', background: '#fff', border: '1px solid #eee', borderRadius: 16, padding: '22px 20px 28px', lineHeight: 1.55, color: '#222', fontSize: 15 }
 const h1 = { fontSize: 26, fontWeight: 800, letterSpacing: '-0.4px', margin: '0 0 8px' }
@@ -205,6 +209,7 @@ function Terms({ go }) {
       <p style={p}>Sellers are responsible for their listings, including photos, descriptions, condition, price, shipping or pickup, and getting the item to the buyer. Buyers are responsible for paying through Lot-ly and providing a valid shipping address when an order is shipped.</p>
       <p style={p}>A bid, an accepted offer, and a completed checkout are commitments to complete that purchase, subject to these terms and the order and claim rules on the site. If you win an auction or a seller accepts your offer, you have three days to check out. If you do not, the order is cancelled.</p>
       <p style={p}>Some listings are marked as samples. Those demo listings are not for sale.</p>
+      <p style={p}>New sellers have limits to protect buyers. Until a seller has {NEW_SELLER_SALES} completed sales, they can list items up to {priceCapText()} and their payout is held {NEW_SELLER_HOLD_DAYS} days after delivery instead of {STANDARD_HOLD_DAYS}. If the buyer confirms the order sooner, the seller is paid right away. A completed sale is a confirmed order with no claim decided against the seller. We can lift these limits for a seller at our discretion.</p>
 
       <h2 style={h2}>3. Fees and payments</h2>
       <p style={p}>At checkout you pay the item price (or the accepted offer, or a bundle subtotal after any discount), shipping when it applies, and a Buyer Protection fee. The fee is 5% of the item subtotal plus $0.70, rounded to the nearest cent. On a bundle it is charged once on the discounted subtotal, not once per item. Shipping is not part of that subtotal. The seller does not receive this fee. See <A href={FEE_HELP}>Fees at checkout</A> for a worked example.</p>
@@ -219,8 +224,8 @@ function Terms({ go }) {
       <p style={p}>You can cancel an order that has been paid but not yet shipped. If a paid order is still unshipped 4 days after the handling time, it is cancelled automatically and the buyer is refunded in full.</p>
 
       <h2 style={h2}>5. Buyer Protection, claims, and returns</h2>
-      <p style={p}>Buyer Protection is included on checkout. After an order is marked delivered or picked up, you have two days to confirm you received it or to open a claim. If you do neither, and there is no open claim or active return, the order is confirmed automatically after those two days. The seller is paid only after confirmation.</p>
-      <p style={p}>You can also open a claim while the order is marked shipped. You cannot open a claim on an order that is still waiting to be shipped, already confirmed, already refunded, or after that two-day window. An order can have at most three claims, and only one claim open at a time.</p>
+      <p style={p}>Buyer Protection is included on checkout. After an order is marked delivered or picked up, you can confirm it is OK (Everything’s OK) or open a claim. If you do neither, and there is no open claim or active return, the order is confirmed automatically after {HOLD}. Once an order is confirmed you can no longer open a claim. The seller is paid only after confirmation.</p>
+      <p style={p}>You can also open a claim while the order is marked shipped. You cannot open a claim on an order that is still waiting to be shipped, already confirmed, already refunded, or after that window closes ({HOLD} after delivery or pickup). An order can have at most three claims, and only one claim open at a time.</p>
       <p style={p}>You can claim that the item was not received, is not as described, arrived damaged, appears counterfeit, or some other problem. Opening a claim holds the seller’s payout until it is resolved. The seller can refund you, offer a return, or dispute the claim. Either of you can ask Lot-ly to step in. If a claim is resolved in your favor, or the seller refunds the order, you get a full refund of the item amount, the Buyer Protection fee, and shipping. See <A href={BUYER_PROTECTION_HELP}>How Buyer Protection works</A> and <A href={CLAIM_HELP}>Opening a claim</A>.</p>
       <p style={p}>Separate from a claim, each listing has a return policy chosen by the seller: no returns, 14-day returns, or 30-day returns, counted from delivery or pickup. If the seller allows returns, you can request one during that window even if the order has already been confirmed. The seller can accept or decline. A return in progress also holds the seller’s payout.</p>
 
