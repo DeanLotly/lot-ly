@@ -6,7 +6,7 @@ import {
   parseQuantity, parseVariants, variantLabel, optionState, findVariant, parseBuyQty, maxBuyQty, lineLabel, priceFromOf,
   planVariantSync, isSizeDim, unitPriceOf, MAX_BUY_QTY,
 } from "../../shared/variants.js";
-import { sellFromStock, stockWriteStatements, loadVariants, decrementStatement, stockLineStatement, afterSaleStatements } from "../src/stock.js";
+import { sellFromStock, stockWriteStatements, loadVariants, decrementStatement, stockLineStatement, afterSaleStatements, purchaseLotGate } from "../src/stock.js";
 
 // ---- pure helpers
 
@@ -277,3 +277,12 @@ test("stockWriteStatements: edit quantities in place, remove variations, and rea
   await env.DB.batch(stockWriteStatements(env, id, { quantity: 7 }, after, NOW));
   assert.deepEqual([getLot(raw, id).quantity, getLot(raw, id).variant_dims, (await loadVariants(env, id)).length], [7, null, 0]);
 });
+
+test("purchaseLotGate: a sold listing tells the next buyer it sold out (409), not a vague 400", () => {
+  assert.deepEqual(purchaseLotGate({ status: "sold", quantity: 0 }), { error: "Sorry, that just sold out.", code: "out_of_stock", status: 409 });
+  assert.deepEqual(purchaseLotGate({ status: "sold", quantity: null }), { error: "Sorry, that just sold out.", code: "out_of_stock", status: 409 }, "classic single-item sales also end as sold");
+  assert.deepEqual(purchaseLotGate({ status: "ended" }), { error: "Lot not available", status: 400 });
+  assert.equal(purchaseLotGate({ status: "active" }), null);
+  assert.deepEqual(purchaseLotGate(null), { error: "Lot not found", status: 404 });
+});
+

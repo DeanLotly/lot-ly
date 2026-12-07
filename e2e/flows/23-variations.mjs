@@ -21,7 +21,7 @@ test('stock: concurrent buyers never oversell, cancel restocks, sold out leaves 
   eq(lot.quantity, 2); eq(lot.stocked, true)
   const racers = await Promise.all([a, b, a, b, a].map((u) => buy(u, { lot_id: id, quantity: 1 })))
   eq(racers.filter((r) => r.status === 200).length, 2, 'exactly two buyers got one: ' + racers.map((r) => r.status).join(','))
-  ok(racers.filter((r) => r.status !== 200).every((r) => r.status === 409 && r.data.code === 'out_of_stock'), 'the rest were told it sold out')
+  ok(racers.filter((r) => r.status !== 200).every((r) => r.status === 409 && r.data.code === 'out_of_stock'), 'the rest were told it sold out: ' + racers.map((r) => r.status + ':' + (r.data && r.data.code || r.data && r.data.error || '')).join(','))
   lot = await fresh('/api/lots/' + id, seller.token).then((d) => d.lot)
   eq(lot.quantity, 0); eq(lot.status, 'sold'); eq(lot.sold_out, true)
   const mine = [...(await orders(a)), ...(await orders(b))].filter((o) => o.lot_id === id)

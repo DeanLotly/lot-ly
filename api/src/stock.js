@@ -188,4 +188,16 @@ export const pickStock = async (env, lot, variantId, qtyRaw, { single = false, b
   return { variant, qty: q.value, unit: unitPriceOf(lot, variant), label: variant ? variantLabel(dims, variant) : null, stock };
 };
 
+
+/**
+ * Checkout reads the lot first. A racer that arrives after the last unit sold would otherwise
+ * see status !== 'active' and get a vague 400 "Lot not available". Tell them it sold out.
+ */
+export const purchaseLotGate = (lot) => {
+  if (!lot) return { error: "Lot not found", status: 404 };
+  if (lot.status === "sold") return { error: "Sorry, that just sold out.", code: "out_of_stock", status: 409 };
+  if (lot.status !== "active") return { error: "Lot not available", status: 400 };
+  return null;
+};
+
 export { parseDims };

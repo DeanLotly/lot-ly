@@ -7,7 +7,7 @@ import { similarSold, priceSuggestion } from "./pricing.js";
 import { dropAlertsApply, isMeaningfulDrop, priceDropNote, cartPriceDropNote, priceDropEventKey, underDropCap, DROP_NOTE_WINDOW } from "./price-drop.js";
 import { claimBuyItNow } from "./buy-it-now.js";
 import { priceNudgesFor, salesBreakdown, forgetInsights, watchersToNotify } from "./insights.js";
-import { sellFromStock, pickStock, resolveStockInput, stockWriteStatements, loadVariants, loadVariantsFor, publicVariant, decrementStatement, stockLineStatement, afterSaleStatements } from "./stock.js";
+import { sellFromStock, pickStock, resolveStockInput, stockWriteStatements, loadVariants, loadVariantsFor, publicVariant, decrementStatement, stockLineStatement, afterSaleStatements, purchaseLotGate } from "./stock.js";
 import { variantLabel, lineLabel, parseDims, isStocked, normSize, MAX_BUY_QTY } from "../../shared/variants.js";
 import { parseBuyNow, parseOfferRules, offerDecision, bundleOfferRules, AUTO_DECLINE_MESSAGE, buyNowAvailable } from "../../shared/negotiate.js";
 import { cancelAndRefund, announceCancellation, autoCancelStale } from "./cancel.js";
@@ -4861,8 +4861,7 @@ const handleRequest = async (request, env, ctx) => {
         return json({ status: "checked_out", order_id: order.id, ...quote, address });
       }
       const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(body.lot_id).first();
-      if (!lot) return json({ error: "Lot not found" }, 404);
-      if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
+      { const g = purchaseLotGate(lot); if (g) return json({ error: g.error, code: g.code }, g.status); }
       if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
       { const gr = await gateResponse(env, now, { actorId: userId, otherId: lot.seller_id, action: "buy", lot }); if (gr) return gr; }
       if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
@@ -4947,8 +4946,7 @@ const handleRequest = async (request, env, ctx) => {
         amount = order.amount;
       } else if (lotId) {
         lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lotId).first();
-        if (!lot) return json({ error: "Lot not found" }, 404);
-        if (lot.status !== "active") return json({ error: "Lot not available" }, 400);
+        { const g = purchaseLotGate(lot); if (g) return json({ error: g.error, code: g.code }, g.status); }
         if (lot.seller_id === userId) return json({ error: "You can't buy your own listing" }, 400);
         { const gr = await gateResponse(env, now, { actorId: userId, otherId: lot.seller_id, action: "buy", lot }); if (gr) return gr; }
         if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
