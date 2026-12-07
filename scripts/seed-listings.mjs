@@ -2,7 +2,7 @@
 /**
  * Idempotent seed of demo sellers + marketplace listings.
  *
- * Usage:
+ * Usage (add SEED_ONLY=id1,id2 to seed only some listings):
  *   CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... node scripts/seed-listings.mjs
  *
  * Demo sellers are inserted with password_hash = '!' (not a valid login).
@@ -79,13 +79,16 @@ for (const s of data.sellers) {
   );
 }
 
+// SEED_ONLY=id1,id2 seeds just those listings (a full run also reactivates ended and sold samples).
+const only = process.env.SEED_ONLY ? new Set(process.env.SEED_ONLY.split(",").map((x) => x.trim()).filter(Boolean)) : null;
 for (const l of data.listings) {
+  if (only && !only.has(l.id)) continue;
   const ends = l.listing_type === "fixed"
     ? now + 90 * 86400
     : now + Math.round((l.ends_in_hours || 48) * 3600);
   await query(
-    `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, ends_at, image_keys, status, created_at, color, material, measurements)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+    `INSERT INTO lots (id, seller_id, title, description, brand, category, condition, size, shipping, listing_type, starting_bid, current_bid, ends_at, image_keys, image_width, image_height, effective_price_cents, status, created_at, color, material, measurements)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        seller_id = excluded.seller_id,
        title = excluded.title,
@@ -100,11 +103,14 @@ for (const l of data.listings) {
        current_bid = MAX(lots.current_bid, excluded.current_bid),
        ends_at = excluded.ends_at,
        image_keys = excluded.image_keys,
+       image_width = COALESCE(excluded.image_width, lots.image_width),
+       image_height = COALESCE(excluded.image_height, lots.image_height),
+       effective_price_cents = COALESCE(lots.effective_price_cents, excluded.effective_price_cents),
        status = 'active',
        color = excluded.color,
        material = excluded.material,
        measurements = excluded.measurements`,
-    [l.id, l.seller_id, l.title, l.description, l.brand || "", l.category, l.condition, l.size || "", l.shipping || "", l.listing_type, l.price, l.price, ends, l.image_keys, now, l.color || "", l.material || "", l.measurements || ""]
+    [l.id, l.seller_id, l.title, l.description, l.brand || "", l.category, l.condition, l.size || "", l.shipping || "", l.listing_type, l.price, l.price, ends, l.image_keys, l.image_width ?? null, l.image_height ?? null, l.price, now, l.color || "", l.material || "", l.measurements || ""]
   );
 }
 

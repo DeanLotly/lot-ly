@@ -10,6 +10,8 @@ export CLOUDFLARE_ACCOUNT_ID=fcc1a7f0138fc7c918865da9bf321229
 node scripts/seed-listings.mjs
 ```
 
+A full run also reactivates the ended and sold samples. To seed only some listings, set `SEED_ONLY=id1,id2` (comma-separated listing ids). Listings may carry `image_width` and `image_height`; photos credited in `docs/photo-credits.md`.
+
 The committed seed creates demo sellers with an unusable password hash (`!`), so they cannot be logged into from the repo alone. Messages still land on those accounts. To enable login (for example to reply as a seller), keep a local file — never committed — at `/workspace/lot-ly-notes/demo-sellers.json`:
 
 ```json
