@@ -71,7 +71,8 @@ import { checkReplyReport, fileReplyReport, listReplyQueue, removeReply, restore
 import { buildLabelPreview } from "../../shared/label-preview.js";
 import { SHIP_FROM_SELECT, shipFromOf, parseShipFrom, sellerShipFromZip, presetWithDefaultZip } from "./ship-from.js";
 import { checkReplyText, replyPublic, canEditReply, shapeReviewReplies } from "./review-replies.js";
-import { isLegacyHost, legacyHostAllows, bodyTooLarge, validImageKey, turnstileEnabled, verifyTurnstile, isQaRequest, TURNSTILE_ERROR } from "./abuse.js";
+import { apnsConfigured, fcmConfigured, PUSH_TYPES, sendPushForNotification, registerPushToken, unregisterPushToken } from "./push.js";
+import { isLegacyHost, legacyHostAllows, bodyTooLarge, validImageKey, turnstileEnabled, verifyTurnstile, isAppOriginRequest, isQaRequest, TURNSTILE_ERROR } from "./abuse.js";
 import { handleAnalyticsRoutes, excludedUserSql, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
@@ -164,6 +165,9 @@ const notify = async (env, now, rec) => {
     const inserted = !!(r && r.meta && r.meta.changes);
     if (inserted && !rec.noEmail) {
       try { queueNotificationEmail(env, now, { ...rec, id, eventKey }); } catch (_e) { /* email must never break notify */ }
+    }
+    if (inserted && !rec.noPush && PUSH_TYPES.has(type)) {
+      try { track(sendPushForNotification(env, now, { ...rec, id, eventKey })); } catch (_e) { /* push must never break notify */ }
     }
     return inserted;
   } catch (_e) {
@@ -1946,7 +1950,7 @@ const handleRequest = async (request, env, ctx) => {
     }
 
     if (path === "/api/config" && request.method === "GET") {
-      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ...stripePublicConfig(env), ...(turnstileEnabled(env) ? { turnstile_site_key: env.TURNSTILE_SITE_KEY } : {}) });
+      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ...stripePublicConfig(env), push: { ios: apnsConfigured(env), android: fcmConfigured(env) }, ...(turnstileEnabled(env) ? { turnstile_site_key: env.TURNSTILE_SITE_KEY } : {}) });
     }
     if (path === "/api/sitemap" && request.method === "GET") {
       return publicGet(600, async () => {
@@ -2024,7 +2028,7 @@ const handleRequest = async (request, env, ctx) => {
       const generic = json({ ok: true, message: "If that email has a Lot-ly account, a reset link is on its way." });
       try {
         const body = await readJson();
-        if (!isQaRequest(env, request) && !(await verifyTurnstile(env, body.turnstile_token, clientIp)).ok) return json({ error: TURNSTILE_ERROR, turnstile: true }, 400);
+        if (!isQaRequest(env, request) && !(await verifyTurnstile(env, body.turnstile_token, clientIp, fetch, { appOrigin: isAppOriginRequest(request) })).ok) return json({ error: TURNSTILE_ERROR, turnstile: true }, 400);
         const email = String(body.email || "").trim().toLowerCase();
         if (!email || email.length > 254 || !email.includes("@")) return generic;
         if (!(await rateAllow(env, `forgot:ip:${clientIp}`, 10, 3600, now))) return generic;
@@ -2136,7 +2140,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!(await rateAllow(env, `register:ip:${clientIp}`, 8, 3600, now))) return tooMany();
         const body = await readJson();
         // Bot check before any password hashing or database work (only when Turnstile keys are configured).
-        if (!isQaRequest(env, request) && !(await verifyTurnstile(env, body.turnstile_token, clientIp)).ok) return json({ error: TURNSTILE_ERROR, turnstile: true }, 400);
+        if (!isQaRequest(env, request) && !(await verifyTurnstile(env, body.turnstile_token, clientIp, fetch, { appOrigin: isAppOriginRequest(request) })).ok) return json({ error: TURNSTILE_ERROR, turnstile: true }, 400);
         const email = normalizeEmail(body.email);
         const password = typeof body.password === "string" ? body.password : "";
         const name = String(body.name || "").trim().slice(0, 80);
@@ -2239,6 +2243,22 @@ const handleRequest = async (request, env, ctx) => {
       const done = await deleteAccount(env, now, userId);
       if (!done.ok) return json({ error: done.blockers[0].text, blockers: done.blockers }, 409);
       return json({ ok: true });
+    }
+    // The apps register their phone push token here after the member says yes to notifications, and remove it on sign-out.
+    if (path === "/api/me/push-token" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      if (!(await rateAllow(env, `pushtoken:user:${userId}`, 30, 3600, now))) return tooMany();
+      if (!(await rateAllow(env, `pushtoken:ip:${clientIp}`, 120, 3600, now))) return tooMany();
+      const r = await registerPushToken(env, userId, await readJson(), now);
+      return r.ok ? json({ ok: true }) : json({ error: r.error }, r.status);
+    }
+    if (path === "/api/me/push-token/remove" && request.method === "POST") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Unauthorized" }, 401);
+      if (!(await rateAllow(env, `pushtoken:user:${userId}`, 30, 3600, now))) return tooMany();
+      const r = await unregisterPushToken(env, userId, await readJson());
+      return r.ok ? json({ ok: true }) : json({ error: r.error }, r.status);
     }
     if (path === "/api/sessions" && request.method === "GET") {
       const sess = await getSession();

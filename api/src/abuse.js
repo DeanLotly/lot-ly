@@ -43,7 +43,22 @@ export const turnstileEnabled = (env) => !!(env && env.TURNSTILE_SECRET_KEY && e
  * Verify a Turnstile token. Returns { ok, reason }. A missing/invalid token is a failure; if Cloudflare's verify
  * endpoint itself is unreachable we fail OPEN, because spammers cannot cause that and signups should not stop.
  */
-export const verifyTurnstile = async (env, token, ip, fetchImpl = fetch) => {
+export const TURNSTILE_WEB_HOSTS = ["lot-ly.com", "www.lot-ly.com"];
+/** The app's WebView pages run on "localhost" (capacitor://localhost on iPhone, https://localhost on Android). */
+export const APP_ORIGINS = ["capacitor://localhost", "https://localhost"];
+export const isAppOriginRequest = (request) => APP_ORIGINS.includes(request.headers.get("origin") || "");
+/**
+ * Turnstile reports the hostname the widget was solved on. The widget itself also allows "localhost" (for the app), so we
+ * check it here: a token solved on localhost is only good for a request that comes from the app's origin; a web request
+ * (Origin https://lot-ly.com or none) must carry a token solved on lot-ly.com or www.lot-ly.com.
+ */
+export const turnstileHostAllowed = (hostname, appOrigin) => {
+  if (!hostname) return true; // older siteverify replies / tests that do not echo a hostname
+  const h = String(hostname).toLowerCase();
+  if (TURNSTILE_WEB_HOSTS.includes(h)) return true;
+  return h === "localhost" && !!appOrigin;
+};
+export const verifyTurnstile = async (env, token, ip, fetchImpl = fetch, opts = {}) => {
   if (!turnstileEnabled(env)) return { ok: true, reason: "disabled" };
   const t = typeof token === "string" ? token.trim() : "";
   if (!t || t.length > 2048) return { ok: false, reason: "missing" };
@@ -53,7 +68,9 @@ export const verifyTurnstile = async (env, token, ip, fetchImpl = fetch) => {
     const res = await fetchImpl("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form });
     if (!res.ok) return { ok: true, reason: "verify-unavailable" };
     const data = await res.json();
-    return data && data.success ? { ok: true, reason: "ok" } : { ok: false, reason: "rejected" };
+    if (!(data && data.success)) return { ok: false, reason: "rejected" };
+    if (!turnstileHostAllowed(data.hostname, opts.appOrigin)) return { ok: false, reason: "hostname" };
+    return { ok: true, reason: "ok" };
   } catch (_e) {
     return { ok: true, reason: "verify-unavailable" };
   }
