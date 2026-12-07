@@ -24,13 +24,14 @@ Verified from this box (7 Dec 2026): a preflight from `capacitor://localhost` an
 Then the app is the live site in a native shell: no CORS, WAF or Turnstile questions, and web fixes appear instantly, but
 review risk under 4.2 is higher and there is no offline screen. Turn on only if the bundled build hits a blocker.
 
-### Things to finish in phase 2 (not blockers for building)
+### Phase 2 status
 
-- **Turnstile on signup and password reset.** The bot check widget must allow the hostname `localhost` (Cloudflare dashboard → Turnstile → the Lot-ly widget → Hostname management → add `localhost`). Until then, signup inside the app may not get a token. Sign-in is not affected.
-- **Push notifications** need a registration endpoint (`POST /api/push/register` storing the device token) and a sender in the cron (APNs and FCM). The plugin is installed; nothing sends yet.
-- **Camera for listing photos**: the file input already offers "Take photo" on phones, which works in both WebViews. `@capacitor/camera` is installed for a nicer picker if wanted.
-- **Universal Links and App Links** so a lot-ly.com link opens the app: needs `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` served from the site Worker, plus the app's team id and signing fingerprint.
-- **Status bar and keyboard**: plugins are installed and configured; check the sell form and message composer on a real device.
+Done:
+- **Turnstile** accepts the app (section 8). **Push notifications** are built end to end and switch on when the provider secrets exist (section 9). **Links** to lot-ly.com open the app once the two team values are filled in (section 10). **Android debug APK** builds (section 3). **Reviewer account** exists (section 11).
+
+Still open (phase 3):
+- Camera for listing photos: the file input already offers "Take photo" on phones, which works in both WebViews. `@capacitor/camera` is installed for a nicer picker if wanted. Check on a real device, along with the status bar and the sell/message keyboard behaviour.
+- First signed iOS build and TestFlight (needs the Apple account), Play internal testing (needs the Play account).
 
 ## 2. What is in the repo
 
@@ -62,8 +63,17 @@ npx cap open android    # Android Studio (JDK 21 + Android SDK)
 Apple requires builds made with **Xcode 26 or later (iOS 26 SDK)** since 28 April 2026. Google Play requires new apps and updates to **target
 Android 16 (API 36)** since 31 August 2026. Capacitor 9 is installed; confirm in its release notes that it supports those versions and check `targetSdkVersion` in `mobile/android/variables.gradle` after `cap add`.
 
-Tested here: `cap add ios`, `cap add android` and `cap sync` run clean on Linux. Not done here: an Android debug build (needs a JDK and the Android SDK,
-about 1 GB) and anything that needs Xcode. The first cloud build is the first real compile.
+Tested here: `cap add ios`, `cap add android` and `cap sync` run clean on Linux, and **an Android debug APK builds** (`app-debug.apk`, 10 MB, package com.lotly.app, minSdk 26, target 37).
+Not done here: anything that needs Xcode. The first iOS cloud build is the first real iOS compile.
+
+**Building the Android debug APK yourself** (what was done on the box): Capacitor 9 needs **JDK 21** (JDK 17 fails with "Cannot find a Java installation matching languageVersion=21") and **Android platform 37**.
+```
+export JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/android-sdk     # cmdline-tools + platform-tools; accept licenses once
+cd mobile && node scripts/setup-native.mjs
+echo "sdk.dir=$ANDROID_HOME" > android/local.properties              # not committed
+cd android && ./gradlew assembleDebug                                  # -> app/build/outputs/apk/debug/app-debug.apk
+```
+Gradle downloads platform 37 and build-tools itself once the licenses are accepted. A debug APK is signed with the throwaway debug key: fine for a test phone, not for the Play Store.
 
 ## 4. Cloud builds
 
@@ -102,7 +112,7 @@ updating the web layer; native changes always need a new build. Not needed for t
 - **Required by Apple for apps with user content (rule 1.2):** report content (exists), **block users (done)**, filter objectionable content (message scanning and prohibited-item checks exist), published contact info (support in the Help Center). Rule 5.1.1(v): **delete account in the app (done, Account → Settings → Security)**.
 - Sign in with Apple is **not required**: Lot-ly only uses its own email and password. It becomes required if we ever add Google/Facebook sign-in.
 - Payments (rule 3.1.1): physical goods sold between people are exempt from In-App Purchase. A future paid "shop upgrade" sold inside the iPhone app would need Apple's In-App Purchase (30%/15% cut) unless it's sold on the website only.
-- Push notifications: an APNs auth key (`.p8`) from the Apple Developer account when push is built.
+- Push notifications: an APNs auth key (`.p8`) from the Apple Developer account (section 9).
 
 **Google Play Console**
 - Icon 512×512; feature graphic 1024×500; at least 2 phone screenshots (16:9 or 9:16, 320–3840 px).
@@ -134,6 +144,33 @@ updating the web layer; native changes always need a new build. Not needed for t
    - Android: an **upload keystore** (`.jks`/`.keystore`) with its alias and passwords. Easiest is to let Codemagic generate it; Levi must keep a backup. Enroll in **Play App Signing**.
    - Play Console API **service account JSON** for automatic uploads (optional; manual first upload works).
 5. **Decisions:** the app icon and screenshots (or approve the placeholder "L" mark), a support email/phone for the store listing, and the reviewer test account.
-6. **Later:** an APNs key (`.p8`) and a Firebase project (`google-services.json`) for push; Stripe keys before real payments.
+6. **For push and links** (sections 9 and 10): the Apple Team ID, an APNs key (`.p8`) with its Key ID, a Firebase project with a service-account JSON and `google-services.json`, and the Android signing SHA-256 fingerprint. Stripe keys before real payments.
 
 Send keys as files through the secure upload, never in chat. Nothing in this repo contains a secret: `mobile/.gitignore` excludes keystores, `.p12` and provisioning profiles.
+
+## 8. Turnstile (the bot check on signup and password reset)
+
+The widget "Lot-ly signup and password reset" now allows the hostnames `lot-ly.com`, `www.lot-ly.com` and `localhost` (the app's WebView pages are `capacitor://localhost` and `https://localhost`, which Turnstile sees as `localhost`). Web protection is not weakened, because the API also checks which hostname a token was solved on (`api/src/abuse.js`): a token solved on `localhost` is only accepted on a request whose `Origin` is one of the two app origins, and a web request must carry a token solved on `lot-ly.com` or `www.lot-ly.com`. Anything else is refused. Honest limit: someone can load their own page on `localhost`, solve the challenge there, and send the app's `Origin` from a script, so the app path is as strong as the challenge itself plus the existing per-IP and per-account limits, which still apply. Sign-in has no Turnstile.
+
+## 9. Push notifications
+
+- The app asks for permission **after the first message sent or first listing published** (a short explanation sheet first, then the system prompt), never on first launch. After a "yes", it registers the phone each time the member is signed in. Sign-out removes the phone's token.
+- API: `POST /api/me/push-token {platform: "ios"|"android", token}` and `POST /api/me/push-token/remove {token}` (30/hour per member, 120/hour per IP; up to 8 phones per member; table `push_tokens`, migration 0060). `/api/config` reports `push: {ios, android}`, and the app only asks when the server can send for that platform.
+- Sending: every in-app notification goes through one function; these types also push: new message, offer received/accepted/declined/countered, item sold, order shipped, order delivered (this is also the "confirm you got it" reminder), claim opened/updated/resolved. Quiet hours from the member's notification settings hold pushes back. Dead tokens are deleted automatically.
+- **Nothing sends until these Worker secrets exist** (`wrangler secret put NAME` in `api/`); until then it is a clean no-op:
+  - Android (FCM HTTP v1): `FCM_SERVICE_ACCOUNT_JSON` (the whole Firebase service-account key file contents). `FCM_PROJECT_ID` is optional (read from the JSON).
+  - iPhone (APNs): `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY` (the `.p8` file contents). Optional: `APNS_BUNDLE_ID` (default `com.lotly.app`), `APNS_ENV` (`production` default; `sandbox` for builds run from Xcode).
+- Android also needs `google-services.json` from the Firebase project placed in `mobile/android/app/` before building (Capacitor's template applies the Google services plugin when the file exists). **Do not enable the FCM secret for an app build that lacks the file**: the Android push plugin crashes on register without it.
+- iPhone: the App ID needs the **Push Notifications** and **Associated Domains** capabilities turned on in the Apple Developer portal. `setup-native.mjs` writes the entitlements file (`aps-environment`, `applinks:lot-ly.com`).
+
+## 10. Opening lot-ly.com links in the app
+
+The site Worker serves `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` (`src/app-links.js`), with placeholders that match nothing until you set two plain variables on the **site** Worker (`wrangler.toml` `[vars]`, or the dashboard; they are not secrets):
+- `APPLE_TEAM_ID` = the 10-character Team ID (Apple Developer account, Membership details).
+- `ANDROID_SHA256_FINGERPRINTS` = the app signing certificate's SHA-256, colon-separated; several separated by commas. With Play App Signing, copy it from Play Console → App integrity → App signing key certificate (plus the upload key's if you test builds signed with it).
+
+The API, `/assets`, `/.well-known`, sitemaps and `robots.txt` never open the app; every other page does. The app routes an opened link to the same page inside the app (`appUrlOpen`). `setup-native.mjs` adds the `autoVerify` intent filter to the Android manifest. Check after filling in the values: Apple's validator (`https://app-site-association.cdn-apple.com/a/v1/lot-ly.com`, can lag about a day) and `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://lot-ly.com&relation=delegate_permission/common.handle_all_urls`.
+
+## 11. Reviewer account
+
+An account for Apple and Google reviewers exists with two listings and one delivered order. Its sign-in details are only in `/workspace/lot-ly-notes/reviewer-account.txt` on the box (mode 600); paste them into App Store Connect "Sign-in required" and Play Console "App access". It is a QA-flagged, limits-lifted member whose email does not match the `qa-e2e-*` pattern, so the e2e cleanup never deletes it; its listings are hidden from the public site (QA accounts are), and email to it is switched off. Do not delete it while a review is open. Recreate it with `/workspace/lot-ly-notes/mobile/make-reviewer.mjs` if needed.
