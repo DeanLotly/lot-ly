@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
 import './index.css'
 import './hearth.css'
+import { startTraffic } from './traffic72.js'
 
 document.documentElement.setAttribute('data-theme', 'hearth')
 
@@ -11,3 +12,5 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <App />
   </React.StrictMode>,
 )
+
+startTraffic()

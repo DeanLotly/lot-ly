@@ -3,7 +3,7 @@ import { SpotlightAction } from './Spotlight62.jsx'
 import { markEngaged } from './native.jsx'
 import { AcceptItem, sellerPayoutLine } from './Accept67.jsx'
 import { NEW_SELLER_SALES, NEW_SELLER_HOLD_DAYS, priceCapText } from '../../shared/new-seller-limits.js'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { CLAIM_HELP } from '../../shared/help.js'
 import { AccountEmpty } from './Empty50.jsx'
 import { AdminTickets } from './SupportInbox.jsx'
@@ -12,6 +12,7 @@ import { lotPhotoAlt } from '../../shared/notify-prefs.js'
 import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
 import { SalesTaxAdmin, SalesTaxCheckoutNote } from './SalesTax71.jsx'
+const AnalyticsAdmin = lazy(() => import('./Analytics72.jsx').then(m => ({ default: m.AnalyticsAdmin })))
 import {
   API,
   IMG_ORIGIN,
@@ -765,9 +766,11 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('listings', 'Listings')}
         {tab('reviews', 'Reviews')}
         {cardOn && tab('payments', 'Payments', pay && pay.flagged ? pay.flagged.length : (stats && stats.payments_flagged) || 0)}
+        {tab('analytics', 'Analytics')}
         {tab('salestax', 'Sales tax')}
         {tab('tickets', 'Support')}
       </div>
+      {view === 'analytics' && <Suspense fallback={<div style={{ color: '#8A7460', fontSize: 14, minHeight: 400 }}>Loading…</div>}><AnalyticsAdmin /></Suspense>}
       {view === 'salestax' && <SalesTaxAdmin />}
       {view === 'payments' && cardOn && (
         <div>
