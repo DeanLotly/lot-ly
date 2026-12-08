@@ -39,6 +39,7 @@ export function SiteFooter({ onGo }) {
             <p className="footer-col-title">Company</p>
             {link('/terms', 'Terms')}
             {link('/privacy', 'Privacy')}
+            {link('/copyright', 'Copyright')}
           </div>
         </div>
         <div className="footer-note">Lot-ly is a secondhand marketplace. {cardMode ? 'Card payments are processed securely by Stripe.' : "Card payments aren't available yet. Checkout records your order, but you won't be charged."}</div>
