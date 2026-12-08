@@ -13,6 +13,7 @@ import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
 import { SalesTaxAdmin, SalesTaxCheckoutNote } from './SalesTax71.jsx'
 import { ReviewQueue } from './ReviewQueue67.jsx'
+const ImportFromSite = lazy(() => import('./ImportFromSite66.jsx'))
 const AnalyticsAdmin = lazy(() => import('./Analytics72.jsx').then(m => ({ default: m.AnalyticsAdmin })))
 import {
   API,
@@ -345,23 +346,25 @@ export function PhotoManager({ photos, setPhotos }) {
   )
 }
 
-export function CreateModal({ onClose, onCreate, lot, limits }) {
+export function CreateModal({ onClose, onCreate, lot, limits, onImported }) {
   useLockBody()
   const modalRef = useRef(null)
-  useFocusTrap(true, modalRef, { onEscape: onClose })
+  const [showImport, setShowImport] = useState(false)
+  useFocusTrap(!showImport, modalRef, { onEscape: onClose }) // the import dialog has its own trap while it is open
   const editing = !!lot
+  const imported = !!(lot && lot.import_source) // a draft brought over from another site: category, condition and price are the seller's to choose
   const [formErr, setFormErr] = useState('')
   const [formHelp, setFormHelp] = useState('')
   const [title, setTitle] = useState(lot ? (lot.title || '') : '')
   const [brand, setBrand] = useState(lot ? (lot.brand || '') : '')
-  const [bid, setBid] = useState(lot ? String(((lot.current_bid || 0) / 100)) : '10')
+  const [bid, setBid] = useState(lot ? (imported && !lot.current_bid ? '' : String(((lot.current_bid || 0) / 100))) : '10')
   const [hours, setHours] = useState('24')
   const [autoRelist, setAutoRelist] = useState(lot && lot.auto_relist_max ? String(lot.auto_relist_max) : '0')
   const [listingType, setListingType] = useState(lot ? (lot.listing_type || 'auction') : 'auction')
   const [reserve, setReserve] = useState('')
   const [description, setDescription] = useState(lot ? (lot.description || '') : '')
-  const [category, setCategory] = useState(lot ? (lot.category || 'home') : 'home')
-  const [condition, setCondition] = useState(lot ? (normalizeCondition(lot.condition) || 'good') : 'good')
+  const [category, setCategory] = useState(lot ? (lot.category || (imported ? '' : 'home')) : 'home')
+  const [condition, setCondition] = useState(lot ? (normalizeCondition(lot.condition) || (imported ? '' : 'good')) : 'good')
   const [size, setSize] = useState(lot ? (lot.size || '') : '')
   const [color, setColor] = useState(lot ? (lot.color || '') : '')
   const [material, setMaterial] = useState(lot ? (lot.material || '') : '')
@@ -439,6 +442,17 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
             New accounts can list up to {limits.listings.cap} active items, start {limits.chats.cap} new conversations a day, and send {limits.offers.cap} offers a day. Caps lift when your account is 7 days old and you have a completed sale. You've used {limits.listings.used} of {limits.listings.cap} active listings.
           </div>
         )}
+        {imported && (
+          <div className="listing-import-note" style={{ background: '#faf6ea', border: '1px solid #ead9a8', color: '#5C4A3A', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.45, marginBottom: 12 }}>
+            Imported from {({ poshmark: 'Poshmark', mercari: 'Mercari', depop: 'Depop', ebay: 'eBay', etsy: 'Etsy', vinted: 'Vinted' })[lot.import_source] || 'another site'}. Check the photos and details, then choose anything left blank. It stays a draft until you publish it.
+          </div>
+        )}
+        {!editing && onImported && (
+          <button type="button" onClick={() => setShowImport(true)} style={{ width: '100%', fontFamily: 'inherit', padding: '12px 14px', marginBottom: 12, background: '#fff', color: '#2A1C12', border: '1px solid #EADBC6', borderRadius: 12, fontSize: 15, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}>
+            Import from another site
+            <span style={{ display: 'block', fontSize: 12, fontWeight: 400, color: '#5C4A3A', marginTop: 2 }}>Bring over your own listings from Poshmark, Mercari, Depop, eBay, Etsy or Vinted.</span>
+          </button>
+        )}
         {formErr && (
           <div id="listing-form-err" role="alert" style={{ background: '#fdf2f0', border: '1px solid #f0c4be', color: '#8B3410', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.45, marginBottom: 12 }}>
             {formErr}
@@ -457,13 +471,15 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           <div style={{ display: 'flex', gap: 10 }}>
             <div style={{ flex: 1, display: 'grid', gap: 6, minWidth: 0 }}>
               <label htmlFor="listing-category" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Category</label>
-            <select id="listing-category" value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" style={{ minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+            <select id="listing-category" value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" required={imported} style={{ minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              {category === '' && <option value="">Choose a category</option>}
               {[['fashion','Fashion'],['shoes','Shoes'],['electronics','Electronics'],['home','Home'],['toys','Toys & Kids'],['collectibles','Collectibles'],['books','Books'],['sports','Sports'],['vintage','Vintage'],['art','Art'],['watches','Watches']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
             </select>
             </div>
             <div style={{ flex: 1, display: 'grid', gap: 6, minWidth: 0 }}>
               <label htmlFor="listing-condition" style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Condition</label>
-            <select id="listing-condition" value={condition} onChange={e => setCondition(e.target.value)} aria-label="Condition" style={{ minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+            <select id="listing-condition" value={condition} onChange={e => setCondition(e.target.value)} aria-label="Condition" required={imported} style={{ minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
+              {condition === '' && <option value="">Choose a condition</option>}
               {CONDITIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
             </div>
@@ -645,6 +661,7 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
           </button>
         </div>
       </form>
+      {showImport && <Suspense fallback={null}><ImportFromSite onClose={() => setShowImport(false)} onImported={(lots, o) => { setShowImport(false); onImported(lots, o) }} /></Suspense>}
     </div>
   )
 }

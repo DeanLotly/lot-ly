@@ -874,6 +874,20 @@ export default function App() {
 
   const toastMsg = (m) => { setToast(m); setTimeout(() => setToast(''), 2500) }
 
+  // Import from another site: the drafts are already saved. One draft opens in the editor; several go to My listings.
+  const importedDrafts = (lots, opts) => {
+    loadMyLots()
+    setShowCreate(false)
+    if (lots.length === 1 && (!opts || opts.single !== false)) {
+      setEditLot(lots[0])
+      toastMsg('Draft saved. Check it, then publish')
+    } else {
+      setEditLot(null)
+      toastMsg(lots.length + ' drafts saved')
+      go('/account/listings')
+    }
+  }
+
   const duplicateLot = async (lot) => {
     const res = await apiFetch('/api/lots/' + encodeURIComponent(lot.id) + '/duplicate', { method: 'POST', headers: authHeaders(true) }).then(r => r.json()).catch(() => ({ error: 'Could not duplicate' }))
     if (res.error) return toastMsg(res.error)
@@ -2104,7 +2118,7 @@ export default function App() {
         </div>
       )}
       {relistTarget && <Suspense fallback={null}><RelistModal lot={relistTarget} onClose={() => setRelistTarget(null)} onConfirm={confirmRelist} /></Suspense>}
-      {(showCreate || editLot) && <CreateModal lot={editLot || undefined} limits={user && user.limits} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, shippingPresetId, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock, edit, lotId, draft, publish, schedule, wasScheduled }) => {
+      {(showCreate || editLot) && <CreateModal key={editLot ? editLot.id : 'new'} lot={editLot || undefined} limits={user && user.limits} onImported={importedDrafts} onClose={() => { setShowCreate(false); setEditLot(null) }} onCreate={async ({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, shippingPresetId, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock, edit, lotId, draft, publish, schedule, wasScheduled }) => {
         const keys = []
         const alts = []
         const photoKeys = {}
