@@ -59,6 +59,7 @@ import { withQaView, qaHideSql } from "./qa-hide.js";
 import { loadHomePersonal } from "./home-personal.js";
 import { attachSellerFollow, shapeShopSoldItem } from "./shop-sold.js";
 import { NEWEST_SORT_SQL, NEWEST_SORT_EXPR, attachRefresh, countRecentRefreshes, refreshListing } from "./listing-refresh.js";
+import { SPOTLIGHT_SEARCH_SLOTS, SPOTLIGHT_HOME_SLOTS, SPOTLIGHT_PRICE_CENTS, SPOTLIGHT_PURCHASE_ENABLED, attachInviter, spotlightStatus, useCredit, sweepMilestones } from "./spotlight.js";
 import { listQuestions, askQuestion, answerQuestion, deleteQuestion, hideQuestion, countUnanswered, checkQuestionReport } from "./listing-questions.js";
 import { checkoutUnitPrice, currentShopSale, endShopSale, expireShopSales, hydrateSales, loadActiveSale, publicSale, startShopSale, syncLotEffectivePrice } from "./shop-sale.js";
 import { notBlockedByViewerSql, THREAD_MESSAGES_SQL } from "./blocks.js";
@@ -1570,7 +1571,7 @@ const SELLER_SELECT = `u.name AS seller_name, u.username AS seller_username, u.i
           COALESCE(u.badge_fast_shipper, 0) AS seller_fast_shipper,
           COALESCE(u.badge_top_rated, 0) AS seller_top_rated`;
 
-const LOT_LIST_SELECT = `l.id, l.seller_id, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.effective_price_cents, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from, l.previous_price, l.price_dropped_at,
+const LOT_LIST_SELECT = `l.id, l.seller_id, l.spotlight_until, l.title, l.brand, l.category, l.condition, l.size, l.listing_type, l.starting_bid, l.current_bid, l.effective_price_cents, l.reserve_price, l.ends_at, l.image_keys, l.image_alts, l.image_width, l.image_height, l.status, l.views, l.created_at, l.sold_at, l.sold_price, l.shipping_type, l.shipping_cents, l.pickup_city, l.min_offer_cents, l.buy_now_cents, l.closed_reason, l.quantity, l.variant_dims, l.price_from, l.previous_price, l.price_dropped_at,
           ${SELLER_SELECT},
           (SELECT COUNT(*) FROM bids WHERE lot_id = l.id) as bid_count,
           (SELECT COUNT(*) FROM favorites f WHERE f.lot_id = l.id) AS favorite_count,
@@ -1693,6 +1694,10 @@ const listLots = async (env, url, userId = null) => {
   const where = ["l.status = ?"];
   const binds = [status];
   if (soldOnly) where.push("l.sold_at IS NOT NULL");
+  // Spotlight: spotlight=1 lists only listings in Spotlight right now (the home page row).
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const spotlightOnly = q.get("spotlight") === "1" && status === "active" && !soldOnly;
+  if (spotlightOnly) { where.push("l.spotlight_until > ?"); binds.push(nowSecs); }
   if (category && category !== "All") { where.push("l.category = ?"); binds.push(category); }
   if (sellerId) { where.push("l.seller_id = ?"); binds.push(sellerId); }
   if (q.get("following") === "1") {
@@ -1750,6 +1755,14 @@ const listLots = async (env, url, userId = null) => {
   }
 
   const baseWhere = where.join(" AND ");
+  if (spotlightOnly) {
+    const favSel = userId ? ", EXISTS(SELECT 1 FROM favorites f WHERE f.lot_id = l.id AND f.user_id = ?) AS favorited" : ", 0 AS favorited";
+    const { results: spot } = await env.DB.prepare(`SELECT ${LOT_LIST_SELECT}${favSel} FROM lots l LEFT JOIN users u ON u.id = l.seller_id WHERE ${baseWhere} ORDER BY l.spotlight_until DESC, l.id DESC LIMIT ?`)
+      .bind(...(userId ? [userId] : []), ...binds, Math.min(limit, SPOTLIGHT_HOME_SLOTS)).all();
+    const rows = spot || [];
+    try { await hydrateSales(env, rows, nowSecs); } catch (_e) { /* sale tags are optional */ }
+    return { lots: publicizeLots(rows, userId), total: rows.length, limit, page: 1, sort: "spotlight", next_cursor: null, next_page: null, has_more: false, show_demo: showDemo(env) };
+  }
   const countRow = await env.DB.prepare(`SELECT COUNT(*) AS n FROM lots l LEFT JOIN users u ON u.id = l.seller_id WHERE ${baseWhere}`).bind(...binds).first();
   const total = countRow?.n || 0;
 
@@ -1797,8 +1810,23 @@ const listLots = async (env, url, userId = null) => {
     } catch (_e) { /* auction_maxes may not exist during rollout */ }
   }
   for (const l of lots) { if (l && "newest_at" in l) delete l.newest_at; }
-  try { await hydrateSales(env, lots, Math.floor(Date.now() / 1000)); } catch (_e) { /* sale tags are optional on a list */ }
+  // Spotlight boost: on page 1 of a matching "Newest" browse or search (not a shop page or Following),
+  // up to SPOTLIGHT_SEARCH_SLOTS listings in Spotlight are returned separately so the app can show them first.
+  let spotlight = [];
+  if (!useCursor && page === 1 && status === "active" && !soldOnly && sortKey === "newest" && !sellerId && q.get("following") !== "1" && q.get("boost") !== "0") {
+    try {
+      const { results: spot } = await env.DB.prepare(`
+        SELECT ${LOT_LIST_SELECT}${favSelect}
+        FROM lots l LEFT JOIN users u ON u.id = l.seller_id
+        WHERE ${baseWhere} AND l.spotlight_until > ?
+        ORDER BY l.spotlight_until DESC, l.id DESC
+        LIMIT ?`).bind(...selectBinds, ...binds, nowSecs, SPOTLIGHT_SEARCH_SLOTS).all();
+      spotlight = spot || [];
+    } catch (_e) { spotlight = []; /* the column may not exist during rollout */ }
+  }
+  try { await hydrateSales(env, lots.concat(spotlight), Math.floor(Date.now() / 1000)); } catch (_e) { /* sale tags are optional on a list */ }
   return {
+    spotlight: publicizeLots(spotlight, userId),
     lots: publicizeLots(lots, userId), total, limit,
     page: useCursor ? null : page,
     sort: sortKey,
@@ -1842,6 +1870,8 @@ export default {
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
       }
       try { if (await purgeStaleQa(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
+      // Spotlight credits: award members who reached "5 listed, 1 sale" without opening their account. Hourly, bounded.
+      if (minute === 30) { try { await sweepMilestones(env, now, { notify }); } catch (_e) { /* retried next hour */ } }
       if (changed) await bumpCacheVersion(env);
     } finally { drain(ctx); }
   },
@@ -2251,6 +2281,10 @@ const handleRequest = async (request, env, ctx) => {
         const id = crypto.randomUUID();
         const username = await allocateUsername(env, { name, email, id });
         await env.DB.prepare("INSERT INTO users (id, email, password_hash, name, username) VALUES (?, ?, ?, ?, ?)").bind(id, email, await hashPassword(password), name, username).run();
+        // Spotlight invites: remember who invited this member (self-invites are ignored). Checked before this session exists.
+        if (body.ref) {
+          try { await attachInviter(env, { userId: id, email, code: body.ref, ip: clientIp, ua: request.headers.get("User-Agent") || "", now }); } catch (_e) { /* an invite is optional */ }
+        }
         const created = await createSession(env, now, id, request);
         track(sendVerification(env, now, { id, email, name, is_demo: 0 }));
         return json({ token: created.token, user: { id, email, name, email_verified: false, feed_prefs: { categories: [], sizes: [], brands: [], min_price: null, max_price: null, onboarded: false } } });
@@ -2399,6 +2433,18 @@ const handleRequest = async (request, env, ctx) => {
         catch (_e) { user.feed_prefs = { categories: [], sizes: [], brands: [], min_price: null, max_price: null, onboarded: false }; }
       }
       return json({ user });
+    }
+    if (path === "/api/spotlight" && request.method === "GET") {
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      const out = await spotlightStatus(env, userId, now, { origin: "https://lot-ly.com", notify });
+      return json(out, 200, { "Cache-Control": "private, no-store" });
+    }
+    if (path === "/api/spotlight/buy" && request.method === "POST") {
+      // Paid Spotlights need Stripe. Until SPOTLIGHT_PURCHASE_ENABLED is on (and checkout is built), nothing can be bought.
+      const userId = await userIdFromRequest();
+      if (!userId) return json({ error: "Sign in" }, 401);
+      return json({ error: "Buying Spotlights is coming soon.", coming_soon: true, enabled: false, price_cents: SPOTLIGHT_PRICE_CENTS }, 503);
     }
     if (path === "/api/me/feed-prefs" && (request.method === "GET" || request.method === "PUT" || request.method === "POST")) {
       const userId = await userIdFromRequest();
@@ -3662,6 +3708,22 @@ const handleRequest = async (request, env, ctx) => {
         } catch (e) {
           return json({ error: e.message }, 400);
         }
+      }
+    }
+    {
+      // Spotlight: use one free credit on an active listing (3 days). Paid Spotlights wait on Stripe.
+      const sp = path.match(/^\/api\/lots\/([^/]+)\/spotlight$/);
+      if (sp && request.method === "POST") {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in to Spotlight this listing" }, 401);
+        if (!(await rateAllow(env, `spotlight:${userId}`, 20, 3600, now))) return tooMany();
+        const body = await readJson().catch(() => ({}));
+        if (body && body.pay) {
+          return json({ error: "Buying Spotlights is coming soon.", coming_soon: true, price_cents: SPOTLIGHT_PRICE_CENTS }, 503);
+        }
+        const out = await useCredit(env, { userId, lotId: decodeURIComponent(sp[1]), now });
+        if (out.error) return json(out, out.status);
+        return json(out);
       }
     }
     {

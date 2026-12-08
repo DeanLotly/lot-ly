@@ -78,6 +78,7 @@ export async function purgeE2eData(env, { run = "", keepUserId = "", staleBefore
     [`DELETE FROM offer_items WHERE offer_id IN (SELECT id FROM offers WHERE buyer_id IN (${U}) OR lot_id IN (${L}))`, [...ub, ...ub]],
     [`DELETE FROM offers WHERE buyer_id IN (${U}) OR lot_id IN (${L})`, [...ub, ...ub]],
     [`DELETE FROM notifications WHERE user_id IN (${U})`, ub],
+    [`DELETE FROM spotlight_ledger WHERE user_id IN (${U})`, ub],
     [`DELETE FROM conversation_state WHERE user_id IN (${U}) OR other_id IN (${U})`, [...ub, ...ub]],
     [`DELETE FROM messages WHERE from_user IN (${U}) OR to_user IN (${U}) OR lot_id IN (${L})`, [...ub, ...ub, ...ub]],
     [`DELETE FROM reports WHERE reporter_id IN (${U}) OR subject_id IN (${U}) OR subject_id IN (${L})`, [...ub, ...ub, ...ub]],
