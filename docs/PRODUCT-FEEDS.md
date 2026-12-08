@@ -27,7 +27,7 @@ id, title (max 150), description (plain text, max 5,000), link (canonical `/item
 img.lot-ly.com, the largest copy; JPEG or PNG today), additional_image_link, availability (`in_stock` in XML, `in stock` in CSV),
 price `NN.NN USD`, sale_price (shop-wide sales: price stays the list price), condition (`new` for new with/without tags, else `used`),
 brand, identifier_exists (`no` only when there is no brand), google_product_category (mapped from the Lot-ly category),
-product_type (Lot-ly category label), size, color, gender and age_group (only when the title says so, e.g. "women's M", "kids"),
+product_type (Lot-ly category label), size, color, gender and age_group (the seller's optional "Who it's for" choice on clothing and shoe listings: women/men/unisex -> `female`/`male`/`unisex`; adult/kids/baby -> `adult`/`kids`/`infant`, or `newborn`/`toddler` when the title says so. With no choice, a guess from clear title words such as "women's M" or "kids"; otherwise left empty),
 shipping (US, Standard, the listing's buyer shipping price; free = `0.00 USD`).
 
 ## Add the feeds

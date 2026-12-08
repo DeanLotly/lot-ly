@@ -101,7 +101,7 @@ function db() {
     CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, username TEXT, is_demo INTEGER DEFAULT 0, is_qa INTEGER DEFAULT 0,
       deleted_at INTEGER, suspended_at INTEGER, vacation_mode INTEGER DEFAULT 0, vacation_hide INTEGER DEFAULT 0, vacation_until INTEGER);
     CREATE TABLE lots (id TEXT PRIMARY KEY, seller_id TEXT, title TEXT, description TEXT, brand TEXT, category TEXT, condition TEXT,
-      size TEXT, color TEXT, listing_type TEXT DEFAULT 'fixed', current_bid INTEGER, effective_price_cents INTEGER, status TEXT,
+      size TEXT, color TEXT, gender TEXT, age_group TEXT, listing_type TEXT DEFAULT 'fixed', current_bid INTEGER, effective_price_cents INTEGER, status TEXT,
       image_keys TEXT, shipping_type TEXT, shipping_cents INTEGER DEFAULT 0, review_state TEXT);
     CREATE TABLE moderation_flags (id TEXT PRIMARY KEY, subject_type TEXT, subject_id TEXT, status TEXT);
     CREATE TABLE reservations (id TEXT PRIMARY KEY, lot_id TEXT, status TEXT, scope TEXT DEFAULT 'item', quantity INTEGER DEFAULT 1, expires_at INTEGER);

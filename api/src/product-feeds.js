@@ -95,7 +95,20 @@ export const feedCondition = (raw) => {
   return "used";
 };
 
-/** Gender from clear words in the title ("women's M", "men's 40"). Lot-ly stores no gender field. */
+/** What the seller picked ("Who it's for") as the feed words. Anything else (blank, unknown) falls back to the title. */
+export const feedGenderOf = (stored) => ({ women: "female", men: "male", unisex: "unisex" })[String(stored || "").toLowerCase()] || "";
+export const feedAgeOf = (stored, title) => {
+  const s = String(stored || "").toLowerCase();
+  if (s === "adult" || s === "kids") return s;
+  if (s === "baby") {
+    // A title can say newborn or toddler, which Google and Pinterest tell apart; otherwise "baby" is infant.
+    const fine = inferAgeGroup(title, "");
+    return fine === "newborn" || fine === "toddler" ? fine : "infant";
+  }
+  return "";
+};
+
+/** Gender from clear words in the title ("women's M", "men's 40"). Used when the seller did not pick one. */
 export const inferGender = (text) => {
   const s = ` ${clean(text).toLowerCase()} `;
   const f = /\b(women'?s?|woman|womens|ladies|lady|girls?'?s?)\b/.test(s);
@@ -157,8 +170,9 @@ export function mapFeedItem(row, { origin = SITE_ORIGIN } = {}) {
   const images = keys.map(imageUrlFor).filter(Boolean);
   const brand = clean(row.brand).slice(0, 70);
   const category = String(row.category || "").toLowerCase();
-  const gender = inferGender(row.title);
-  const ageGroup = inferAgeGroup(row.title, gender);
+  // The seller's own choice wins; the title is only a guess for listings that have none.
+  const gender = feedGenderOf(row.gender) || inferGender(row.title);
+  const ageGroup = feedAgeOf(row.age_group, row.title) || inferAgeGroup(row.title, gender);
   const item = {
     id: String(row.id).slice(0, 50),
     title,
@@ -204,7 +218,7 @@ export const feedWhereSql = () => [
   "NOT EXISTS (SELECT 1 FROM reservations r WHERE r.lot_id = l.id AND r.status = 'active' AND r.scope = 'item' AND r.expires_at > CAST(strftime('%s','now') AS INTEGER))",
 ].join(" AND ");
 
-const FEED_SELECT = `l.id, l.seller_id, l.title, l.description, l.brand, l.category, l.condition, l.size, l.color, l.listing_type,
+const FEED_SELECT = `l.id, l.seller_id, l.title, l.description, l.brand, l.category, l.condition, l.size, l.color, l.gender, l.age_group, l.listing_type,
   l.current_bid, l.effective_price_cents, l.status, l.image_keys, l.shipping_type, l.shipping_cents, l.review_state,
   u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo, u.is_qa AS seller_is_qa`;
 
