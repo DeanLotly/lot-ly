@@ -73,6 +73,8 @@ import { deletionBlockers, deleteAccount, DELETE_WORD } from "./delete-account.j
 import { NEW_SELLER_SALES, STANDARD_HOLD_DAYS, NEW_SELLER_HOLD_DAYS, holdSeconds, newSellerSql, sellerStatus, sellerStatuses, newSellerPriceError, ordersDueForAutoConfirm, acceptError } from "./new-seller.js";
 import { servePublic, isD1Failure, clearPublicMemory, bumpCacheVersion, isPublicWrite } from "./snapshot.js";
 import { promoteIfAdminEmail } from "./admin-emails.js";
+import { handleTwoStepRoutes, createLoginChallenge, adminTwoStepRequired } from "./two-step.js";
+import { logApiError, cronJob, pruneHealth, selfCheck, healthSummary } from "./health.js";
 import { awayHideSql, vacationTransition, sweepVacations, accrueAwayPause, accrueShipPause, autoReplyOnce, cleanReplyTemplate } from "./away.js";
 import { checkReplyReport, fileReplyReport, listReplyQueue, removeReply, restoreReply, closeReplyReports, countReplyReports, QUEUE_FILTERS, cleanNote as cleanModNote } from "./reply-moderation.js";
 import { buildLabelPreview } from "../../shared/label-preview.js";
@@ -1868,27 +1870,41 @@ export default {
       // Feature 61: close expired shop sales and restore list prices. One indexed query when nothing is due.
       try { if (await expireShopSales(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       if (minute % 10 !== 0) {
-        const closed = await closeExpiredAuctions(env, now);
+        const closed = await cronJob(env, "auctions-every-minute", () => closeExpiredAuctions(env, now));
         if (closed && closed.length) changed = true;
       } else {
         changed = true;
-        await runMaintenance(env, now, { hourly: minute === 0 });
+        await cronJob(env, minute === 0 ? "maintenance-hourly" : "maintenance-10min", () => runMaintenance(env, now, { hourly: minute === 0 }));
         try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
         try { await sweepWelcome(env, now); } catch (_e) { /* welcome emails retry on the next pass */ }
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
         try { await rollupTraffic(env, now); } catch (_e) { /* traffic rollup is best-effort */ }
       }
       // Sales-tax groundwork: once an hour, total sales per ship-to state and record "approaching" / "crossed". No emails.
-      if (minute === 0) { try { await refreshSalesTax(env, now); } catch (_e) { /* retried next hour */ } }
+      if (minute === 0) { try { await cronJob(env, "sales-tax-hourly", () => refreshSalesTax(env, now)); } catch (_e) { /* retried next hour */ } }
+      // Health: self-check every 5 minutes (home page, /api/lots, checkout config, D1); prune error/uptime logs hourly.
+      if (minute % 5 === 3) { try { await cronJob(env, "self-check-5min", () => selfCheck(env, now)); } catch (_e) { /* recorded in cron_runs */ } }
+      if (minute === 7) { try { await cronJob(env, "health-prune-hourly", () => pruneHealth(env, now)); } catch (_e) { /* retried next hour */ } }
       try { if (await purgeStaleQa(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       // Spotlight credits: award members who reached "5 listed, 1 sale" without opening their account. Hourly, bounded.
-      if (minute === 30) { try { await sweepMilestones(env, now, { notify }); } catch (_e) { /* retried next hour */ } }
+      if (minute === 30) { try { await cronJob(env, "spotlight-milestones-hourly", () => sweepMilestones(env, now, { notify })); } catch (_e) { /* retried next hour */ } }
       if (changed) await bumpCacheVersion(env);
     } finally { drain(ctx); }
   },
   async fetch(request, env, ctx) {
+    let res;
     try {
-      const res = await handleRequest(request, withQaView(env, isQaRequest(env, request)), ctx);
+      try {
+        res = await handleRequest(request, withQaView(env, isQaRequest(env, request)), ctx);
+      } catch (e) {
+        // Unhandled error: log it (route, not the full URL or body) and answer with a plain 500.
+        const u = new URL(request.url);
+        ctx.waitUntil(logApiError(env, Math.floor(Date.now() / 1000), { method: request.method, path: u.pathname, status: 500, message: (e && (e.stack || e.message)) || String(e), ray: request.headers.get("cf-ray") }));
+        return Response.json({ error: "Something went wrong on our side. Please try again." }, { status: 500, headers: corsHeaders(request.headers.get("Origin")) });
+      }
+      if (res && res.status >= 500 && new URL(request.url).pathname.startsWith("/api/")) {
+        ctx.waitUntil(logApiError(env, Math.floor(Date.now() / 1000), { method: request.method, path: new URL(request.url).pathname, status: res.status, message: "returned " + res.status, ray: request.headers.get("cf-ray") }));
+      }
       // A successful write drops this isolate's short public-read cache, so the next anonymous read of a listing or shop
       // sees the change (a sale, a bid, a vacation) instead of a copy up to 15 seconds old.
       if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS" && res && res.status < 400) {
@@ -2029,15 +2045,33 @@ const handleRequest = async (request, env, ctx) => {
         seller_vac_mode: undefined, seller_vac_until: undefined, seller_vac_since: undefined, seller_away: undefined, seller_away_since: undefined,
         handling_days: handling };
     };
-    const isAdmin = async (userId) => {
+    const isAdminBase = async (userId) => {
+      if (!userId) return false;
       if ((env.ADMIN_USER_IDS || "").split(",").map((x) => x.trim()).filter(Boolean).includes(userId)) return true;
       const u = await env.DB.prepare("SELECT is_admin FROM users WHERE id = ?").bind(userId).first();
       return !!(u && u.is_admin);
     };
+    // Two-step sign-in for admins: the signed-in admin's own powers need a session that passed two-step sign-in
+    // on an account that has it on. Checks about other users (is this seller an admin?) use the plain flag.
+    let adminMfaCache;
+    const adminSessionVerified = async () => {
+      if (adminMfaCache !== undefined) return adminMfaCache;
+      const s = await getSession();
+      if (!s || !s.mfa_at) return (adminMfaCache = false);
+      const u = await env.DB.prepare("SELECT totp_enabled_at FROM users WHERE id = ?").bind(s.user_id).first();
+      return (adminMfaCache = !!(u && u.totp_enabled_at && u.totp_enabled_at <= s.mfa_at + 1));
+    };
+    const isAdmin = async (userId) => {
+      if (!(await isAdminBase(userId))) return false;
+      if (!adminTwoStepRequired(env)) return true;
+      const s = await getSession();
+      if (!s || s.user_id !== userId) return true;
+      return adminSessionVerified();
+    };
     // Maintenance (auction close, digests, pruning) runs from the cron only: it used to run on most API requests and
     // was the biggest D1 read cost. Auctions are also closed lazily for the one listing being viewed or bid on.
     const suspendedMutations = request.method !== "GET" && request.method !== "OPTIONS"
-      && !["/api/login", "/api/register", "/api/logout", "/api/auth/forgot", "/api/auth/reset", "/api/auth/verify", "/api/unsubscribe"].includes(path)
+      && !["/api/login", "/api/login/two-step", "/api/register", "/api/logout", "/api/auth/forgot", "/api/auth/reset", "/api/auth/verify", "/api/unsubscribe"].includes(path)
       && !path.startsWith("/api/auth/reset") && !path.startsWith("/api/auth/verify");
     if (suspendedMutations) {
       const uid = await userIdFromRequest();
@@ -2047,6 +2081,33 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
 
+    // Admin tools answer with a clear "set up two-step sign-in" state until this session has passed it.
+    if (path.startsWith("/api/admin/") && adminTwoStepRequired(env)) {
+      const uid = await userIdFromRequest();
+      if (uid && await isAdminBase(uid) && !(await isAdmin(uid))) {
+        return json({ error: "Set up two-step sign-in to use admin tools. Go to Account > Security.", code: "admin_two_step_required", setup_path: "/account/security" }, 403);
+      }
+    }
+    if (path.startsWith("/api/auth/two-step") || path === "/api/login/two-step") {
+      const readJsonTs = async () => { try { return await request.json(); } catch (_e) { return {}; } };
+      const finishLogin = async (user) => ({ token: undefined, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at, feed_prefs: await loadFeedPrefs(env, user.id) } });
+      const tsRes = await handleTwoStepRoutes({ path, request, env, now, json, getSession, readJson: readJsonTs, rateAllow, rateBlocked, rateIncr, clientIp, verifyPassword, createSession,
+        finishLogin: async (user, created) => { const p = await finishLogin(user); p.token = created.token; return p; }, isAdminBase });
+      if (tsRes) return tsRes;
+    }
+    if (path === "/api/admin/health" && request.method === "GET") {
+      const uid = await userIdFromRequest();
+      if (!uid || !(await isAdmin(uid))) return json({ error: "Admin only" }, 403);
+      return json(await healthSummary(env, now), 200, { "Cache-Control": "private, no-store" });
+    }
+    // Runs the self-check now without emailing (QA and the Health tab's "Check now").
+    if (path === "/api/admin/health/check" && request.method === "POST") {
+      const uid = await userIdFromRequest();
+      if (!uid || !(await isAdmin(uid))) return json({ error: "Admin only" }, 403);
+      if (!(await rateAllow(env, `healthcheck:${uid}`, 10, 600, now))) return tooMany();
+      const out = await selfCheck(env, now, { send: async () => ({ ok: false, skipped: true }) });
+      return json(out);
+    }
     const welcomeRes = await handleWelcomeRoutes({ path, request, url, env, userIdFromRequest, isAdmin, json, cors });
     if (welcomeRes) return welcomeRes;
     const salesTaxRes = await handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors, rateAllow });
@@ -2344,6 +2405,10 @@ const handleRequest = async (request, env, ctx) => {
           catch (e) { console.error("rehash failed:", e && e.message ? e.message : "error"); }
         }
         try { if (user.email_verified_at && !user.is_admin && await promoteIfAdminEmail(env, user.id)) user.is_admin = 1; } catch (_e) { /* admin promotion is best-effort */ }
+        if (user.totp_enabled_at) {
+          // Password is right; the session is only created after the authenticator code (POST /api/login/two-step).
+          return json({ two_step: true, challenge: await createLoginChallenge(env, now, user.id), expires_in: 300 });
+        }
         const created = await createSession(env, now, user.id, request);
         const loginPrefs = await loadFeedPrefs(env, user.id);
         return json({ token: created.token, user: { id: user.id, email: user.email, name: user.name, balance: user.balance, is_admin: user.is_admin, email_verified: !!user.email_verified_at, feed_prefs: loginPrefs } });
@@ -2433,8 +2498,10 @@ const handleRequest = async (request, env, ctx) => {
     if (path === "/api/me" && request.method === "GET") {
       const session = await getSession();
       if (!session) return json({ error: requestToken ? "Invalid session" : "No token" }, 401);
-      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin, email_verified_at, suspended_at, suspend_reason FROM users WHERE id = ?").bind(session.user_id).first();
+      const user = await env.DB.prepare("SELECT id, email, name, balance, is_admin, email_verified_at, suspended_at, suspend_reason, totp_enabled_at FROM users WHERE id = ?").bind(session.user_id).first();
       if (user) {
+        user.two_step_enabled = !!user.totp_enabled_at; delete user.totp_enabled_at;
+        user.admin_two_step_required = !!user.is_admin && adminTwoStepRequired(env) && !(await isAdmin(user.id));
         user.email_verified = !!user.email_verified_at; delete user.email_verified_at;
         user.suspended = !!user.suspended_at;
         const pendingRow = await env.DB.prepare(pendingBalanceSql).bind(user.id).first();
@@ -7056,6 +7123,8 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
 
+    // Security sweep: unknown API paths were a 200 "Lot-ly API", which hid typos and made scanners think routes existed.
+    if (path.startsWith("/api/")) return json({ error: "Not found" }, 404);
     return new Response("Lot-ly API", { headers: cors });
   }
 };

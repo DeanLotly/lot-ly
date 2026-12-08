@@ -110,7 +110,7 @@ export const loadSession = async (env, raw, now, request) => {
   const hash = await sha256hex(raw);
   // token_hash for new sessions; token = raw UUID for sessions created before Feature 15.
   const s = await env.DB.prepare(
-    "SELECT token, user_id, expires_at, id, token_hash, created_at, last_seen_at, user_agent, ip FROM sessions WHERE expires_at > ? AND (token_hash = ? OR token = ?) LIMIT 1"
+    "SELECT token, user_id, expires_at, id, token_hash, created_at, last_seen_at, user_agent, ip, mfa_at FROM sessions WHERE expires_at > ? AND (token_hash = ? OR token = ?) LIMIT 1"
   ).bind(now, hash, raw).first();
   if (!s) return null;
   const ua = (request && request.headers.get("User-Agent") || "").slice(0, 180);
@@ -180,6 +180,10 @@ export const corsHeaders = (origin) => {
     "Access-Control-Max-Age": "86400",
     "Access-Control-Expose-Headers": "X-Lotly-Stale",
     "X-Content-Type-Options": "nosniff",
+    // Security sweep 2026-12-08: API answers can never be framed, always need HTTPS, and leak no referrer.
+    "Strict-Transport-Security": "max-age=31536000",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
     Vary: "Origin",
   };
   if (origin && isAllowedOrigin(origin)) h["Access-Control-Allow-Origin"] = origin;
