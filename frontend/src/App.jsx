@@ -142,6 +142,7 @@ export default function App() {
   const [claimOrder, setClaimOrder] = useState(null)
   const [adminClaims, setAdminClaims] = useState([])
   const [stats, setStats] = useState(null)
+  const [statsLoaded, setStatsLoaded] = useState(false)
   const [selected, setSelected] = useState(() => (readLotBoot() && readLotBoot().lot) || null)
   const [similarLots, setSimilarLots] = useState(() => (readLotBoot() && readLotBoot().similar) || [])
   const [moreFromSeller, setMoreFromSeller] = useState(() => (readLotBoot() && readLotBoot().more_from_seller) || [])
@@ -239,6 +240,7 @@ export default function App() {
       setMyBids([])
       setConvs([])
       setStats(null)
+      setStatsLoaded(false)
       setClaims([])
       setUnreadTotal(0)
       setUnreadNotifs(0)
@@ -581,7 +583,7 @@ export default function App() {
     if (!getToken()) { setConvs([]); setUnreadTotal(0); setConvsLoaded(true); return }
     const archived = opts && 'archived' in opts ? !!opts.archived : showingArchivedRef.current
     apiFetch('/api/conversations' + (archived ? '?archived=1' : ''))
-      .then(r => r.json()).then(d => { if (d.conversations) { setConvs(d.conversations); if (typeof d.unread_total === 'number') setUnreadTotal(d.unread_total); setConvsLoaded(true) } }).catch(() => {})
+      .then(r => r.json()).then(d => { if (d.conversations) { setConvs(d.conversations); if (typeof d.unread_total === 'number') setUnreadTotal(d.unread_total); setConvsLoaded(true) } }).catch(() => {}).finally(() => setConvsLoaded(true))
   }
   const setInboxView = (archived) => {
     showingArchivedRef.current = !!archived
@@ -661,7 +663,7 @@ export default function App() {
   const loadStats = () => {
     const token = localStorage.getItem('lotly-token')
     if (!token) return
-    apiFetch('/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {})
+    apiFetch('/api/stats', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => setStats(d)).catch(() => {}).finally(() => setStatsLoaded(true))
     // balance changes when a buyer confirms receipt, so refresh the user too
     apiFetch('/api/me', { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json()).then(d => { if (d.user) setUser(d.user) }).catch(() => {})
     loadMyLots()
@@ -683,7 +685,7 @@ export default function App() {
 
   const loadOffers = () => {
     if (!getToken()) return
-    apiJson('/api/offers').then(o => { if (o.offers) { setOffers(o.offers); setOffersFresh(true) } }).catch(() => {})
+    apiJson('/api/offers').then(o => { if (o.offers) { setOffers(o.offers); setOffersFresh(true) } }).catch(() => {}).finally(() => setOffersFresh(true))
   }
 
   // Once the offers list has been opened, answer the Inbox badge from it (no request); until then the notification poll supplies the number.
@@ -1504,9 +1506,11 @@ export default function App() {
   }, [])
 
   const inboxCount = (unreadTotal || 0) + (offersPending || 0)
+  // Account overview: hold its cards until the welcome card and stats are known, so nothing drops in and pushes them down.
+  const overviewReady = statsLoaded && ordersLoaded && convsLoaded && offersFresh
   const navCounts = { messages: unreadTotal || 0, offersPending: offersPending || 0, claims: (claims || []).filter(c => c.needs_action).length, notifications: unreadNotifs || 0, toShip: toShip || 0, admin: (user && user.is_admin) ? (adminClaims.length + adminReports.length) : 0 }
   return (
-    <div className="app-root">
+    <div className={'app-root' + (tab === 'account' && accountSection === 'overview' ? ' is-account-overview' : '')}>
       <a className="skip-link" href="#main-content">Skip to content</a>
       {catalogNotice ? (
         <div className="stale-note" role="status" aria-live="polite">
@@ -1622,7 +1626,8 @@ export default function App() {
               {phone && accountSection === 'overview' && <AccountListMenu go={go} isAdmin={!!user.is_admin} counts={navCounts} onLogout={logout} />}
               {HUB_SECTIONS.includes(accountSection) && <AccountHub hub={accountSection} labels={ACCOUNT_LABELS} go={go} counts={navCounts} />}
         {tab === 'account' && user && accountSection === 'overview' && (
-          <div style={{ marginBottom: 16 }}>
+          <div className="account-overview" style={{ marginBottom: 16 }}>
+            {overviewReady && (<>
             {stats && !stats.error && !(stats.sales || stats.active || stats.sold_listings || stats.ended) && orders.length === 0 && convsLoaded && convs.length === 0 && offers.length === 0
               ? <FirstRun name={user.name} onBrowse={() => go('/')} onAddress={() => go('/account/addresses')} onSell={() => setShowCreate(true)} /> : null}
             <div onClick={() => go('/account/wallet')} style={{ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #eee', cursor: 'pointer' }}>
@@ -1696,6 +1701,7 @@ export default function App() {
                 </div>
               ))}
             </div>
+            </>)}
           </div>
         )}
         {tab === 'account' && user && accountSection === 'messages' && (

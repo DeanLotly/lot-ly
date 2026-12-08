@@ -49,3 +49,7 @@ button, input, select, textarea { max-width: 100%; }
 }
 /* Keep the footer below the first viewport until real content is taller than the screen. */
 .page-main { min-height: calc(100vh - var(--chrome-top) + 8px); min-height: calc(100dvh - var(--chrome-top) + 8px); }
+
+/* Account overview: keep the page at least one screen tall so the footer starts below the fold and never jumps
+   when the overview cards (welcome card, stats) arrive together. */
+.app-root.is-account-overview .page-main { min-height: calc(100vh - 60px); min-height: calc(100dvh - 60px); }
