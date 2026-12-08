@@ -9,6 +9,7 @@ import { buildChart, shortDate } from '../../shared/insights.js'
 import { findVariant, unitPriceOf, variantLabel } from '../../shared/variants.js'
 import { VariantPicker, QuantitySelect } from './Variations.jsx'
 import { SpotlightTag, SpotlightAction, isSpotlit } from './Spotlight62.jsx'
+import { ListingInformBlock, ReportSellerLink } from './Inform69.jsx'
 import { SubRatingBars, SubRatingLine, fmtWhen } from './Listing42.jsx'
 import { BidNotice, BuyerChip } from './Trust44.jsx'
 import { ReplyBox } from './Away45.jsx'
@@ -758,7 +759,7 @@ export function parsePath(pathname, search) {
   if (path === '/verify-email') return { name: 'verify-email', token: new URLSearchParams(search || '').get('token') || '' }
   if (path === '/unsubscribe') { const q = new URLSearchParams(search || ''); return { name: 'unsubscribe', u: q.get('u') || '', t: q.get('t') || 'all', s: q.get('s') || '' } }
   if (path === '/payouts/return' || path === '/payouts/refresh') return { name: 'payouts', kind: path.split('/')[2] }
-  if (path === '/terms' || path === '/privacy') return { name: path.slice(1) }
+  if (path === '/terms' || path === '/privacy' || path === '/copyright' || path === '/seller-info') return { name: path.slice(1) }
   const help = parseHelpPath(path)
   if (help) return help
   return path === '/' || path === '/index.html' ? { name: 'home' } : { name: 'notfound' }
@@ -1475,6 +1476,7 @@ export function SellerPage({ sellerId, onOpenLot, watched, onWatch, user, myLots
             </details>
           </div>
         </div>
+        {!mine ? <div style={{ textAlign: 'center' }}><ReportSellerLink sellerId={seller.id} user={user} onNeedAuth={onNeedAuth} /></div> : null}
         <dl className="shop-stats">
           <div className="shop-stat">
             <dt>{seller.rating_count > 0 ? <button type="button" className="shop-stat-link" onClick={() => applyTab('reviews')}>{seller.rating_count} review{seller.rating_count === 1 ? '' : 's'}</button> : 'No reviews'}</dt>
@@ -2204,6 +2206,7 @@ export function LotDetail({ acceptedOffer, onBuyOffer, lot, pending, onClose, on
         <button onClick={() => onMessage && onMessage(lot)} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Message seller</button>
         {onReport && <button onClick={() => onReport({ type: 'listing', lot })} style={{ padding: '12px 16px', minHeight: 44, background: '#fff', color: '#666', border: '1px solid #ddd', borderRadius: 10, fontSize: 14 }}>Report</button>}
       </div>
+      <ListingInformBlock lot={lot} user={user} onNeedAuth={onNeedAuth} />
     </div>
   )
 

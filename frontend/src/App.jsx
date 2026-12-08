@@ -10,6 +10,7 @@ import { TwoStepLoginModal } from './TwoStep73.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
 import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSections, EmptyState, AwningStripe, useHearthCounts, usePastTiles } from './HearthHome.jsx'
 import { PAGE_META, isInfoRoute } from './page-meta.js'
+import { InformPrompt } from './Inform69.jsx'
 import { SpotlightCard, withSpotlightFirst, captureInviteRef, inviteRef, clearInviteRef, loadSpotlightStatus } from './Spotlight62.jsx'
 
 if (typeof window !== 'undefined') captureInviteRef()
@@ -1182,9 +1183,9 @@ export default function App() {
     let robots = document.querySelector('meta[name="robots"]')
     const gone = route.name === 'item' && selected && matchesItemParam(selected, route.id) && selected.status && selected.status !== 'active'
     const thinPage = route.name === 'search' || route.name === 'following'
-    if (gone || thinPage || route.name === 'notfound' || route.name === 'account' || route.name === 'payouts' || route.name === 'cart') {
+    if (gone || thinPage || route.name === 'notfound' || route.name === 'account' || route.name === 'payouts' || route.name === 'cart' || route.name === 'seller-info') {
       if (!robots) { robots = document.createElement('meta'); robots.setAttribute('name', 'robots'); document.head.appendChild(robots) }
-      robots.setAttribute('content', (route.name === 'account' || route.name === 'payouts' || route.name === 'cart') ? 'noindex, nofollow' : 'noindex, follow')
+      robots.setAttribute('content', (route.name === 'account' || route.name === 'payouts' || route.name === 'cart' || route.name === 'seller-info') ? 'noindex, nofollow' : 'noindex, follow')
     } else if (robots && !/^\/(account|cart|payouts|reset-password|verify-email|unsubscribe)/.test(window.location.pathname)) {
       robots.setAttribute('content', 'index, follow')
     }
@@ -1657,7 +1658,7 @@ export default function App() {
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
         <div className="page-main">
-        {isInfoRoute(route.name) && <Suspense fallback={<div style={{ minHeight: 920 }}><Fallback /></div>}><div style={{ minHeight: 920 }}><HelpPages page={route.name} path={(loc.split('?')[0] || '/')} onGo={go} user={user} /></div></Suspense>}
+        {isInfoRoute(route.name) && <Suspense fallback={<div style={{ minHeight: 920 }}><Fallback /></div>}><div style={{ minHeight: 920 }}><HelpPages page={route.name} path={(loc.split('?')[0] || '/')} onGo={go} user={user} onNeedAuth={() => setShowAuth(true)} /></div></Suspense>}
         {route.name === 'notfound' && (
           <EmptyState title="We couldn’t find that page" body="The link may be old, or the listing may have been taken down."
             action={<div className="empty-actions"><button type="button" className="empty-cta" onClick={() => go('/')}>Back to the market</button></div>} />
@@ -1767,6 +1768,7 @@ export default function App() {
           </div>
         )}
         {tab === 'account' && user && accountSection === 'listings' && (<>
+          <InformPrompt user={user} onGo={go} />
           <SpotlightCard onToast={(m) => showToast(m, 4000)} />
           <MyListings
             onToast={(m) => { showToast(m, 3500); loadSpotlightStatus() }}

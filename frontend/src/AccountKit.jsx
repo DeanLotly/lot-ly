@@ -14,6 +14,8 @@ import AdminOverview from './AdminOverview.jsx'
 import { SalesTaxAdmin, SalesTaxCheckoutNote, SalesTaxLine } from './SalesTax71.jsx'
 import { ReviewQueue } from './ReviewQueue67.jsx'
 import { HealthAdmin, AdminTwoStepNotice } from './TwoStep73.jsx'
+import { InformAdmin } from './Inform69.jsx'
+import { DmcaAdmin } from './Copyright69.jsx'
 const ImportFromSite = lazy(() => import('./ImportFromSite66.jsx'))
 const AnalyticsAdmin = lazy(() => import('./Analytics72.jsx').then(m => ({ default: m.AnalyticsAdmin })))
 import {
@@ -801,12 +803,16 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('review', 'Listing review')}
         {tab('salestax', 'Sales tax')}
         {tab('health', 'Health')}
+        {tab('inform', 'High-volume sellers')}
+        {tab('dmca', 'Copyright')}
         {tab('tickets', 'Support')}
       </div>
       {view === 'analytics' && <Suspense fallback={<div style={{ color: '#8A7460', fontSize: 14, minHeight: 400 }}>Loading…</div>}><AnalyticsAdmin /></Suspense>}
       {view === 'review' && <ReviewQueue onChanged={() => loadAttention()} />}
       {view === 'salestax' && <SalesTaxAdmin />}
       {view === 'health' && <HealthAdmin />}
+      {view === 'inform' && <InformAdmin />}
+      {view === 'dmca' && <DmcaAdmin />}
       {view === 'payments' && cardOn && (
         <div>
           {!pay && <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div>}

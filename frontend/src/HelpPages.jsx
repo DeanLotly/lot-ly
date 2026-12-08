@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { INFO_ROUTES, isInfoRoute, PAGE_META } from './page-meta.js'
 import { apiFetch, authHeaders, usePublicConfig } from './lib.jsx'
 import { ContactSupportForm } from './SupportInbox.jsx'
+import { CopyrightPage } from './Copyright69.jsx'
+import { SellerInfoPage } from './Inform69.jsx'
 import { NEW_SELLER_SALES, STANDARD_HOLD_DAYS, NEW_SELLER_HOLD_DAYS, word, priceCapText } from '../../shared/new-seller-limits.js'
 import {
   HELP_ARTICLES, HELP_CATEGORIES, articlesInCategory, helpArticle, helpArticlePath,
@@ -26,10 +28,12 @@ const searchBox = { width: '100%', boxSizing: 'border-box', padding: '12px 14px'
 const card = { display: 'block', background: '#faf8f5', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px', marginBottom: 8, color: '#111', textDecoration: 'none' }
 const noteStyle = { background: '#f8efe4', border: '1px solid #e6d4be', color: '#7a3b16', borderRadius: 10, padding: '10px 12px', fontSize: 14, margin: '0 0 12px' }
 
-export function HelpPages({ page, path, onGo, user }) {
+export function HelpPages({ page, path, onGo, user, onNeedAuth }) {
   const go = (to) => (e) => { if (e) e.preventDefault(); onGo(to) }
   if (page === 'terms') return <Terms go={go} />
   if (page === 'privacy') return <Privacy go={go} />
+  if (page === 'copyright') return <CopyrightPage user={user} go={onGo} />
+  if (page === 'seller-info') return <SellerInfoPage user={user} onGo={onGo} onNeedAuth={onNeedAuth} />
   const parsed = parseHelpPath(path || (page === 'buyer-protection' ? '/buyer-protection' : '/help')) || { kind: 'hub' }
   if (parsed.kind === 'article' || parsed.alias === 'buyer-protection') {
     const article = helpArticle(parsed.category, parsed.slug)
@@ -236,6 +240,8 @@ function Terms({ go }) {
       <h2 style={h2}>7. Messages, Q&amp;A, reviews, and reports</h2>
       <p style={p}>Messages between members, public questions and answers on a listing, and reviews are part of the site. After an order is confirmed, the buyer and seller can leave a review for 14 days. Lot-ly may hide or remove a message, question, answer, or review that breaks these terms.</p>
       <p style={p}>You can block a member and report a listing, message, or user. Reports go to Lot-ly staff. A blocked member cannot buy from you, bid, make offers, or message you.</p>
+      <p style={p}>To report a listing for copyright, see <A href="/copyright">Copyright</A>. It explains how to send a takedown notice or a counter-notice. Lot-ly removes listings that use someone else’s copyrighted work after a valid notice, and closes the accounts of repeat infringers (three strikes in two years).</p>
+      <p style={p}>You can also use <strong>Report this seller</strong> on a listing or a shop page to tell us about suspicious activity. Sellers who sell a very large volume (200 or more sales and $5,000 or more in a year) must give Lot-ly their contact, bank and tax details, which are held by Lot-ly’s payment provider, and Lot-ly may pause new sales if they don’t. Sellers with $20,000 or more in a year must show their name, address and contact details on their listings, as federal law (the INFORM Consumers Act) requires, with the exceptions the law allows.</p>
 
       <h2 style={h2}>8. Ending or suspending an account</h2>
       <p style={p}>You can stop using Lot-ly at any time. To delete your account, go to Account → Settings → Security and choose “Delete my account.” You will need your password. You can’t delete while you have an open order, claim, return, or payout, or an auction with bids. Finish those first and then try again.</p>
