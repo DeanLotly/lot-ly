@@ -1,6 +1,7 @@
 // Two-step sign-in (authenticator app + backup codes): sign-in code step, Account > Security section, admin setup notice.
 import { useEffect, useState } from 'react'
 import { apiFetch, authHeaders } from './lib.jsx'
+import QrCode from './QrCode74.jsx'
 
 const card = { background: '#fff', border: '1px solid #eee', borderRadius: 14, padding: 16, marginBottom: 16 }
 const input = { width: '100%', padding: '14px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, boxSizing: 'border-box' }
@@ -101,8 +102,8 @@ export function TwoStepSettings({ onToast, onChanged }) {
       {stage === 'scan' && setup && (
         <form onSubmit={async (e) => { e.preventDefault(); const d = await post('/api/auth/two-step/enable', { code }); if (d) { setCodes(d.backup_codes); reset(); load(); onToast && onToast('Two-step sign-in is on'); onChanged && onChanged() } }}>
           <ol style={{ fontSize: 14, lineHeight: 1.6, paddingLeft: 18, margin: '0 0 10px' }}>
-            <li>In your authenticator app, add an account. On this phone you can <a href={setup.otpauth_url} style={{ color: '#8B3410' }}>open it in your app</a>.</li>
-            <li>Or type this key: <code data-testid="totp-secret" style={{ fontSize: 15, background: '#F3E6D4', padding: '2px 6px', borderRadius: 6, wordBreak: 'break-all' }}>{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</code></li>
+            <li>In your authenticator app, add an account and scan this code.<QrCode value={setup.otpauth_url} label="Two-step setup code. Scan it with your authenticator app." /></li>
+            <li>On this phone, you can <a href={setup.otpauth_url} style={{ color: '#8B3410' }}>open it in your app</a>. Or type this key: <code data-testid="totp-secret" style={{ fontSize: 15, background: '#F3E6D4', padding: '2px 6px', borderRadius: 6, wordBreak: 'break-all' }}>{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</code></li>
             <li>Enter the 6-digit code the app shows.</li>
           </ol>
           <input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={7} aria-label="6-digit code" placeholder="123456" style={{ ...input, marginBottom: 10, letterSpacing: 4 }} />
