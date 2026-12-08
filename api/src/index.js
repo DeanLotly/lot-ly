@@ -1,5 +1,7 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
 import { offerTrust } from "./offer-trust.js";
+import { importMany, importPublishError } from "./listing-import.js";
+import { IMPORT_MAX_LINKS } from "./listing-import-parse.js";
 import { CART_MAX, CART_FULL_MSG, SAVED_FULL_MSG, normalizeCartInput, cartTotals, listCartLines, addCartLine, removeCartLines, mergeCartLines, buildCart, bundleOrderStatements, runOrderBatch, setCartSaved, setCartQty, shapeLine, countUnits, isSaved } from "./cart.js";
 import { combineShipping, rulesOf, parseCombinedShip, describeCombinedShip } from "../../shared/combined-shipping.js";
 import { cancelState, shipByOf, isValidCancelReason, cleanCancelNote, cancelReasonLabel } from "../../shared/cancel.js";
@@ -2931,6 +2933,11 @@ const handleRequest = async (request, env, ctx) => {
           if (capErr) return json({ error: capErr, code: "new_seller_price_cap" }, 400);
         }
         if (body.title != null && !String(body.title).trim() && (lot.status !== "draft" || publishing)) return json({ error: "Title is required" }, 400);
+        if (publishing || scheduling) {
+          // Feature 66: an imported draft needs a category, a condition and a price chosen first.
+          const impErr = importPublishError(lot, { category: body.category, condition: body.condition, starting_bid: parsedPrice });
+          if (impErr) return json({ error: impErr, code: "import_incomplete" }, 400);
+        }
         const mergedListing = {
           title: body.title != null ? body.title : lot.title,
           description: body.description != null ? body.description : lot.description,
@@ -3067,6 +3074,23 @@ const handleRequest = async (request, env, ctx) => {
         return json({ error: e.message }, 400);
       }
     });
+    }
+    // Feature 66: import drafts from the seller's own listings on other sites. Never publishes.
+    if (path === "/api/listings/import" && request.method === "POST") {
+      try {
+        const importer = await userIdFromRequest();
+        if (!importer) return json({ error: "Sign in to import a listing" }, 401);
+        const body = await request.json().catch(() => ({}));
+        if (body.own !== true) return json({ error: "Please confirm this is your own listing and you own these photos.", code: "attest_required" }, 400);
+        const urls = Array.isArray(body.urls) ? body.urls : (body.url ? [body.url] : []);
+        if (!urls.length) return json({ error: "Paste a link to your listing." }, 400);
+        if (urls.length > IMPORT_MAX_LINKS) return json({ error: `You can import up to ${IMPORT_MAX_LINKS} links at a time.` }, 400);
+        const results = await importMany(env, importer, urls, now);
+        const shaped = results.map((r) => (r.lot ? { ...r, lot: publicizeLots([r.lot], importer)[0] } : r));
+        return json({ results: shaped, imported: shaped.filter((r) => r.ok && !r.duplicate).length });
+      } catch (e) {
+        return json({ error: "We couldn't read that page, you can still fill it in yourself.", fallback: true }, 502);
+      }
     }
     if (path === "/api/lots" && request.method === "POST") {
       try {
@@ -3315,6 +3339,7 @@ const handleRequest = async (request, env, ctx) => {
         if (action === "publish") {
           if (lot.status !== "draft" && lot.status !== "scheduled") return json({ error: "Only a draft or a scheduled listing can be published" }, 409);
           if (!String(lot.title || "").trim() || lot.title === "Untitled draft") return json({ error: "Add a title before publishing" }, 400);
+          { const impErr = importPublishError(lot); if (impErr) return json({ error: impErr, code: "import_incomplete" }, 400); }
           const imgs = normalizeImageKeys(lot.image_keys);
           if (!imgs.count) return json({ error: "Add at least one photo before publishing" }, 400);
           const pubScan = scanListing(listingFieldsOf(lot));
