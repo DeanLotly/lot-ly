@@ -54,6 +54,7 @@ import { checkZipState } from '../../shared/zip-state.js'
 import { ShipFromCard, ShipFromNote, useShipFrom, ReplyLine } from './Away45.jsx'
 import { ReplyQueue } from './ReplyQueue47.jsx'
 import { LabelPreviewButton } from './LabelPreview47.jsx'
+import { ShipLabelPanel } from './ShipLabel72.jsx'
 import { AutoReplyEditor, CombinedShippingCard } from './Away46.jsx'
 import { ShippingPresets, PresetPicker, BulkPresetPanel, useShippingPresets } from './ShippingPresets.jsx'
 import { BuyerChip } from './Trust44.jsx'
@@ -1363,8 +1364,8 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
             <input placeholder="Tracking number" value={tracking} onChange={e => setTracking(e.target.value)} style={input} />
           </div>
           {detectCarrier(tracking) && detectCarrier(tracking) !== carrier ? <div style={{ fontSize: 12, color: '#1b6b45', marginBottom: 8 }}>Detected {detectCarrier(tracking)}</div> : null}
-          <LabelPreviewButton order={order} />
-          {order.usps_labels_enabled ? <button type="button" disabled={busy} onClick={() => act('label')} style={{ ...btn, background: '#fff', color: '#111', border: '1px solid #111', marginBottom: 8 }}>Print label</button> : null}
+          {order.ship_labels_enabled ? <ShipLabelPanel order={order} onReload={onReload} /> : <LabelPreviewButton order={order} />}
+          {order.usps_labels_enabled && !order.ship_labels_enabled ? <button type="button" disabled={busy} onClick={() => act('label')} style={{ ...btn, background: '#fff', color: '#111', border: '1px solid #111', marginBottom: 8 }}>Print label</button> : null}
           <button disabled={busy} onClick={() => act('ship', { carrier: carrier || detectCarrier(tracking) || undefined, tracking_number: tracking })} style={btn}>Mark as shipped</button>
         </div>
       )}

@@ -205,3 +205,41 @@ Sellers keep one default ship-from on their profile (Account → Settings → Sh
 - The page opens on the first tab that has orders. `?tab=shipped` or `?tab=done` opens a tab directly.
 - With two or more orders to ship, **Mark several as shipped** lists them with a carrier and an optional tracking number each. Blank tracking is allowed, and it is skipped. It calls the same `POST /api/orders/:id/ship` as the single button, one order at a time, so every server check still applies and one failure never blocks the rest. At most 25 orders at a time. Local pickup orders keep their own button.
 - **Print all label previews** shows every label preview and packing slip for those orders on one printable page, one order per sheet. It is still only a preview (no postage is bought). It reads each preview with the existing `label-preview` endpoint, three at a time.
+
+## Labels through EasyPost (recommended; no USPS keys needed)
+
+Instead of waiting for USPS's own label API (EPS account, business approval), Lot-ly can buy discounted USPS labels through **EasyPost**. The platform buys every label from its own EasyPost Wallet, and the shipping the buyer pays covers it. Everything below is inert until `EASYPOST_API_KEY` is set; with no key the site behaves exactly as before (sellers type in tracking). The USPS-direct code (`labels.js`, `usps.js`) stays as the alternative: EasyPost wins when its key is present.
+
+### Why EasyPost, not Shippo (checked Dec 8, 2026)
+
+| | EasyPost | Shippo |
+|---|---|---|
+| Per-label fee | Free for the first 3,000 labels a month (36,000 in 12 months), then $0.08 ([billing](https://support.easypost.com/hc/en-us/articles/360042414212-Billing-Payments)) | 30 free a month, then $0.07 ([API pricing](https://goshippo.com/pricing/api)) |
+| Tracking | Free with a label EasyPost sold; $0.03 USPS / $0.02 other for tracking numbers it didn't sell | Free on labels it sold; 2¢ per track otherwise |
+| Address check | One included per label; $0.02 extra | 2¢ per check |
+| USPS discount | "Merchant Discount" rates below USPS Commercial, Ground Advantage + Priority, cubic tiers, no minimums ([rate chart](https://www.easypost.com/usps-rate-chart/)) | "Up to 90% off retail", Ground Advantage + Priority ([USPS FAQ](https://support.goshippo.com/hc/en-us/articles/360035423651-USPS-and-Shippo-FAQs)) |
+| UPS | UPS through the Wallet, no account of our own ([plans](https://support.easypost.com/hc/en-us/articles/39984592062605-EasyPost-Wallet-and-Bring-Your-Own-Carrier-Account-Plans)) | Yes |
+| Webhook signing | **Self-serve HMAC**: set `webhook_secret` when creating the webhook ([docs](https://docs.easypost.com/docs/webhooks)) | HMAC must be requested from sales and can take up to 10 business days; the immediate option is a token in the URL ([docs](https://docs.goshippo.com/tracking/webhook-security)) |
+| QR code (print at the Post Office) | USPS Label Broker form on a bought shipment ([docs](https://support.easypost.com/hc/en-us/articles/4410441700493-Generate-USPS-Label-Broker-QR-Codes)) | `qr_code_requested` on the shipment ([docs](https://docs.goshippo.com/shipments/qr-code)) |
+| Test mode | Free test API key (EZTK...) | `shippo_test_` keys |
+| Marketplaces | Platform buys labels from its own Wallet; multi-account "Forge" available later | "Marketplaces & Platforms" is a contact-sales plan |
+
+Recommendation: EasyPost. A much larger free tier at this size, signed webhooks the day the account opens, and one Wallet that already carries USPS and UPS. Shippo is a fine second choice; the adapter interface in `ship-provider.js` is where it would plug in.
+
+### How it works
+
+1. **Rates at checkout.** A listing whose shipping price is "calculated" (shipping preset) is charged the live cheapest USPS Ground Advantage or Priority rate for the seller's ZIP, the buyer's ZIP and the parcel size (`api/src/ship-parcel.js`: Small up to 1 lb, Medium up to 3 lb, Large up to 10 lb, heavier sellers' weights up to 70 lb are quoted as they are). Quotes are cached 15 minutes. If a quote fails, the listing's own price stands. `POST /api/shipping/quote` returns the same number for the checkout screen. `SHIP_MARKUP_CENTS` adds a margin per quote.
+2. **Label when the order is paid.** Every minute the cron buys labels for paid, shippable orders (card orders only once paid) from the platform's Wallet, after checking both addresses (`POST /v2/addresses`, verify). A seller without a ship-from street address is asked for one; an undeliverable buyer address asks the seller first ("Make the label anyway"). Labels retry with a back-off, then ask the seller to press "Try again".
+3. **Seller's order page** shows "Open label (PDF)", the QR code for Post Office printing and the tracking number. The buyer never sees label links.
+4. **Tracking webhook** `POST /api/easypost/webhook`: signature checked (`X-Hmac-Signature-V2`, or the older `X-Hmac-Signature`), duplicate events ignored. First carrier scan sets the order to shipped; "delivered" sets delivered and starts the same buyer accept / 2-day auto-confirm as before. Return-to-sender and failures flag the order for both people.
+5. **Cancelling** an order refunds the unused label (`POST /v2/shipments/{id}/refund`); a scanned label is not refundable and is left alone.
+
+Demo sellers' and QA test users' orders never buy labels on a live key (`EZAK...`); with a test key (`EZTK...`) they do, so the full flow can be tested for free.
+
+### Switch it on
+
+1. Open an EasyPost account at easypost.com (free). In the dashboard copy the **Test API key** (starts with `EZTK`) first, the Production key (`EZAK`) later.
+2. In **Webhooks**, add `https://lot-ly.com/api/easypost/webhook` for the matching mode (test, then production) and set a long random **webhook secret**.
+3. `cd api` then `wrangler secret put EASYPOST_API_KEY` and `wrangler secret put EASYPOST_WEBHOOK_SECRET`. No redeploy flag is needed; setting the key is the switch.
+4. For live labels: fund the EasyPost Wallet by ACH (card top-ups cost 3.75%), then swap in the production key and webhook.
+5. Optional vars in `wrangler.toml`: `SHIP_CARRIERS = "USPS,UPS"` once UPS is enabled on the account, `SHIP_MARKUP_CENTS`.
