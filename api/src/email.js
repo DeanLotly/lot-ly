@@ -38,6 +38,7 @@ export const EMAIL_TYPE_LABELS = {
   saved_search_match: "New listings match a saved search (at most one digest email a day)",
   price_drop: "A watched item drops in price",
   followed_seller_listing: "A seller you follow lists something new (included in the daily digest, at most one email a day)",
+  tips_updates: "Tips and updates: a short welcome series with ideas to get started (at most 3 emails)",
 };
 
 export const RESET_TTL = 3600;
@@ -204,7 +205,7 @@ export const verifyUnsub = async (env, userId, scope, sig) => {
   const good = await unsubSig(env, userId, scope);
   return !!good && safeEq(good, String(sig || ""));
 };
-const unsubLinks = async (env, userId, scope) => {
+export const unsubLinks = async (env, userId, scope) => {
   const s = await unsubSig(env, userId, scope);
   if (!s) return null;
   const q = `u=${encodeURIComponent(userId)}&t=${encodeURIComponent(scope)}&s=${s}`;
@@ -296,6 +297,8 @@ export const syncEmailPrefsFromMatrix = async (env, userId, now, parsed, unsubAl
     if (!channelEnabled(parsed, typ, ch)) stored[typ] = false;
   }
   const cur = await emailPrefsFor(env, userId);
+  // "Tips and updates" isn't part of the notification matrix, so keep the member's own choice when the matrix is saved.
+  if (cur.types.tips_updates === false) stored.tips_updates = false;
   const flag = typeof unsubAll === "boolean" ? unsubAll : cur.unsub_all;
   await env.DB.prepare(
     "INSERT INTO email_prefs (user_id, prefs, unsub_all, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, unsub_all = excluded.unsub_all, updated_at = excluded.updated_at"
