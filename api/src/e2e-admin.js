@@ -216,6 +216,12 @@ export async function handleE2eRoutes({ path, request, env, now, userIdFromReque
       if (!so || !(await owned(so.seller_id, so.buyer_id))) return json({ error: "Not an e2e offer" }, 404);
       await env.DB.prepare("UPDATE second_chance_offers SET expires_at = ? WHERE id = ? AND status = 'pending'").bind(now - 1, so.id).run();
     }
+    // Two-step offers: the suite can't wait 24 hours, so it moves one accepted offer's deadline into the past.
+    if (body.hold_offer_id) {
+      const ho = await env.DB.prepare("SELECT o.id, o.buyer_id, l.seller_id FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?").bind(String(body.hold_offer_id)).first();
+      if (!ho || !(await owned(ho.seller_id, ho.buyer_id))) return json({ error: "Not an e2e offer" }, 404);
+      await env.DB.prepare("UPDATE offers SET expires_at = ? WHERE id = ? AND status = 'accepted' AND two_step = 1 AND bought_at IS NULL").bind(now - 1, ho.id).run();
+    }
     const swept = body.sweep === false ? null : await deps.sweeps(env, now);
     return json({ ok: true, swept });
   }

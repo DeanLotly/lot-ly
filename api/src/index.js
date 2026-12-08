@@ -839,7 +839,34 @@ const notifySavedSearchMatches = async (env, now, lot) => {
   } catch (_e) { /* don't fail the listing write */ }
 };
 
+/** Accepted offers the buyer never bought: after 24 hours the offer expires, the hold ends and both sides get a quiet note. */
+const expireAcceptedOffers = async (env, now) => {
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, l.seller_id, l.title FROM offers o JOIN lots l ON l.id = o.lot_id
+     WHERE o.status = 'accepted' AND o.two_step = 1 AND o.bought_at IS NULL AND o.expires_at IS NOT NULL AND o.expires_at <= ? LIMIT 50`
+  ).bind(now).all();
+  for (const o of results || []) {
+    const r = await env.DB.prepare("UPDATE offers SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'accepted' AND two_step = 1 AND bought_at IS NULL AND expires_at <= ?").bind(now, o.id, now).run();
+    if (!(r && r.meta && r.meta.changes)) continue;
+    await env.DB.prepare("UPDATE reservations SET status = 'expired', ended_at = ? WHERE offer_id = ? AND status = 'active'").bind(now, o.id).run();
+    const title = o.title || "a listing";
+    await notify(env, now, {
+      userId: o.buyer_id, type: "offer_expired", title: "Offer expired",
+      body: `The accepted ${moneyText(o.amount)} offer on ${title} wasn't bought within 24 hours, so it has ended and the item is open to everyone again.`,
+      link: "/account/offers", entityType: "offer", entityId: o.id, eventKey: `offer_expired:${o.id}`,
+    });
+    await notify(env, now, {
+      userId: o.seller_id, type: "offer_expired", title: "Offer expired",
+      body: `The buyer didn't buy ${title} at ${moneyText(o.amount)} within 24 hours. It's available to everyone again.`,
+      link: "/account/offers", entityType: "offer", entityId: o.id + ":seller", eventKey: `offer_expired:${o.id}:seller`,
+    });
+    await postOfferThreadMessage(env, now, { action: "expired", offerId: o.id, lotId: o.lot_id, lotTitle: o.title, amount: o.amount, fromUser: o.seller_id, toUser: o.buyer_id });
+  }
+  return (results || []).length;
+};
+
 const expireOffers = async (env, now) => {
+  try { await expireAcceptedOffers(env, now); } catch (_e) { /* retried next run; columns arrive with migration 0061 */ }
   const { results } = await env.DB.prepare(
     `SELECT o.*, l.seller_id, l.title FROM offers o JOIN lots l ON l.id = o.lot_id
      WHERE o.status = 'pending' AND o.expires_at IS NOT NULL AND o.expires_at <= ? LIMIT 50`
@@ -903,7 +930,12 @@ const declineOtherPendingOffers = async (env, now, lotId, exceptId, lotTitle) =>
  * Accepts a pending offer: sells the lot (or the whole bundle) and creates the awaiting-checkout order.
  * `auto` marks an acceptance made by the seller's auto-accept threshold. Returns { order_id } or { fail: { body, status } }.
  */
-const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, actorId, role, auto }) => {
+const sellOffer = async (env, now, { offer, offered, isBundle, bundleNow, actorId, role, auto, claimed }) => {
+          // claimed: the buyer pressed Buy on an offer the seller accepted; the offer row was already claimed (bought_at set).
+          const markAccepted = () => claimed ? Promise.resolve({ meta: { changes: 1 } })
+            : env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
+          const undoAccepted = () => claimed ? Promise.resolve()
+            : env.DB.prepare("UPDATE offers SET status = 'pending', auto_action = NULL, updated_at = ? WHERE id = ? AND status = 'accepted'").bind(now, offer.id).run();
           if (isBundle && bundleNow) {
             const subtotal = bundleNow.quote.subtotal;
             const agreed = offer.amount;
@@ -918,20 +950,20 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
               fee,
               total: agreed + fee + bundleNow.quote.shipping,
             };
-            const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
+            const accepted = await markAccepted();
             if (!accepted.meta.changes) return { fail: { body: { error: "This offer was already updated" }, status: 409 } };
             const made = await createBundleOrder(env, now, {
               lots: bundleNow.lots, seller: bundleNow.seller, buyerId: offer.buyer_id, quote,
               address: null, status: "awaiting_checkout", source: "offer",
             });
             if (made.conflict) {
-              await env.DB.prepare("UPDATE offers SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'accepted'").bind(now, offer.id).run();
+              await undoAccepted();
               return { fail: { body: { error: "One or more items just sold or changed. Review the bundle and try again.", conflict: true }, status: 409 } };
             }
             await afterBundleSale(env, now, bundleNow.lots, offer.id);
             const title = (bundleNow.lots[0].title || offer.title || "the listing") + " + " + (bundleNow.lots.length - 1) + " more";
             const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
-            await notify(env, now, {
+            if (!claimed) await notify(env, now, {
               userId: otherId, actorId: actorId, type: "offer_accepted",
               title: auto ? "Bundle offer accepted automatically" : "Bundle offer accepted",
               body: `The ${moneyText(offer.amount)} offer on ${title} was accepted${auto ? " automatically" : ""}. Complete checkout so the seller can ship.`,
@@ -948,10 +980,11 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
               link: "/account/orders", entityType: "order", entityId: made.id, eventKey: `item_sold:${made.id}`,
             });
             await postOfferThreadMessage(env, now, {
-              action: auto ? "auto_accepted" : "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: offer.title, amount: offer.amount,
+              action: claimed ? "bought" : "accepted_now", offerId: offer.id, lotId: offer.lot_id, lotTitle: offer.title, amount: offer.amount,
               fromUser: actorId, toUser: otherId, itemCount: bundleNow.lots.length,
             });
             await postOrderThreadEvent(env, now, { id: made.id, lot_id: offer.lot_id, buyer_id: offer.buyer_id, seller_id: offer.seller_id, status: "awaiting_checkout", item_count: bundleNow.lots.length }, "placed");
+            for (const l of bundleNow.lots) await completeReservation(env, now, l.id, offer.buyer_id);
             return { order_id: made.id };
           }
           if (offer.lot_status !== "active") return { fail: { body: { error: "Lot is no longer available" }, status: 409 } };
@@ -962,11 +995,11 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
             // Feature 41: an offer buys one unit (of the offer's variant). The listing price is never touched.
             const pick = await pickStock(env, stockLot, offer.variant_id, 1, { single: true, buyerId: offer.buyer_id, now });
             if (pick.error) return { fail: { body: { error: pick.code === "out_of_stock" ? "That option has sold out" : pick.error, code: pick.code }, status: 409 } };
-            const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
+            const accepted = await markAccepted();
             if (!accepted.meta.changes) return { fail: { body: { error: "This offer was already updated" }, status: 409 } };
             order = await createStockOrder(env, now, { lot: stockLot, variant: pick.variant, qty: 1, unit: offer.amount, amount: offer.amount, buyerId: offer.buyer_id, source: "offer" });
             if (!order) {
-              await env.DB.prepare("UPDATE offers SET status = 'pending', auto_action = NULL, updated_at = ? WHERE id = ? AND status = 'accepted'").bind(now, offer.id).run();
+              await undoAccepted();
               return { fail: { body: { error: "That option has sold out", code: "out_of_stock" }, status: 409 } };
             }
             lot = stockLot;
@@ -979,7 +1012,7 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
               if (held) return { fail: { body: { error: "This listing is reserved for another buyer. Release the reservation first, or wait for it to end.", code: "reserved" }, status: 409 } };
               return { fail: { body: { error: "Lot is no longer available" }, status: 409 } };
             }
-            const accepted = await env.DB.prepare("UPDATE offers SET status = 'accepted', auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(auto ? "accepted" : null, now, offer.id).run();
+            const accepted = await markAccepted();
             if (!accepted.meta.changes) {
               await env.DB.prepare("UPDATE lots SET status = 'active', current_bid = ? WHERE id = ? AND status = 'sold'").bind(offer.list_price, offer.lot_id).run();
               return { fail: { body: { error: "This offer was already updated" }, status: 409 } };
@@ -990,7 +1023,7 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
           }
           const title = itemWithLine((lot && lot.title) || offer.title || "the listing", order.variant_label, 1);
           const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
-          await notify(env, now, {
+          if (!claimed) await notify(env, now, {
             userId: otherId, actorId: actorId, type: "offer_accepted",
             title: auto ? "Offer accepted automatically" : "Offer accepted",
             body: `The ${moneyText(offer.amount)} offer on ${title} was accepted${auto ? " automatically" : ""}. Complete checkout so the seller can ship.`,
@@ -1007,11 +1040,62 @@ const acceptOffer = async (env, now, { offer, offered, isBundle, bundleNow, acto
             link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `item_sold:${order.id}`,
           });
           await postOfferThreadMessage(env, now, {
-            action: auto ? "auto_accepted" : "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: title, amount: offer.amount,
+            action: claimed ? "bought" : "accepted_now", offerId: offer.id, lotId: offer.lot_id, lotTitle: title, amount: offer.amount,
             fromUser: actorId, toUser: otherId,
           });
           await postOrderThreadEvent(env, now, { ...order, lot_id: offer.lot_id, buyer_id: offer.buyer_id, seller_id: offer.seller_id, status: "awaiting_checkout" }, "placed");
+          await completeReservation(env, now, offer.lot_id, offer.buyer_id);
           return { order_id: order.id };
+};
+
+/** How long the buyer has to press Buy after the seller accepts. */
+const OFFER_HOLD_SECONDS = 24 * 3600;
+
+/**
+ * Accepting an offer. When the seller accepts (by hand or by their auto-accept threshold) nothing is sold and no order is made:
+ * the offer becomes 'accepted' for 24 hours and the item (one unit, for quantity listings) is reserved for that buyer.
+ * The buyer then presses Buy (POST /api/offers/buy). When the buyer accepts the seller's counter-offer, that already is the
+ * buyer saying yes, so it goes straight to checkout as before.
+ * Returns { reserved: true, expires_at } (seller side), { order_id } (buyer side) or { fail: { body, status } }.
+ */
+const acceptOffer = async (env, now, args) => {
+  const { offer, offered, isBundle, actorId, role, auto } = args;
+  if (role === "buyer") return sellOffer(env, now, args);
+  const expires = now + OFFER_HOLD_SECONDS;
+  const items = isBundle ? offered.items : [{ lot_id: offer.lot_id, variant_id: offer.variant_id || null }];
+  const made = [];
+  const giveBack = async () => { for (const id of made) await releaseReservation(env, now, id).catch(() => {}); };
+  for (const it of items) {
+    const lot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(it.lot_id).first();
+    if (!lot || lot.status !== "active") { await giveBack(); return { fail: { body: { error: isBundle ? "One or more items just sold or changed. Review the bundle and try again.": "Lot is no longer available", conflict: isBundle }, status: 409 } }; }
+    const variant = it.variant_id ? { id: it.variant_id } : null;
+    const r = await createReservation(env, now, { lot, buyerId: offer.buyer_id, hours: 24, variant, quantity: 1, offerId: offer.id });
+    if (r.ok) { made.push(r.id); continue; }
+    if (r.code === "already_reserved_for_buyer") {
+      // The seller already holds it for this same buyer: the 24 hours start now, on this offer.
+      await env.DB.prepare("UPDATE reservations SET offer_id = ?, expires_at = MAX(expires_at, ?), hours = 24 WHERE lot_id = ? AND buyer_id = ? AND status = 'active'").bind(offer.id, expires, lot.id, offer.buyer_id).run();
+      continue;
+    }
+    await giveBack();
+    const held = r.code === "already_reserved" || r.code === "not_enough_stock";
+    return { fail: { body: { error: held ? "This item is already reserved for another buyer. You can accept this offer when the hold ends." : r.error, code: held ? "reserved" : r.code }, status: r.status || 409 } };
+  }
+  const moved = await env.DB.prepare(
+    "UPDATE offers SET status = 'accepted', two_step = 1, expires_at = ?, auto_action = ?, updated_at = ? WHERE id = ? AND status = 'pending'"
+  ).bind(expires, auto ? "accepted" : null, now, offer.id).run();
+  if (!moved.meta.changes) { await giveBack(); return { fail: { body: { error: "This offer was already updated" }, status: 409 } }; }
+  const title = isBundle ? ((offered.items[0].title || offer.title || "the listing") + " + " + (offered.items.length - 1) + " more") : (offer.title || "the listing");
+  await notify(env, now, {
+    userId: offer.buyer_id, actorId, type: "offer_accepted",
+    title: auto ? "Offer accepted. Buy it within 24 hours" : "Your offer was accepted",
+    body: `The ${moneyText(offer.amount)} offer on ${title} was accepted${auto ? " automatically" : ""}. It's reserved for you for 24 hours. Press Buy to finish.`,
+    link: "/account/offers", entityType: "offer", entityId: offer.id, eventKey: `offer_accepted:${offer.id}`,
+  });
+  await postOfferThreadMessage(env, now, {
+    action: auto ? "auto_accepted" : "accepted", offerId: offer.id, lotId: offer.lot_id, lotTitle: offer.title, amount: offer.amount,
+    fromUser: actorId, toUser: offer.buyer_id, itemCount: isBundle ? items.length : 1,
+  });
+  return { reserved: true, expires_at: expires, id: offer.id };
 };
 
 /** Feature 39: the seller's auto-accept threshold was met. On any problem the offer simply stays pending for the seller. */
@@ -1031,7 +1115,7 @@ const autoAcceptOffer = async (env, now, offerId) => {
       offer.list_price = q.quote.item_price;
     }
     const done = await acceptOffer(env, now, { offer, offered, isBundle, bundleNow, actorId: offer.seller_id, role: "seller", auto: true });
-    return done && done.order_id ? done : null;
+    return done && (done.order_id || done.reserved) ? done : null;
   } catch (_e) { return null; }
 };
 
@@ -1055,7 +1139,11 @@ const offerCanRespond = (offer, userId, now) => {
 };
 
 // Only the buyer can take back a pending offer, and only one they sent (their own offer or their counter).
+// An offer the seller accepted (two steps) that the buyer has not bought yet, and whose 24 hours are still running.
+const offerHoldLive = (o, now) => !!(o && o.status === "accepted" && Number(o.two_step) === 1 && !o.order_id && !o.bought_at && o.expires_at && Number(o.expires_at) > now);
+
 const offerCanWithdraw = (o, userId, now) => {
+  if (o && userId && userId === o.buyer_id && offerHoldLive(o, now)) return true;
   if (!o || !userId || o.status !== "pending") return false;
   if (o.expires_at && Number(o.expires_at) <= now) return false;
   return userId === o.buyer_id && (o.from_role || "buyer") === "buyer";
@@ -1073,6 +1161,9 @@ const shapeOffer = (o, userId, now) => {
     can_decline: can,
     can_counter: can && round < OFFER_MAX_ROUNDS,
     can_withdraw: offerCanWithdraw(o, userId, now),
+    can_buy: !!(userId && userId === o.buyer_id && offerHoldLive(o, now)),
+    awaiting_buy: offerHoldLive(o, now),
+    buy_by: offerHoldLive(o, now) ? Number(o.expires_at) : null,
     expired: o.status === "expired" || !!(o.status === "pending" && o.expires_at && Number(o.expires_at) <= now),
   };
 };
@@ -1731,6 +1822,8 @@ export default {
       // Feature 46: anything below that changes what visitors see bumps the shared cache version once at the end.
       let changed = false;
       try { if (await activateScheduledListings(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
+      // Accepted offers first, so their hold ends with one quiet note instead of two.
+      try { if (await expireAcceptedOffers(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       try { if (await expireDueReservations(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       // Feature 43: unpaid checkouts and lapsed second-chance offers, one small indexed query each when nothing is due.
       try { const r = await sweepUnpaidOrders(env, now, { notify, postOrderThreadEvent }); if (r && (Array.isArray(r) ? r.length : (typeof r === "object" ? Object.values(r).some((x) => Number(x) > 0) : Number(r) > 0))) changed = true; } catch (_e) { /* retried next minute */ }
@@ -2494,6 +2587,7 @@ const handleRequest = async (request, env, ctx) => {
         try { await recordRecentView(env, viewer, lot.id, now); } catch (_e) { /* table may not exist yet */ }
       }
       let liker_offer = null;
+      let accepted_offer = null;
       if (viewer) {
         const off = await env.DB.prepare(
           `SELECT o.* FROM offers o
@@ -2502,6 +2596,14 @@ const handleRequest = async (request, env, ctx) => {
            ORDER BY o.created_at DESC LIMIT 1`
         ).bind(lot.id, viewer, now).first();
         if (off) liker_offer = shapeOffer({ ...off, seller_id: lot.seller_id, title: lot.title, list_price: lot.current_bid }, viewer, now);
+        // The seller accepted this viewer's offer: it's held for them, and the item page offers a Buy button until it ends.
+        try {
+          const acc = await env.DB.prepare(
+            `SELECT o.* FROM offers o WHERE o.lot_id = ? AND o.buyer_id = ? AND o.status = 'accepted' AND o.two_step = 1 AND o.bought_at IS NULL AND o.expires_at > ?
+             ORDER BY o.created_at DESC LIMIT 1`
+          ).bind(lot.id, viewer, now).first();
+          if (acc) accepted_offer = shapeOffer({ ...acc, seller_id: lot.seller_id, title: lot.title, list_price: lot.current_bid }, viewer, now);
+        } catch (_e) { /* columns arrive with migration 0061 */ }
       }
       if (viewer) {
         try {
@@ -2551,7 +2653,7 @@ const handleRequest = async (request, env, ctx) => {
           attachRefresh(presented, usage, now);
         } catch (_e) { /* refresh fields are optional on read */ }
       }
-      return json({ lot: presented, similar: publicizeLots(similar, viewer), more_from_seller: publicizeLots(more_from_seller, viewer), liker_offer, bid_history, show_demo: showDemo(env) });
+      return json({ lot: presented, similar: publicizeLots(similar, viewer), more_from_seller: publicizeLots(more_from_seller, viewer), liker_offer, accepted_offer, bid_history, show_demo: showDemo(env) });
       });
     }
     if (path.match(/^\/api\/lots\/[^/]+$/) && (request.method === "PUT" || request.method === "PATCH")) {
@@ -3871,7 +3973,7 @@ const handleRequest = async (request, env, ctx) => {
           });
           if (bundleDecision === "accept" && ot.verified) {
             const done = await autoAcceptOffer(env, now, id);
-            if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id });
+            if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id || null, reserved: !!done.reserved, buy_by: done.expires_at || null, id });
           }
           await notify(env, now, {
             userId: q.seller.id, actorId: userId, type: "offer_received",
@@ -3951,7 +4053,7 @@ const handleRequest = async (request, env, ctx) => {
         });
         if (decision === "accept" && ot.verified) {
           const done = await autoAcceptOffer(env, now, id);
-          if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id, chain_id: id, round: 1 });
+          if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id || null, reserved: !!done.reserved, buy_by: done.expires_at || null, id, chain_id: id, round: 1 });
         }
         await notify(env, now, {
           userId: lot.seller_id, actorId: userId, type: "offer_received",
@@ -4775,6 +4877,45 @@ const handleRequest = async (request, env, ctx) => {
         sold: ord.sales || 0, total: ord.revenue,
       });
     }
+    // The second step: the seller accepted, now the buyer presses Buy. This makes the order at the accepted price (checkout, and
+    // the address, come next, exactly like any other order). One conditional UPDATE claims the offer: only that buyer, only
+    // before the 24 hours end, only once.
+    if (path === "/api/offers/buy" && request.method === "POST") {
+      try {
+        const userId = await userIdFromRequest();
+        if (!userId) return json({ error: "Sign in" }, 401);
+        await expireOffers(env, now);
+        const body = await request.json();
+        const offer = await env.DB.prepare(
+          "SELECT o.*, l.seller_id, l.title, l.current_bid AS list_price, l.min_offer_cents, l.status AS lot_status, l.listing_type FROM offers o JOIN lots l ON l.id = o.lot_id WHERE o.id = ?"
+        ).bind(body.offer_id).first();
+        if (!offer) return json({ error: "Offer not found" }, 404);
+        if (offer.buyer_id !== userId) return json({ error: "Not your offer" }, 403);
+        if (offer.status === "accepted" && Number(offer.two_step) === 1 && (offer.order_id || offer.bought_at)) return json({ error: "You already bought this item", code: "already_bought", order_id: offer.order_id || null }, 409);
+        if (offer.status === "expired") return json({ error: "This offer has expired, so the item is no longer held for you", code: "expired" }, 409);
+        if (offer.status !== "accepted" || Number(offer.two_step) !== 1) return json({ error: offer.status === "pending" ? "The seller hasn't accepted this offer yet" : `Offer already ${offer.status}` }, 409);
+        if (!offer.expires_at || Number(offer.expires_at) <= now) { await expireOffers(env, now); return json({ error: "This offer has expired, so the item is no longer held for you", code: "expired" }, 409); }
+        { const gr = await gateResponse(env, now, { actorId: userId, otherId: offer.seller_id, action: "checkout" }); if (gr) return gr; }
+        const claim = await env.DB.prepare("UPDATE offers SET bought_at = ?, updated_at = ? WHERE id = ? AND status = 'accepted' AND two_step = 1 AND bought_at IS NULL AND buyer_id = ? AND expires_at > ?").bind(now, now, offer.id, userId, now).run();
+        if (!claim.meta.changes) return json({ error: "This offer was just used or has expired", code: "conflict" }, 409);
+        const unclaim = () => env.DB.prepare("UPDATE offers SET bought_at = NULL WHERE id = ? AND order_id IS NULL").bind(offer.id).run();
+        const [offered] = await attachOfferItems(env, [offer]);
+        const isBundle = !!(offered && offered.is_bundle);
+        let bundleNow = null;
+        if (isBundle) {
+          const q = await bundleQuote(env, now, offer.buyer_id, { lot_ids: offered.items.map((i) => i.lot_id), variants: offerVariantsOf(offered) });
+          if (q.error) { await unclaim(); return json({ error: q.error, conflict: true }, q.status || 409); }
+          bundleNow = q;
+          offer.list_price = q.quote.item_price;
+        }
+        const done = await sellOffer(env, now, { offer, offered, isBundle, bundleNow, actorId: userId, role: "buyer", auto: false, claimed: true });
+        if (done.fail) { await unclaim(); return json(done.fail.body, done.fail.status); }
+        await env.DB.prepare("UPDATE offers SET order_id = ? WHERE id = ?").bind(done.order_id, offer.id).run();
+        return json({ status: "bought", order_id: done.order_id, amount: offer.amount });
+      } catch (e) {
+        return json({ error: e.message }, 400);
+      }
+    }
     if (path === "/api/offers/respond" && request.method === "POST") {
       try {
         const userId = await userIdFromRequest();
@@ -4791,14 +4932,17 @@ const handleRequest = async (request, env, ctx) => {
         if (action === "withdraw" || action === "withdrawn") {
           // A buyer takes back their own pending offer. The seller's view then shows it as withdrawn.
           if (role !== "buyer") return json({ error: "Only the buyer can withdraw this offer" }, 403);
-          if (offer.status !== "pending") return json({ error: `Offer already ${offer.status}` }, 409);
-          if (offer.expires_at && offer.expires_at <= now) {
+          const holdLive = offerHoldLive(offer, now);
+          if (offer.status !== "pending" && !holdLive) return json({ error: offer.status === "accepted" && (offer.order_id || offer.bought_at) ? "You already bought this item" : `Offer already ${offer.status}` }, 409);
+          if (!holdLive && offer.expires_at && offer.expires_at <= now) {
             await expireOffers(env, now);
             return json({ error: "This offer has expired" }, 409);
           }
           if (!offerCanWithdraw(offer, userId, now)) return json({ error: "You can only withdraw an offer you sent while it's waiting on the seller" }, 409);
-          const gone = await env.DB.prepare("UPDATE offers SET status = 'withdrawn', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();
+          // Withdrawing an accepted offer before buying also lets go of the item.
+          const gone = await env.DB.prepare("UPDATE offers SET status = 'withdrawn', updated_at = ? WHERE id = ? AND (status = 'pending' OR (status = 'accepted' AND two_step = 1 AND bought_at IS NULL))").bind(now, offer.id).run();
           if (!gone.meta.changes) return json({ error: "This offer was already updated" }, 409);
+          if (holdLive) await env.DB.prepare("UPDATE reservations SET status = 'released', ended_at = ? WHERE offer_id = ? AND status = 'active'").bind(now, offer.id).run();
           await notify(env, now, {
             userId: offer.seller_id, actorId: userId, type: "offer_withdrawn",
             title: "Offer withdrawn",
@@ -4884,7 +5028,7 @@ const handleRequest = async (request, env, ctx) => {
               previousAmount: offer.amount, fromUser: userId, toUser: offer.seller_id, itemCount: isBundle ? offered.item_count : 1,
             });
             const done = await autoAcceptOffer(env, now, newId);
-            if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id, id: newId });
+            if (done) return json({ status: "accepted", auto_accepted: true, order_id: done.order_id || null, reserved: !!done.reserved, buy_by: done.expires_at || null, id: newId });
           }
           const otherId = role === "seller" ? offer.buyer_id : offer.seller_id;
           const itemLabel = isBundle ? (offer.title + " + " + (offered.item_count - 1) + " more") : (offer.title || "a listing");
@@ -4909,7 +5053,7 @@ const handleRequest = async (request, env, ctx) => {
         if (action === "accepted") {
           const done = await acceptOffer(env, now, { offer, offered, isBundle, bundleNow, actorId: userId, role, auto: false });
           if (done.fail) return json(done.fail.body, done.fail.status);
-          return json({ status: "accepted", order_id: done.order_id });
+          return json({ status: "accepted", order_id: done.order_id || null, reserved: !!done.reserved, buy_by: done.expires_at || null });
         }
 
         const declined = await env.DB.prepare("UPDATE offers SET status = 'declined', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, offer.id).run();

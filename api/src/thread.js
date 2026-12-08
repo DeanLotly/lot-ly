@@ -27,7 +27,11 @@ export function offerThreadBody(action, { amount, title, previousAmount, itemCou
   const price = moneyText(amount);
   if (action === "sent") return `Offered ${price} on ${item}.`;
   if (action === "seller_sent") return `The seller offered ${price} on ${item}.`;
-  if (action === "accepted") return `Offer of ${price} on ${item} was accepted.`;
+  if (action === "accepted") return `Offer of ${price} on ${item} was accepted. It's reserved for the buyer for 24 hours to buy.`;
+  if (action === "auto_accepted") return `Offer of ${price} on ${item} was accepted automatically. It's reserved for the buyer for 24 hours to buy.`;
+  if (action === "accepted_now") return `Offer of ${price} on ${item} was accepted. Checkout is next.`;
+  if (action === "bought") return `The buyer bought ${item} at ${price} and is checking out.`;
+  if (action === "expired") return `The accepted offer of ${price} on ${item} wasn't bought within 24 hours and has ended.`;
   if (action === "declined") return `Offer of ${price} on ${item} was declined.`;
   if (action === "withdrawn") return `The buyer withdrew their ${price} offer on ${item}.`;
   if (action === "countered") {
@@ -35,7 +39,6 @@ export function offerThreadBody(action, { amount, title, previousAmount, itemCou
     return `Counter-offer of ${price} on ${item}${prev}.`;
   }
   if (action === "auto_declined") return `Offer of ${price} on ${item} was below the seller's minimum and was declined.`;
-  if (action === "auto_accepted") return `Offer of ${price} on ${item} was accepted automatically.`;
   if (action === "auto_declined_rule") return `Offer of ${price} on ${item} was declined automatically. The seller can't accept that price right now.`;
   return `Offer update on ${item}: ${price}.`;
 }
