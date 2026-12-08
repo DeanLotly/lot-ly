@@ -30,6 +30,19 @@ brand, identifier_exists (`no` only when there is no brand), google_product_cate
 product_type (Lot-ly category label), size, color, gender and age_group (the seller's optional "Who it's for" choice on clothing and shoe listings: women/men/unisex -> `female`/`male`/`unisex`; adult/kids/baby -> `adult`/`kids`/`infant`, or `newborn`/`toddler` when the title says so. With no choice, a guess from clear title words such as "women's M" or "kids"; otherwise left empty),
 shipping (US, Standard, the listing's buyer shipping price; free = `0.00 USD`).
 
+## Photo formats (Meta needs JPEG or PNG)
+Google and Pinterest read WebP; Meta Commerce Manager rejects WebP, GIF and AVIF. When a stored photo is not JPEG or PNG, the
+**Meta feed only** points at `https://lot-ly.com/feeds/img/<stored name>.jpg` instead of the img.lot-ly.com address. That path is
+served by the site Worker (edge-cached for a year; unknown names remembered 5 minutes), which asks the API Worker
+(`/api/feeds/img/<name>.jpg`, `api/src/feed-images.js`) to make a JPEG copy with the Cloudflare **Images binding** (`IMG_JPEG` in
+`api/wrangler.toml`, longest side capped at 2,000 px, quality 90, originals over 12 MB skipped).
+
+Cost and plan check (Dec 8, 2026): zone-level Image Resizing (`/cdn-cgi/image/...`, `cf.image`) is **off** on our zone and the setting
+cannot be changed on the Free plan, so it is not used. The Images **binding** works on the Free plan with 5,000 unique transformations
+a month and is never billed on Free; each photo is converted once and then served from cache. Past the free monthly limit the copy
+answers 503 and Meta simply retries later; nothing is charged. If the binding is removed, the feed falls back to the original photo
+addresses. JPEG and PNG photos are never touched.
+
 ## Add the feeds
 Google Merchant Center: Settings > Data sources > Add product source > Add products from a file > Enter a link to your file >
 `https://lot-ly.com/feeds/google.xml` > set the schedule (daily).
