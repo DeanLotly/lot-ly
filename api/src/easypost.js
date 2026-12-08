@@ -121,6 +121,48 @@ export class EasyPostProvider {
     };
   }
 
+  /**
+   * Ask for a carrier pickup of a purchased shipment (https://docs.easypost.com/docs/pickups). `date` is YYYY-MM-DD, `address` is the
+   * Lot-ly address (with a phone). Returns { ok, pickup_id, rates:[{carrier,service,cents}] }. Nothing is booked until buyPickup().
+   */
+  async createPickup({ shipment_id, address, date, instructions, reference }) {
+    const r = await this.call("POST", "/pickups", {
+      pickup: {
+        reference: reference || undefined,
+        shipment: { id: shipment_id },
+        address: toEasyPostAddress(address),
+        min_datetime: `${date} 09:00:00`, max_datetime: `${date} 17:00:00`,
+        is_account_address: false,
+        instructions: instructions || undefined,
+      },
+    });
+    if (!r.ok) return { ok: false, error: r.error };
+    const p = r.data || {};
+    const rates = (p.pickup_rates || []).map((x) => ({ carrier: String(x.carrier || "").toUpperCase(), service: x.service || "", cents: cents(x.rate) })).filter((x) => x.service && x.cents != null);
+    if (!p.id) return { ok: false, error: "The pickup request came back incomplete" };
+    if (!rates.length) {
+      const msg = (p.messages || []).map((m) => m.message || m.carrier_message || (typeof m === "string" ? m : "")).filter(Boolean)[0];
+      return { ok: false, error: msg ? String(msg).slice(0, 200) : "USPS has no pickup available for that day", pickup_id: p.id };
+    }
+    return { ok: true, pickup_id: p.id, rates };
+  }
+
+  /** Book the chosen pickup rate (by carrier and service name). */
+  async buyPickup({ pickup_id, carrier, service }) {
+    const r = await this.call("POST", `/pickups/${encodeURIComponent(pickup_id)}/buy`, { carrier, service });
+    if (!r.ok) return { ok: false, error: r.error };
+    const p = r.data || {};
+    if (String(p.status || "").toLowerCase() !== "scheduled") return { ok: false, error: "The carrier did not confirm the pickup" };
+    return { ok: true, confirmation: p.confirmation ? String(p.confirmation) : null, cents: cents((p.pickup_rates || []).find((x) => x.service === service && String(x.carrier || "").toUpperCase() === String(carrier).toUpperCase())?.rate) };
+  }
+
+  /** Cancel a pickup before it happens. */
+  async cancelPickup(pickup_id) {
+    const r = await this.call("POST", `/pickups/${encodeURIComponent(pickup_id)}/cancel`);
+    if (!r.ok) return { ok: false, error: r.error };
+    return String((r.data && r.data.status) || "").toLowerCase() === "canceled" ? { ok: true } : { ok: false, error: "The carrier did not confirm the cancellation" };
+  }
+
   /** USPS Label Broker QR code so the seller can print at a Post Office. Never throws; null when not available. */
   async qrCode(shipment_id) {
     const r = await this.call("POST", `/shipments/${encodeURIComponent(shipment_id)}/forms`, { form: { type: "label_qr_code" } });

@@ -10,6 +10,7 @@
  */
 import { getShipProvider, chooseRate, hasEasyPostKey, shipLabelsEnabled } from "./ship-provider.js";
 import { isTestKey } from "./easypost.js";
+import { cancelPickupQuiet } from "./ship-pickup.js";
 import { parcelForLines, weightBucket, PARCEL_SIZES } from "./ship-parcel.js";
 import { shippingProfileOf } from "./shipping-presets.js";
 import { SHIP_FROM_SELECT, shipFromOf } from "./ship-from.js";
@@ -268,6 +269,7 @@ export async function voidOrderLabel(env, now, order, { fetchImpl } = {}) {
   }
   await env.DB.prepare("UPDATE orders SET label_status = ?, label_voided_at = ?, label_pdf_url = NULL, label_qr_url = NULL, label_error = NULL, updated_at = ? WHERE id = ?")
     .bind(r.state === "refunded" ? "voided" : "void_requested", now, now, o.id).run();
+  await cancelPickupQuiet(env, now, o.id, { fetchImpl }); // a booked USPS pickup for this package is no longer needed
   return { ok: true, state: r.state };
 }
 
