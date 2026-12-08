@@ -56,3 +56,8 @@ STRIPE_API_BASE = "https://api.stripe.com"
 # Collecting sales tax at checkout needs this "true" AND the Stripe secrets AND card payments (STRIPE_ENABLED) on. With no Stripe keys it stays
 # inert, so the pre-Stripe checkout is unchanged. Set to "false" to switch sales tax off everywhere (kill switch).
 SALES_TAX_ENABLED = "true"
+
+# Shipping labels through EasyPost (recommended aggregator): all of this is inert until EASYPOST_API_KEY exists.
+# Worker secrets (wrangler secret put), never committed: EASYPOST_API_KEY (test key EZTK..., later live EZAK...) and
+# EASYPOST_WEBHOOK_SECRET (the webhook_secret chosen when the tracker webhook is created; without it webhooks are refused).
+# Optional vars: SHIP_CARRIERS = "USPS" (add UPS once UPS is enabled on the EasyPost account), SHIP_MARKUP_CENTS = "0" (added to each live quote).

@@ -275,7 +275,7 @@ export async function loadShipmentEvents(env, orderIds) {
   }
 }
 
-async function applyMappedStatus(env, order, mapped, normalized, now, hooks) {
+export async function applyMappedStatus(env, order, mapped, normalized, now, hooks) {
   const updates = [
     "usps_status = ?",
     "usps_status_category = ?",

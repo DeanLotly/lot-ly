@@ -67,6 +67,8 @@ export const announceCancellation = async (env, now, order, { by, reason, note, 
     });
   }
   await deps.postOrderThreadEvent(env, now, { ...order, cancel_by: by }, "cancelled");
+  // A label bought through the shipping provider is refunded when it was never used (no-op without a provider key).
+  if (deps.voidLabel) { try { await deps.voidLabel(env, now, order); } catch (_e) { /* the cron retries a failed void */ } }
 };
 
 /**
