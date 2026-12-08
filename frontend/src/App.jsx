@@ -150,6 +150,7 @@ export default function App() {
   const [becauseRail, setBecauseRail] = useState(null)
   const [wallet, setWallet] = useState(null)
   const [likerOffer, setLikerOffer] = useState(null)
+  const [acceptedOffer, setAcceptedOffer] = useState(null)
   const [recentSearches, setRecentSearches] = useState(() => loadLocalSearches())
   const [watch, setWatch] = useState(() => {
     try { return JSON.parse(localStorage.getItem('lotly-watch') || '[]') } catch { return [] }
@@ -1056,6 +1057,7 @@ export default function App() {
         if (d.lot) {
           setSelected(d.bid_history ? { ...d.lot, bid_history: d.bid_history } : d.lot)
           setLikerOffer(d.liker_offer || null)
+          setAcceptedOffer(d.accepted_offer || null)
           setSimilarLots(d.similar || [])
           setMoreFromSeller(d.more_from_seller || [])
         } else { setSelected(null); setSimilarLots([]); setMoreFromSeller([]); setLikerOffer(null); setItemError(d.error || 'Listing not found') }
@@ -1326,11 +1328,24 @@ export default function App() {
     const res = await apiFetch('/api/offers/respond', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) })
     const d = await res.json()
     if (d.error) { setToast(d.error); setTimeout(() => setToast(''), 2500); loadOffers(); return d }
-    const msg = action === 'accepted' ? 'Offer accepted' : action === 'declined' ? 'Offer declined' : action === 'countered' || action === 'counter' ? 'Counter-offer sent' : action === 'withdrawn' || action === 'withdraw' ? 'Offer withdrawn' : 'Offer updated'
+    const msg = action === 'accepted' ? (d.reserved ? 'Offer accepted. The item is reserved for the buyer for 24 hours.' : 'Offer accepted') : action === 'declined' ? 'Offer declined' : action === 'countered' || action === 'counter' ? 'Counter-offer sent' : action === 'withdrawn' || action === 'withdraw' ? 'Offer withdrawn' : 'Offer updated'
     setToast(msg)
     setTimeout(() => setToast(''), 2000)
     loadOffers()
-    if (action === 'accepted') loadOrders()
+    if (action === 'accepted' && d.order_id) loadOrders()
+    return d
+  }
+
+  // Step two of an accepted offer: the buyer presses Buy, and checkout opens at the accepted price.
+  const buyOffer = async (offerId) => {
+    if (!offerId) return null
+    if (!getToken()) { setShowAuth(true); return null }
+    const res = await apiFetch('/api/offers/buy', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ offer_id: offerId }) })
+    const d = await res.json()
+    if (d.error) { setToast(d.error); setTimeout(() => setToast(''), 3500); loadOffers(); setAcceptedOffer(null); return d }
+    setAcceptedOffer(null)
+    loadOffers(); loadOrders()
+    if (d.order_id) { closeLot(); openCheckout({ orderId: d.order_id }) }
     return d
   }
 
@@ -1408,8 +1423,14 @@ export default function App() {
     const data = await res.json()
     if (opts && opts.onResult) opts.onResult(data)
     const autoAccepted = !data.error && data.auto_accepted && data.order_id
-    setToast(data.error || (autoAccepted ? 'Your offer was accepted. Complete checkout to finish.' : (payload.lot_ids ? 'Bundle offer sent' : 'Offer sent')))
+    const autoReserved = !data.error && data.auto_accepted && !data.order_id && data.reserved
+    setToast(data.error || (autoReserved ? 'Your offer was accepted. It is reserved for you for 24 hours. Press Buy to finish.' : autoAccepted ? 'Your offer was accepted. Complete checkout to finish.' : (payload.lot_ids ? 'Bundle offer sent' : 'Offer sent')))
     setTimeout(() => setToast(''), data.error ? (data.can_resend ? 9000 : 4500) : 2500)
+    if (autoReserved) {
+      closeLot(); loadOffers()
+      go('/account/offers')
+      return true
+    }
     if (autoAccepted) {
       closeLot(); loadOffers(); loadOrders()
       openCheckout({ orderId: data.order_id })
@@ -1708,7 +1729,7 @@ export default function App() {
           <div style={{ marginBottom: 16 }}>
             {!route.convId && <InboxTabs active="messages" unread={unreadTotal} pending={offersPending} go={go} />}
             {route.convId
-              ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} onBuy={(lot) => openCheckout({ lotId: lot.id })} onMakeOffer={(lot, amount) => placeOffer(lot.id, amount, { stay: true })} onViewOrder={() => go('/account/orders')} onReport={openReport} onBlock={toggleBlock} onOpenLot={(id) => openLot(id)} onCheckoutOrder={openCheckout} />
+              ? <MessageThread convId={route.convId} onBack={() => { go('/account/messages'); loadConvs() }} onChanged={loadConvs} user={user} onRespondOffer={respondOffer} onBuyOffer={buyOffer} onBuy={(lot) => openCheckout({ lotId: lot.id })} onMakeOffer={(lot, amount) => placeOffer(lot.id, amount, { stay: true })} onViewOrder={() => go('/account/orders')} onReport={openReport} onBlock={toggleBlock} onOpenLot={(id) => openLot(id)} onCheckoutOrder={openCheckout} />
               : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} showingArchived={showingArchived} onToggleView={setInboxView} onArchive={toggleArchive} onBrowse={() => go('/')} />}
           </div>
         )}
@@ -1846,9 +1867,9 @@ export default function App() {
               return (
                 <>
                   <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Received ({received.length})</div>
-                  {received.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 16 }}>No offers received yet</div> : received.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} />)}
+                  {received.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14, marginBottom: 16 }}>No offers received yet</div> : received.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} onBuy={buyOffer} />)}
                   <div style={{ fontSize: 14, fontWeight: 600, margin: '16px 0 8px' }}>Sent ({sent.length})</div>
-                  {sent.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14 }}>No offers sent yet</div> : sent.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} />)}
+                  {sent.length === 0 ? <div style={{ color: '#6b6b6b', fontSize: 14 }}>No offers sent yet</div> : sent.map(chain => <OfferChainCard key={chain[0].chain_id || chain[0].id} chain={chain} user={user} onRespond={respondOffer} onBuy={buyOffer} />)}
                 </>
               )
             })()}
@@ -2023,7 +2044,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} cart={cart} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
+      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} cart={cart} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} acceptedOffer={acceptedOffer} onBuyOffer={buyOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
       {toast && !checkout && !listingSuccess && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       <NativeBridge user={user} go={go} pushOn={!!(publicCfg && publicCfg.push && publicCfg.push[nativePlatform()])} />
       {swUpdate && (

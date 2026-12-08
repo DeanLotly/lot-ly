@@ -1632,7 +1632,7 @@ export function refreshLabel(lot, now = Math.floor(Date.now() / 1000)) {
   return 'You can refresh again later'
 }
 
-export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth, onRefresh, cart, onViewCart }) {
+export function LotDetail({ acceptedOffer, onBuyOffer, lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth, onRefresh, cart, onViewCart }) {
   const [amount, setAmount] = useState('')
   const [offerOpen, setOfferOpen] = useState(false)
   const [idx, setIdx] = useState(0)
@@ -2024,6 +2024,12 @@ export function LotDetail({ lot, pending, onClose, onBid, onBuyItNow, onLowerPri
           Shop more from {lot.seller_name || 'this seller'}
         </button>
       ) : null}
+      {acceptedOffer && user && user.id !== lot.seller_id && (
+        <div className="accepted-offer-box" style={{ marginBottom: 10, padding: '12px 14px', background: '#f4faf6', border: '1px solid #cfe6d8', borderRadius: 12 }}>
+          <div style={{ fontSize: 14, marginBottom: 8 }}>The seller accepted your offer. It's reserved for you · {offerTimeLeft(acceptedOffer.buy_by)} to buy.</div>
+          <button type="button" className="offer-buy" onClick={() => onBuyOffer && onBuyOffer(acceptedOffer.id)} style={{ width: '100%', padding: '14px 16px', minHeight: 44, background: '#2a7', color: '#fff', border: 'none', borderRadius: 12, fontSize: 16, fontWeight: 600 }}>Buy for {money(acceptedOffer.amount)}</button>
+        </div>
+      )}
       {likerOffer && user && user.id !== lot.seller_id && (
         <div style={{ marginBottom: 10, padding: '12px 14px', background: '#f3effb', border: '1px solid #d8c8f0', borderRadius: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, color: '#5b4a8a', marginBottom: 4 }}>Seller offer for you</div>

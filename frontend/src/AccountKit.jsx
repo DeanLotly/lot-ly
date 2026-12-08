@@ -1805,7 +1805,7 @@ export function ConversationList({ convs, loaded, onOpen, showingArchived, onTog
   )
 }
 
-function OfferBubble({ offer, body, mine, user, onRespond }) {
+function OfferBubble({ offer, body, mine, user, onRespond, onBuy }) {
   const [counter, setCounter] = useState('')
   const [showCounter, setShowCounter] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -1814,9 +1814,14 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
     setBusy(true)
     try { await onRespond(offer.id, action, amount) } finally { setBusy(false); setShowCounter(false); setCounter('') }
   }
+  const buy = async () => {
+    if (busy || !onBuy || !offer) return
+    setBusy(true)
+    try { await onBuy(offer.id) } finally { setBusy(false) }
+  }
   const pending = !!(offer && offer.status === 'pending')
   const showActions = pending && user && onRespond && (offer.can_accept || offer.can_decline || offer.can_counter)
-  const showWithdraw = pending && user && onRespond && offer.can_withdraw && !showActions
+  const showWithdraw = !!(offer && (pending || offer.awaiting_buy) && user && onRespond && offer.can_withdraw && !showActions)
   return (
     <div className="msg-offer">
       <div className="msg-offer-label">{offer && offer.is_bundle ? 'Bundle offer' : 'Offer'}</div>
@@ -1834,9 +1839,14 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
         </div>
       ) : null}
       <div className="msg-offer-status">
-        {offer ? (offer.status === 'pending' && offer.expires_at ? 'Pending · ' + offerTimeLeft(offer.expires_at) : (offer.status || '').replace(/^./, (c) => c.toUpperCase())) : 'Offer'}
+        {offer ? (offer.status === 'pending' && offer.expires_at ? 'Pending · ' + offerTimeLeft(offer.expires_at) : offer.awaiting_buy ? 'Accepted · ' + offerTimeLeft(offer.buy_by) + ' to buy' : (offer.status || '').replace(/^./, (c) => c.toUpperCase())) : 'Offer'}
         {body ? <div style={{ marginTop: 4 }}>{body}</div> : null}
       </div>
+      {offer && offer.can_buy && onBuy ? (
+        <div className="msg-offer-actions">
+          <button type="button" className="is-accept offer-buy" disabled={busy} onClick={buy}>Buy for {money(offer.amount)}</button>
+        </div>
+      ) : null}
       {showWithdraw ? (
         <div className="msg-offer-actions">
           <button type="button" className="offer-withdraw" disabled={busy} onClick={() => act('withdrawn')} style={{ background: 'none', border: 'none', textDecoration: 'underline', color: '#5C4A3A', fontSize: 12, cursor: 'pointer' }}>Withdraw offer</button>
@@ -1859,7 +1869,7 @@ function OfferBubble({ offer, body, mine, user, onRespond }) {
   )
 }
 
-export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer, onBuy, onMakeOffer, onViewOrder, onReport, onBlock, onOpenLot, onCheckoutOrder }) {
+export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer, onBuyOffer, onBuy, onMakeOffer, onViewOrder, onReport, onBlock, onOpenLot, onCheckoutOrder }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [text, setText] = useState('')
@@ -2122,7 +2132,7 @@ export function MessageThread({ convId, onBack, onChanged, user, onRespondOffer,
               ) : m.kind === 'offer' ? (
                 <div className={'msg-row ' + (m.mine ? 'is-mine' : 'is-theirs')}>
                   <div>
-                    <OfferBubble offer={offerById(m.offer_id)} body={m.body} mine={m.mine} user={user} onRespond={onRespondOffer ? async (id, action, amount) => { await onRespondOffer(id, action, amount); loadThreadOffers(); load().catch(() => {}) } : null} />
+                    <OfferBubble offer={offerById(m.offer_id)} body={m.body} mine={m.mine} user={user} onRespond={onRespondOffer ? async (id, action, amount) => { await onRespondOffer(id, action, amount); loadThreadOffers(); load().catch(() => {}) } : null} onBuy={onBuyOffer ? async (id) => { await onBuyOffer(id); loadThreadOffers(); load().catch(() => {}) } : null} />
                     <div className="msg-time">{new Date(m.created_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}{m.mine && i === lastMineIdx && m.read_at ? ' · Seen' : ''}</div>
                   </div>
                 </div>
@@ -2285,7 +2295,7 @@ export function groupOfferChains(offers) {
   chains.sort((a, b) => (b[b.length - 1].created_at || 0) - (a[a.length - 1].created_at || 0))
   return chains
 }
-export function OfferChainCard({ chain, user, onRespond }) {
+export function OfferChainCard({ chain, user, onRespond, onBuy }) {
   const [counter, setCounter] = useState('')
   const [busy, setBusy] = useState(false)
   const [reserveOpen, setReserveOpen] = useState(false)
@@ -2294,6 +2304,11 @@ export function OfferChainCard({ chain, user, onRespond }) {
     if (busy) return
     setBusy(true)
     try { await onRespond(latest.id, action, amount) } finally { setBusy(false); setCounter('') }
+  }
+  const buy = async () => {
+    if (busy || !onBuy) return
+    setBusy(true)
+    try { await onBuy(latest.id) } finally { setBusy(false) }
   }
   const statusColor = { pending: '#a67c52', accepted: '#2a7', declined: '#c00', expired: '#6b6b6b', countered: '#6b6b6b', withdrawn: '#6b6b6b' }
   return (
@@ -2322,6 +2337,14 @@ export function OfferChainCard({ chain, user, onRespond }) {
           {o.status !== 'pending' && o.id !== latest.id ? <span style={{ color: '#6b6b6b' }}> · {o.status}</span> : null}
         </div>
       ))}
+      {latest.can_buy && onBuy ? (
+        <div style={{ marginTop: 8 }}>
+          <button type="button" className="offer-buy" disabled={busy} onClick={buy} style={{ width: '100%', padding: '12px 14px', minHeight: 44, background: '#2a7', color: '#fff', border: 'none', borderRadius: 10, fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Buy for {money(latest.amount)}</button>
+          <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 4 }}>Reserved for you · {offerTimeLeft(latest.buy_by)} to buy</div>
+        </div>
+      ) : latest.awaiting_buy && user && latest.seller_id === user.id ? (
+        <div style={{ fontSize: 12, color: '#6b6b6b', marginTop: 6 }}>Reserved for the buyer · {offerTimeLeft(latest.buy_by)} to buy</div>
+      ) : null}
       {latest.can_withdraw && !(latest.can_accept || latest.can_decline || latest.can_counter) ? (
         <div style={{ marginTop: 8 }}>
           <button type="button" className="offer-withdraw" disabled={busy} onClick={() => act('withdrawn')} style={{ padding: '6px 0', background: 'none', border: 'none', color: '#5C4A3A', fontSize: 12, textDecoration: 'underline', cursor: 'pointer' }}>Withdraw offer</button>
