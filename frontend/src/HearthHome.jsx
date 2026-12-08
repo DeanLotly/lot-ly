@@ -398,11 +398,13 @@ function railFor(list, { onOpen, onWatch, watch }) {
   )
 }
 
-export function HearthMarketSections({ lots, loading, onOpen, onWatch, watch, onSeller, recentLots, because }) {
+export function HearthMarketSections({ lots, spotlightLots, loading, onOpen, onWatch, watch, onSeller, recentLots, because }) {
   const data = collectHearthSections(lots)
   const showPlaceholders = loading && !(lots && lots.length)
   const handlers = { onOpen, onWatch, watch }
   const recent = (recentLots || []).filter((l) => l && l.id).slice(0, 8)
+  const nowS = Math.floor(Date.now() / 1000)
+  const spot = (spotlightLots || []).filter((l) => l && l.id && Number(l.spotlight_until) > nowS).slice(0, 12)
   const becauseLots = because && because.lots ? because.lots.filter((l) => l && l.id).slice(0, 8) : []
   return (
     <div className="hearth-sections">
@@ -414,6 +416,11 @@ export function HearthMarketSections({ lots, loading, onOpen, onWatch, watch, on
       <Band parchment kicker="New today" title="Just listed">
         {showPlaceholders ? <RailPlaceholders /> : railFor(data.listed, handlers)}
       </Band>
+      {!showPlaceholders && spot.length > 0 && (
+        <Band kicker="Picked by sellers" title="Spotlight">
+          {railFor(spot, handlers)}
+        </Band>
+      )}
       {recent.length > 0 && (
         <Band kicker="Back again" title="Recently viewed">
           {railFor(recent, handlers)}
@@ -429,8 +436,8 @@ export function HearthMarketSections({ lots, loading, onOpen, onWatch, watch, on
       </Band>
       <Band
         parchment
-        kicker="Seller spotlight"
-        title={data.spotlight ? data.spotlight.name : 'Seller spotlight'}
+        kicker="Featured shop"
+        title={data.spotlight ? data.spotlight.name : 'Featured shop'}
         extra={data.spotlight ? (
           <button type="button" className="hearth-spotlight-link" onClick={() => onSeller && onSeller(data.spotlight.seller_id)}>
             {data.spotlight.count > 0 ? `★ ${Number(data.spotlight.rating).toFixed(1)} · ` : ''}{data.spotlight.lots.length} items in this market · Visit shop
