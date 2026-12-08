@@ -8,6 +8,7 @@ let bust = 0
 const fresh = (u, token) => call(u + (u.includes('?') ? '&' : '?') + 'fresh=1&_=' + (++bust), { token }).then((r) => r.data)
 const shots = () => { const d = process.env.F40_SHOTS; if (d) mkdirSync(d, { recursive: true }); return d }
 const offer = (u, body) => call('/api/offers', { method: 'POST', token: u.token, json: body })
+const buyOffer = (u, offer_id) => call('/api/offers/buy', { method: 'POST', token: u.token, json: { offer_id } })
 const respond = (u, offer_id, action, amount) => call('/api/offers/respond', { method: 'POST', token: u.token, json: { offer_id, action, ...(amount ? { amount } : {}) } })
 const notes = (u) => call('/api/notifications', { token: u.token }).then((r) => (r.data.notifications || r.data.items || []))
 const count = (list, type) => list.filter((n) => n.type === type).length
@@ -129,13 +130,16 @@ test('seller insights: sold-price chart, price above market nudge, lower-to, sal
   const o1 = await offer(buyer, { lot_id: lotOffer, amount: 50 })
   ok(o1.ok, JSON.stringify(o1.data))
   ok((await respond(seller, o1.data.id, 'accepted')).ok, 'seller accepts the offer')
+  ok((await buyOffer(buyer, o1.data.id)).ok, 'buyer presses Buy')
   const lotAuto = await createLot(seller, { title: `E2E source auto ${t.run}`, starting_bid: 8000, auto_accept_cents: 7000 })
   const o2 = await offer(buyer, { lot_id: lotAuto, amount: 72 })
   ok(o2.ok && o2.data.auto_accepted, 'auto-accepted: ' + JSON.stringify(o2.data))
+  ok((await buyOffer(buyer, o2.data.id)).ok, 'buyer presses Buy on the auto-accepted offer')
   const b1 = await createLot(seller, { title: `E2E source bundle one ${t.run}`, starting_bid: 5000, auto_accept_cents: 4000 })
   const b2 = await createLot(seller, { title: `E2E source bundle two ${t.run}`, starting_bid: 5000, auto_accept_cents: 4000 })
   const ob = await offer(buyer, { lot_ids: [b1, b2], seller_id: seller.id, amount: 80 })
   ok(ob.ok && ob.data.auto_accepted, 'bundle auto-accepted: ' + JSON.stringify(ob.data))
+  ok((await buyOffer(buyer, ob.data.id)).ok, 'buyer presses Buy on the bundle')
 
   const sb = await fresh('/api/me/sales-breakdown?days=30', seller.token)
   const by = Object.fromEntries(sb.rows.map((r) => [r.key, r]))

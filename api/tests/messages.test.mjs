@@ -105,8 +105,11 @@ test('offer thread copy names a bundle when several items are in play', () => {
   )
   assert.equal(
     offerThreadBody('accepted', { amount: 4000, itemCount: 2 }),
-    'Offer of $40.00 on a bundle of 2 items was accepted.'
+    "Offer of $40.00 on a bundle of 2 items was accepted. It's reserved for the buyer for 24 hours to buy."
   )
+  assert.match(offerThreadBody('bought', { amount: 4000, title: 'Green coat' }), /bought Green coat at \$40\.00/)
+  assert.match(offerThreadBody('expired', { amount: 4000, title: 'Green coat' }), /wasn't bought within 24 hours/)
+  assert.match(offerThreadBody('accepted_now', { amount: 4000, title: 'Green coat' }), /Checkout is next/)
   assert.equal(
     offerThreadBody('sent', { amount: 1200, title: 'Green coat' }),
     'Offered $12.00 on Green coat.'

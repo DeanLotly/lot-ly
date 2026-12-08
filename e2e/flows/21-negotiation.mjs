@@ -10,6 +10,7 @@ const shots = () => { const d = process.env.F39_SHOTS; if (d) mkdirSync(d, { rec
 
 const offer = (u, body) => call('/api/offers', { method: 'POST', token: u.token, json: body })
 const respond = (u, offer_id, action, amount) => call('/api/offers/respond', { method: 'POST', token: u.token, json: { offer_id, action, ...(amount ? { amount } : {}) } })
+const buyOffer = (u, offer_id) => call('/api/offers/buy', { method: 'POST', token: u.token, json: { offer_id } })
 const myOffers = (u) => call('/api/offers', { token: u.token }).then((r) => r.data.offers || [])
 
 test('Buy It Now on an auction: rules, atomic purchase, bidders told, UI', { quick: true }, async (t) => {
@@ -108,7 +109,12 @@ test('offer thresholds: auto-accept, polite auto-decline, counters, bundles and 
   eq((await myOffers(buyer)).find((o) => o.id === ct.data.id).status, 'pending', "the seller's counter stays open")
   const win = await respond(buyer, ct.data.id, 'countered', 80)
   ok(win.ok, 'counter at auto-accept: ' + JSON.stringify(win.data)); eq(win.data.status, 'accepted'); eq(win.data.auto_accepted, true)
-  const oa = (await orders(buyer)).find((o) => o.id === win.data.order_id)
+  // Accepting only reserves the item for the buyer. No order, nothing sold, until the buyer presses Buy.
+  ok(win.data.reserved && !win.data.order_id, 'an automatic accept reserves instead of selling')
+  eq((await getLot(lotA, buyer.token)).status, 'active')
+  const bw = await buyOffer(buyer, win.data.id)
+  ok(bw.ok, 'buyer presses Buy: ' + JSON.stringify(bw.data))
+  const oa = (await orders(buyer)).find((o) => o.id === bw.data.order_id)
   eq(oa.status, 'awaiting_checkout'); eq(oa.amount ?? oa.item_price, 8000)
   eq((await getLot(lotA, buyer.token)).status, 'sold')
 
@@ -116,7 +122,10 @@ test('offer thresholds: auto-accept, polite auto-decline, counters, bundles and 
   const lotB = await createLot(seller, { title: `E2E Rules table ${tag}`, starting_bid: 10000, auto_accept_cents: 8000 })
   const quick = await offer(buyer, { lot_id: lotB, amount: 85 })
   ok(quick.ok, JSON.stringify(quick.data)); eq(quick.data.status, 'accepted'); eq(quick.data.auto_accepted, true)
-  { const q = (await orders(buyer)).find((o) => o.id === quick.data.order_id); eq(q.amount ?? q.item_price, 8500) }
+  ok(quick.data.reserved && !quick.data.order_id, 'reserved, not sold')
+  const bq = await buyOffer(buyer, quick.data.id)
+  ok(bq.ok, JSON.stringify(bq.data))
+  { const q = (await orders(buyer)).find((o) => o.id === bq.data.order_id); eq(q.amount ?? q.item_price, 8500) }
   ok((await myOffers(seller)).some((o) => o.id === quick.data.id && o.status === 'accepted' && o.auto_action === 'accepted'), 'marked automatic')
 
   // Editing the price must keep the rules valid.
@@ -133,7 +142,9 @@ test('offer thresholds: auto-accept, polite auto-decline, counters, bundles and 
   eq(lowB.status, 409); eq(lowB.data.status, 'auto_declined')
   const winB = await offer(buyer, { lot_ids: [b1, b2], seller_id: seller.id, amount: 80 })
   ok(winB.ok, JSON.stringify(winB.data)); eq(winB.data.auto_accepted, true)
-  const ob = (await orders(buyer)).find((o) => o.id === winB.data.order_id)
+  const bb = await buyOffer(buyer, winB.data.id)
+  ok(bb.ok, JSON.stringify(bb.data))
+  const ob = (await orders(buyer)).find((o) => o.id === bb.data.order_id)
   eq(ob.amount ?? ob.item_price, 8000); eq(ob.item_count, 2)
 })
 

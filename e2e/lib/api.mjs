@@ -94,3 +94,5 @@ export const orderOf = (u, id) => call('/api/orders/' + id, { token: u.token }).
 /** Move a delivered order's delivery time back (Feature 67) and run the sweeps, which include the auto-confirm. */
 export const ageDelivery = (orderId, seconds) => admin('/api/admin/e2e/age', { method: 'POST', json: { order_id: orderId, delivered_seconds: seconds } })
 export const orderAction = (u, id, action, json) => call(`/api/orders/${id}/${action}`, { method: 'POST', token: u.token, json })
+/** Two-step offers: move an accepted offer's 24-hour deadline into the past; the next read expires it. */
+export const ageOfferHold = (offerId) => admin('/api/admin/e2e/age', { method: 'POST', json: { hold_offer_id: offerId, sweep: false } })
