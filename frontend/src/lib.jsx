@@ -177,30 +177,105 @@ export function lotImageSrc(keys, i = 0, opts) {
   return `${IMG_ORIGIN}/${encodeURIComponent(k)}`
 }
 
-export async function uploadPhotoVariants(key, file, naturalWidth, headers) {
-  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return
-  const widths = widthsFor(naturalWidth)
-  if (!widths.length) return
+// Smaller copies of a photo (WebP, plus AVIF where the browser can encode it), uploaded one file per request so no single
+// request is large. The server checks each file's real format, width and size (600 KB max).
+const VARIANT_MAX_BYTES = 600 * 1024
+const variantSourceCache = new Map()
+
+async function encodeVariant(bitmap, w, type, q) {
+  const scale = Math.min(1, w / bitmap.width)
+  const cw = Math.max(1, Math.round(bitmap.width * scale))
+  const ch = Math.max(1, Math.round(bitmap.height * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = cw; canvas.height = ch
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(bitmap, 0, 0, cw, ch)
+  // Browsers that cannot encode AVIF quietly return a PNG. Only keep a blob that really is the format we asked for.
+  for (const quality of [q, q - 0.14, q - 0.28]) {
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, Math.max(0.3, quality)))
+    if (!blob || blob.type !== type || blob.size <= 32) return null
+    if (blob.size <= VARIANT_MAX_BYTES) return blob
+  }
+  return null
+}
+
+/**
+ * Send the smaller copies of one photo together in one request (a few at a time only if they add up to more than 4 MB).
+ * One request per photo keeps a 10-photo listing well inside the per-IP upload limit.
+ */
+async function postVariants(key, parts, headers) {
+  const batches = []
+  let cur = []
+  let size = 0
+  for (const part of parts) {
+    if (cur.length && size + part.blob.size > 4 * 1024 * 1024) { batches.push(cur); cur = []; size = 0 }
+    cur.push(part); size += part.blob.size
+  }
+  if (cur.length) batches.push(cur)
+  let stored = 0
+  for (const batch of batches) {
+    const form = new FormData()
+    form.append('key', key)
+    for (const part of batch) form.append('v_' + part.w + '_' + part.format, part.blob, key + '__w' + part.w + '.' + part.format)
+    try {
+      const res = await apiFetch('/api/image-variants', { method: 'POST', headers, body: form })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data) stored += Number(data.stored) || 0
+    } catch { /* the original photo still works */ }
+  }
+  return stored
+}
+
+/** Make and store the smaller copies of one stored photo. `source` is the original image (File/Blob). Returns how many were stored. */
+export async function uploadPhotoVariants(key, source, naturalWidth, headers) {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined' || !key || !source) return 0
   let bitmap
-  try { bitmap = await createImageBitmap(file) } catch { return }
-  const form = new FormData()
-  form.append('key', key)
+  try { bitmap = await createImageBitmap(source) } catch { return 0 }
+  const widths = widthsFor(bitmap.width || naturalWidth)
+  const parts = []
   for (const w of widths) {
-    const scale = Math.min(1, w / bitmap.width)
-    const cw = Math.max(1, Math.round(bitmap.width * scale))
-    const ch = Math.max(1, Math.round(bitmap.height * scale))
-    const canvas = document.createElement('canvas')
-    canvas.width = cw; canvas.height = ch
-    const ctx = canvas.getContext('2d')
-    if (!ctx) continue
-    ctx.drawImage(bitmap, 0, 0, cw, ch)
     for (const [type, format, q] of [['image/webp', 'webp', 0.76], ['image/avif', 'avif', 0.5]]) {
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, q))
-      if (blob && blob.size > 32) form.append('v_' + w + '_' + format, blob, key + '__w' + w + '.' + format)
+      try {
+        const blob = await encodeVariant(bitmap, w, type, q)
+        if (blob) parts.push({ w, format, blob })
+      } catch { /* one size failing must not stop the others */ }
     }
   }
-  if ([...form.keys()].length <= 1) return
-  await apiFetch('/api/image-variants', { method: 'POST', headers, body: form }).catch(() => {})
+  const stored = parts.length ? await postVariants(key, parts, headers) : 0
+  try { bitmap.close && bitmap.close() } catch {}
+  return stored
+}
+
+/** True when the smallest WebP copy of this photo is already stored. */
+async function hasSmallVariant(key) {
+  try {
+    const res = await apiFetch('/api/image/' + encodeURIComponent(key + '__w320.webp'))
+    const type = String(res.headers.get('content-type') || '')
+    try { await res.body?.cancel() } catch {}
+    return res.ok && type.startsWith('image/')
+  } catch { return false }
+}
+
+/**
+ * Photos that were not uploaded from this browser (imported listings) have no smaller copies. Make them from the stored
+ * originals, one photo at a time, skipping any that already have them. Best effort.
+ */
+export async function ensurePhotoVariants(keys, headers) {
+  const list = (keys || []).filter((k) => k && !/^https?:\/\//i.test(k)).slice(0, 10)
+  for (const key of list) {
+    if (variantSourceCache.has(key)) continue
+    variantSourceCache.set(key, true)
+    try {
+      if (await hasSmallVariant(key)) continue
+      const res = await apiFetch('/api/image/' + encodeURIComponent(key))
+      if (!res.ok) continue
+      const blob = await res.blob()
+      await uploadPhotoVariants(key, blob, 0, headers)
+    } catch { /* the original photo still works */ }
+  }
 }
 
 export async function uploadListingPhoto(file, headers) {

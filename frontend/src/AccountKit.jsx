@@ -24,6 +24,7 @@ import {
   StarRating,
   lotImageSrc,
   lotImageList,
+  ensurePhotoVariants,
   MAX_PHOTOS,
   useMedia,
   useLockBody,
@@ -353,6 +354,11 @@ export function CreateModal({ onClose, onCreate, lot, limits, onImported }) {
   useFocusTrap(!showImport, modalRef, { onEscape: onClose }) // the import dialog has its own trap while it is open
   const editing = !!lot
   const imported = !!(lot && lot.import_source) // a draft brought over from another site: category, condition and price are the seller's to choose
+  // Imported photos were copied by the server, so they have no smaller copies yet. Make them here while the seller reviews the draft.
+  useEffect(() => {
+    if (!imported || !lot || !lot.image_keys) return
+    ensurePhotoVariants(lotImageList(lot.image_keys), authHeaders())
+  }, [imported, lot && lot.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const [formErr, setFormErr] = useState('')
   const [formHelp, setFormHelp] = useState('')
   const [title, setTitle] = useState(lot ? (lot.title || '') : '')
