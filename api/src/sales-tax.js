@@ -8,10 +8,10 @@
  * Thresholds and the pure maths live in shared/sales-tax.js.
  */
 import {
-  COUNTED_STATUSES, STATE_THRESHOLDS, trackedStates, thresholdFor, canCollectIn, stateCodeOf, evaluateState, STATUS_RANK,
+  COUNTED_STATUSES, STATE_THRESHOLDS, trackedStates, thresholdFor, canCollectIn, collectByChoice, stateCodeOf, evaluateState, STATUS_RANK,
   yearStarts, ROLLING_SECONDS, OK_CODE, OK_NOTICE_TEXT, OK_NOTICE_MORE, okNoticeApplies, toCsv,
 } from "../../shared/sales-tax.js";
-import { salesTaxEnabled, createTaxCalculation, createTaxTransaction, createTaxReversal } from "./stripe.js";
+import { salesTaxEnabled, stripeConfigured, stripeEnabled, createTaxCalculation, createTaxTransaction, createTaxReversal, listTaxRegistrations } from "./stripe.js";
 
 const IN_COUNTED = `(${COUNTED_STATUSES.map((s) => `'${s}'`).join(",")})`;
 const money = (cents) => (Number(cents || 0) / 100).toFixed(2);
@@ -103,34 +103,52 @@ export const getStateRows = async (env) => {
 };
 const getRow = (env, code) => env.DB.prepare("SELECT * FROM sales_tax_states WHERE state = ?").bind(code).first();
 
-/** Is Lot-ly actually adding tax in this state right now? The admin switch AND the Stripe Tax flag with keys. */
-export const collectingNow = (env, row) => !!row && !!row.collecting && canCollectIn(row.state) && salesTaxEnabled(env);
+/**
+ * Sales tax now applies to every order shipped to a state that has sales tax (Levi, Dec 8), regardless of thresholds.
+ * Each state has an admin choice (collect_override): NULL = the default (collect), 1 = collect, 0 = don't collect.
+ * Oklahoma with 0 = notice and reporting.
+ */
+const overrideOf = (row) => (row && row.collect_override !== undefined ? row.collect_override : null);
+export const choiceCollects = (code, row) => collectByChoice(code, overrideOf(row));
+/** The choice says collect AND Stripe Tax can be used right now (flag on and keys present). */
+export const collectingNow = (env, row, code = row && row.state) => !!code && choiceCollects(code, row) && salesTaxEnabled(env);
+const noticeModeOf = (code, row) => code === OK_CODE && !choiceCollects(code, row);
 
-/** Set a state's collecting switch. Returns { ok, error?, inert }. Refuses states with no state sales tax. */
-export async function setCollecting(env, now, adminId, stateRaw, on) {
+/**
+ * Set a state's choice. `on` true = collect, false = don't collect (Oklahoma: notice and reporting). Refuses states with no sales tax.
+ * opts.default = true puts the state back to the default (collect).
+ */
+export async function setCollecting(env, now, adminId, stateRaw, on, opts = {}) {
   const code = stateCodeOf(stateRaw);
   if (!code) return { ok: false, error: "Unknown state" };
-  if (!canCollectIn(code)) {
-    const t = thresholdFor(code);
-    return { ok: false, error: t && t.kind === "local_only" ? "Alaska has no state sales tax. Local rules are handled through the Alaska Remote Seller Sales Tax Commission." : "That state has no statewide sales tax." };
-  }
+  if (!canCollectIn(code)) return { ok: false, error: "That state has no statewide or local sales tax." };
   await env.DB.prepare("INSERT OR IGNORE INTO sales_tax_states (state, updated_at) VALUES (?, ?)").bind(code, now).run();
-  await env.DB.prepare("UPDATE sales_tax_states SET collecting = ?, collecting_changed_at = ?, collecting_changed_by = ?, updated_at = ? WHERE state = ?").bind(on ? 1 : 0, now, adminId || null, now, code).run();
-  return { ok: true, state: code, collecting: !!on, inert: !salesTaxEnabled(env) };
+  const value = opts.default ? null : (on ? 1 : 0);
+  await env.DB.prepare("UPDATE sales_tax_states SET collect_override = ?, collecting_changed_at = ?, collecting_changed_by = ?, updated_at = ? WHERE state = ?").bind(value, now, adminId || null, now, code).run();
+  const collects = collectByChoice(code, value);
+  return { ok: true, state: code, collecting: collects, notice_mode: code === OK_CODE && !collects, inert: !salesTaxEnabled(env) };
 }
 
 let publicMemo = { at: 0, value: null };
 export const _resetPublicMemo = () => { publicMemo = { at: 0, value: null }; };
 
-/** What checkout needs to know, for everyone: which states get the Oklahoma-style notice, which add tax. Memoised for a minute. */
+/**
+ * What checkout needs to know, for everyone. `active` is true only when sales tax is really being collected (flag on and Stripe keys
+ * present); while false the site behaves exactly as before. Memoised for a minute.
+ */
 export async function publicSalesTax(env, now) {
   if (publicMemo.value && Date.now() - publicMemo.at < 60_000) return publicMemo.value;
   let rows = [];
   try { rows = await getStateRows(env); } catch (_e) { rows = []; }
-  const ok = rows.find((r) => r.state === OK_CODE);
+  const by = new Map(rows.map((r) => [r.state, r]));
+  const active = salesTaxEnabled(env);
+  const ok = by.get(OK_CODE);
   const value = {
-    notice_states: ok && okNoticeApplies(ok, OK_CODE, collectingNow(env, ok)) ? [OK_CODE] : [],
-    collecting_states: rows.filter((r) => collectingNow(env, r)).map((r) => r.state),
+    active,
+    notice_states: active && okNoticeApplies({ ...(ok || {}), notice_mode: noticeModeOf(OK_CODE, ok) }, OK_CODE, collectingNow(env, ok, OK_CODE)) ? [OK_CODE] : [],
+    // States that add tax when active: every state with sales tax that the admin hasn't switched off (Alaska included: Stripe returns $0 where no local tax applies).
+    collecting_states: active ? STATE_THRESHOLDS.filter((t) => t.kind !== "no_tax" && choiceCollects(t.code, by.get(t.code))).map((t) => t.code) : [],
+    no_tax_states: STATE_THRESHOLDS.filter((t) => t.kind === "no_tax").map((t) => t.code),
     notice_text: OK_NOTICE_TEXT,
     notice_more: OK_NOTICE_MORE,
   };
@@ -143,7 +161,7 @@ export async function publicSalesTax(env, now) {
 /** Mark Oklahoma orders placed since the threshold was crossed as "notice given". They are the orders in the yearly reports. */
 export async function stampOkNotices(env, now) {
   const ok = await getRow(env, OK_CODE);
-  if (!ok || !okNoticeApplies(ok, OK_CODE, collectingNow(env, ok)) || !ok.crossed_at) return 0;
+  if (!ok || !okNoticeApplies({ ...ok, notice_mode: noticeModeOf(OK_CODE, ok) }, OK_CODE, collectingNow(env, ok, OK_CODE)) || !ok.crossed_at) return 0;
   const r = await env.DB.prepare(
     `UPDATE orders SET tax_notice = 1 WHERE tax_notice = 0 AND UPPER(TRIM(ship_state)) = 'OK' AND status NOT IN ('awaiting_checkout', 'cancelled') AND COALESCE(checkout_completed_at, created_at) >= ?`
   ).bind(ok.crossed_at).run();
@@ -199,37 +217,86 @@ export async function okReportCsv(env, now, { year, kind }) {
 
 // ------------------------------------------------------------------ checkout hook (Stripe Tax)
 
+export const TAX_FAIL_MESSAGE = "We couldn't work out sales tax for your address just now, so we didn't start the payment. Please try again in a moment.";
+export const TAX_NO_ADDRESS_MESSAGE = "We need the delivery address to work out sales tax. Please add it and try again.";
+const flagOn = (env) => ["true", "1", "yes"].includes(String((env && env.SALES_TAX_ENABLED) || "").toLowerCase().trim());
+
+/** Where the tax is worked out for an order: the ship-to address, or for local pickup the seller's ship-from address when it has a state. */
+async function taxPlaceFor(env, order) {
+  if (order.shipping_type === "pickup") {
+    const u = await env.DB.prepare("SELECT ship_from_line1, ship_from_line2, ship_from_city, ship_from_state, ship_from_zip FROM users WHERE id = ?").bind(order.seller_id).first();
+    const code = u && stateCodeOf(u.ship_from_state);
+    if (!code) return { pickupUnknown: true };
+    return { code, pickup: true, address: { line1: u.ship_from_line1 || "", line2: u.ship_from_line2 || "", city: u.ship_from_city || "", state: code, zip: u.ship_from_zip || "", country: "US" } };
+  }
+  const code = stateCodeOf(order.ship_state);
+  if (!code) return { missing: true };
+  return { code, address: { line1: order.ship_line1 || "", line2: order.ship_line2 || "", city: order.ship_city || "", state: code, zip: order.ship_zip || "", country: order.ship_country || "US" } };
+}
+
 /**
- * Called when a card payment page is about to be created. When the buyer's state is switched to collecting and Stripe Tax is on,
- * asks Stripe for the tax, stores it on the order and adds it to the total. Everything else (no keys, flag off, state not
- * collecting, pickup, no address) returns the order untouched.
+ * Called when a card payment page is about to be created. Tax is collected on every order shipped to a state that has sales tax
+ * (the admin can switch a state off). Asks Stripe Tax for the amount, stores it on the order and adds it to the total.
  * Seller payouts are untouched: the transfer is item + shipping only, so the tax stays with the platform.
- * Returns { ok: true, order } or { ok: false, error } (we refuse to take payment without tax when it should be collected).
+ * Returns { ok: true, order } or { ok: false, error }: we refuse to take payment without tax when it should be collected.
+ *  - flag off: nothing happens (an admin kill switch).
+ *  - flag on but no Stripe keys: refuse, with a calm message.
+ *  - Stripe Tax fails: refuse, with a calm message.
+ *  - no-tax state (OR, MT, NH, DE), or a state switched off, or a pickup with no known pickup state: no tax line.
  */
 export async function applyOrderSalesTax(env, now, order, deps = {}) {
-  if (!salesTaxEnabled(env)) return { ok: true, order };
-  const code = stateCodeOf(order.ship_state);
-  const row = code && canCollectIn(code) ? await getRow(env, code) : null;
+  if (!flagOn(env)) return { ok: true, order };            // kill switch
+  if (!stripeEnabled(env)) return { ok: true, order };     // pre-Stripe checkout: nothing changes
   const base = Number(order.total) - (Number(order.tax) || 0);
-  if (!code || !order.ship_line1 || !row || !collectingNow(env, row)) {
-    if (Number(order.tax) > 0) { // the switch was turned off after an earlier attempt: drop the old tax
-      await env.DB.prepare("UPDATE orders SET tax = 0, total = ?, tax_calc_id = NULL, tax_state = NULL, updated_at = ? WHERE id = ? AND status = 'awaiting_payment'").bind(base, now, order.id).run();
-      return { ok: true, order: { ...order, tax: 0, total: base } };
+  const clearTax = async () => {
+    if (Number(order.tax) > 0 || order.tax_mode) {
+      await env.DB.prepare("UPDATE orders SET tax = 0, total = ?, tax_calc_id = NULL, tax_state = NULL, tax_mode = NULL, updated_at = ? WHERE id = ? AND status = 'awaiting_payment'").bind(base, now, order.id).run();
+      return { ok: true, order: { ...order, tax: 0, total: base, tax_mode: null } };
     }
     return { ok: true, order };
-  }
+  };
+  const place = await taxPlaceFor(env, order);
+  const row = place.code && canCollectIn(place.code) ? await getRow(env, place.code) : null;
+  if (!place.code || !choiceCollects(place.code, row)) return clearTax();
+  if (place.missing) return { ok: false, error: TAX_NO_ADDRESS_MESSAGE };
   const calc = await createTaxCalculation(env, {
-    orderId: order.id, amount: order.amount, fee: order.fee, shipping: order.shipping,
-    address: { line1: order.ship_line1, line2: order.ship_line2, city: order.ship_city, state: code, zip: order.ship_zip, country: order.ship_country || "US" },
+    orderId: order.id, amount: order.amount, fee: order.fee, shipping: order.shipping, address: place.address,
   }, deps.stripeOpts || {});
-  if (!calc.ok || !calc.data || typeof calc.data.tax_amount_exclusive !== "number") return { ok: false, error: "We couldn't work out sales tax for your address just now. Please try again in a moment." };
+  if (!calc.ok || !calc.data || typeof calc.data.tax_amount_exclusive !== "number") return { ok: false, error: TAX_FAIL_MESSAGE };
   const tax = Math.max(0, Math.round(calc.data.tax_amount_exclusive));
   const total = base + tax;
   const upd = await env.DB.prepare(
-    "UPDATE orders SET tax = ?, tax_state = ?, tax_calc_id = ?, total = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_payment' AND COALESCE(payment_status, '') != 'paid'"
-  ).bind(tax, code, calc.data.id || null, total, now, order.id).run();
+    "UPDATE orders SET tax = ?, tax_state = ?, tax_calc_id = ?, tax_mode = 'collected', total = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_payment' AND COALESCE(payment_status, '') != 'paid'"
+  ).bind(tax, place.code, calc.data.id || null, total, now, order.id).run();
   if (!upd.meta.changes) return { ok: false, error: "This order can't take a payment right now." };
-  return { ok: true, order: { ...order, tax, total, tax_state: code, tax_calc_id: calc.data.id || null } };
+  return { ok: true, order: { ...order, tax, total, tax_state: place.code, tax_mode: "collected", tax_calc_id: calc.data.id || null } };
+}
+
+/**
+ * Checkout preview: the "Sales tax" line before the buyer pays. `input` = { amount, fee, shipping, state, line1, line2, city, zip, pickup, seller_id }.
+ * status: "inactive" (tax not live: show nothing new), "needs_address", "none" (no-tax state or switched off), "calculated".
+ */
+export async function quoteSalesTax(env, now, userId, input, deps = {}) {
+  if (!salesTaxEnabled(env)) return { status: "inactive" };
+  let place;
+  if (input.pickup) {
+    const u = input.seller_id ? await env.DB.prepare("SELECT ship_from_line1, ship_from_line2, ship_from_city, ship_from_state, ship_from_zip FROM users WHERE id = ?").bind(input.seller_id).first() : null;
+    const code = u && stateCodeOf(u.ship_from_state);
+    if (!code) return { status: "none", reason: "pickup_state_unknown" };
+    place = { code, address: { line1: u.ship_from_line1 || "", city: u.ship_from_city || "", state: code, zip: u.ship_from_zip || "", country: "US" } };
+  } else {
+    const code = stateCodeOf(input.state);
+    if (!code || !input.zip) return { status: "needs_address" };
+    place = { code, address: { line1: input.line1 || "", line2: input.line2 || "", city: input.city || "", state: code, zip: input.zip, country: "US" } };
+  }
+  const row = canCollectIn(place.code) ? await getRow(env, place.code) : null;
+  if (!choiceCollects(place.code, row)) {
+    const okNotice = place.code === OK_CODE && row && row.status === "crossed";
+    return { status: "none", state: place.code, ok_notice: !!okNotice };
+  }
+  const calc = await createTaxCalculation(env, { amount: input.amount, fee: input.fee, shipping: input.shipping, address: place.address }, deps.stripeOpts || {});
+  if (!calc.ok || !calc.data || typeof calc.data.tax_amount_exclusive !== "number") return { status: "unavailable" };
+  return { status: "calculated", state: place.code, tax: Math.max(0, Math.round(calc.data.tax_amount_exclusive)) };
 }
 
 /** After payment: give Stripe the transaction so its tax reports and filing see it. Best effort; a retry is safe (idempotent). */
@@ -250,51 +317,121 @@ export async function reverseTaxTransaction(env, order, deps = {}) {
 
 // ------------------------------------------------------------------ admin overview and routes
 
-const shapeState = (rule, row) => ({
-  state: rule.code, name: rule.name, kind: rule.kind,
-  threshold: rule.kind === "no_tax" ? null : { dollars: rule.dollars, transactions: rule.txns, logic: rule.logic, period: rule.period },
-  confidence: rule.confidence, source: rule.source, note: rule.note,
-  status: (row && row.status) || "ok", pct: Number(row && row.pct) || 0, basis: (row && row.basis) || null,
-  gross_r12: Number(row && row.gross_r12) || 0, orders_r12: Number(row && row.orders_r12) || 0,
-  gross_cy: Number(row && row.gross_cy) || 0, orders_cy: Number(row && row.orders_cy) || 0,
-  gross_py: Number(row && row.gross_py) || 0, orders_py: Number(row && row.orders_py) || 0,
-  approaching_at: (row && row.approaching_at) || null, crossed_at: (row && row.crossed_at) || null,
-  collecting: !!(row && row.collecting), can_collect: canCollectIn(rule.code),
-  mode: rule.code === OK_CODE ? ((row && row.collecting) ? "collect" : "notice_and_reporting") : null,
-  updated_at: (row && row.updated_at) || null,
-});
+// ------------------------------------------------------------------ Stripe registrations (admin warning)
 
-export async function adminOverview(env, now) {
-  const rows = await getStateRows(env);
+const REG_FRESH_SEC = 6 * 3600;
+/**
+ * Ask Stripe which US states Lot-ly is registered to collect in, and remember it per state. No-op (and no Stripe call) until Stripe keys
+ * and the sales-tax flag are on. Never throws.
+ */
+export async function refreshRegistrations(env, now, deps = {}) {
+  if (!salesTaxEnabled(env)) return { checked: false, reason: "no_keys" };
+  const r = await listTaxRegistrations(env, deps.stripeOpts || {});
+  if (!r.ok || !r.data || !Array.isArray(r.data.data)) return { checked: false, reason: "stripe_error" };
+  const registered = new Set();
+  for (const reg of r.data.data) {
+    if (String(reg.country || "").toUpperCase() !== "US") continue;
+    const st = reg.country_options && reg.country_options.us && reg.country_options.us.state;
+    if (st && (reg.status || "active") === "active") registered.add(String(st).toUpperCase());
+  }
+  const stmts = STATE_THRESHOLDS.filter((t) => t.kind !== "no_tax").map((t) => env.DB.prepare(
+    "INSERT INTO sales_tax_states (state, stripe_registered, stripe_checked_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(state) DO UPDATE SET stripe_registered = excluded.stripe_registered, stripe_checked_at = excluded.stripe_checked_at"
+  ).bind(t.code, registered.has(t.code) ? 1 : 0, now, now));
+  for (let i = 0; i < stmts.length; i += 40) await env.DB.batch(stmts.slice(i, i + 40));
+  return { checked: true, registered: [...registered].sort() };
+}
+
+const REGISTRATION_STEPS = [
+  "Add your Stripe keys and turn on card payments.",
+  "In Stripe, open Tax and turn on Stripe Tax (it needs a business address on file).",
+  "Register with each state that has sales tax, then add that registration in Stripe Tax. Registrations take days to weeks, so start early.",
+  "Check this tab: any state that collects but isn't registered in Stripe shows a warning.",
+  "Test one order in each state with Stripe's test mode before real buyers pay.",
+];
+
+const shapeState = (rule, row, env) => {
+  const collects = choiceCollects(rule.code, row);
+  const checked = !!(row && row.stripe_checked_at);
+  const registered = checked ? !!row.stripe_registered : null;
+  return {
+    state: rule.code, name: rule.name, kind: rule.kind,
+    threshold: rule.kind === "no_tax" ? null : { dollars: rule.dollars, transactions: rule.txns, logic: rule.logic, period: rule.period },
+    confidence: rule.confidence, source: rule.source, note: rule.note,
+    status: (row && row.status) || "ok", pct: Number(row && row.pct) || 0, basis: (row && row.basis) || null,
+    gross_r12: Number(row && row.gross_r12) || 0, orders_r12: Number(row && row.orders_r12) || 0,
+    gross_cy: Number(row && row.gross_cy) || 0, orders_cy: Number(row && row.orders_cy) || 0,
+    gross_py: Number(row && row.gross_py) || 0, orders_py: Number(row && row.orders_py) || 0,
+    approaching_at: (row && row.approaching_at) || null, crossed_at: (row && row.crossed_at) || null,
+    collects,                                   // the admin's choice (default: collect)
+    collecting: collects,                       // old name, same meaning
+    is_default: overrideOf(row) === null || overrideOf(row) === undefined,
+    can_collect: canCollectIn(rule.code),
+    live: collectingNow(env, row, rule.code),   // collecting right now (needs Stripe keys)
+    stripe_registered: registered,              // null = not checked yet
+    stripe_checked_at: (row && row.stripe_checked_at) || null,
+    warn_unregistered: collects && rule.kind !== "no_tax" && registered === false,
+    mode: rule.code === OK_CODE ? (collects ? "collect" : "notice_and_reporting") : null,
+    updated_at: (row && row.updated_at) || null,
+  };
+};
+
+export async function adminOverview(env, now, deps = {}) {
+  let rows = await getStateRows(env);
+  if (salesTaxEnabled(env)) {
+    const newest = Math.max(0, ...rows.map((r) => Number(r.stripe_checked_at) || 0));
+    if (now - newest > REG_FRESH_SEC) { try { await refreshRegistrations(env, now, deps); rows = await getStateRows(env); } catch (_e) { /* keep what we have */ } }
+  }
   const by = new Map(rows.map((r) => [r.state, r]));
   const { results: alerts } = await env.DB.prepare("SELECT * FROM sales_tax_alerts ORDER BY (acked_at IS NOT NULL), created_at DESC LIMIT 60").all();
-  const states = STATE_THRESHOLDS.map((t) => shapeState(t, by.get(t.code)));
+  const states = STATE_THRESHOLDS.map((t) => shapeState(t, by.get(t.code), env));
   const order = { crossed: 0, approaching: 1, ok: 2 };
   states.sort((a, b) => (order[a.status] - order[b.status]) || (b.pct - a.pct) || a.name.localeCompare(b.name));
+  const ok = by.get(OK_CODE);
+  const warn = states.filter((s) => s.warn_unregistered).map((s) => s.state);
   return {
     sales_tax_enabled: salesTaxEnabled(env),
-    note: salesTaxEnabled(env) ? null : "Sales-tax collection is off (it needs Stripe keys and SALES_TAX_ENABLED). Tracking and alerts still run.",
-    ok_notice_active: okNoticeApplies(by.get(OK_CODE), OK_CODE, collectingNow(env, by.get(OK_CODE))),
+    flag_on: flagOn(env),
+    stripe_keys_present: stripeConfigured(env),
+    note: salesTaxEnabled(env) ? null : "Sales tax is not being collected yet (Stripe keys aren't set). Checkout works as it does today. Threshold tracking is for information only.",
+    registrations_checked: states.some((s) => s.stripe_checked_at),
+    unregistered_states: warn,
+    registration_steps: REGISTRATION_STEPS,
+    ok_notice_active: okNoticeApplies({ ...(ok || {}), notice_mode: noticeModeOf(OK_CODE, ok) }, OK_CODE, collectingNow(env, ok, OK_CODE)),
     states, alerts: (alerts || []).map((a) => ({ id: a.id, state: a.state, kind: a.kind, gross_cents: a.gross_cents, orders: a.orders, pct: a.pct, created_at: a.created_at, acked_at: a.acked_at })),
     generated_at: now,
   };
 }
 
-/** Routes: GET /api/sales-tax/public; admin: GET /api/admin/sales-tax, POST .../state, POST .../alerts/ack, GET .../ok-report. */
-export async function handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors }) {
+/** Routes: GET /api/sales-tax/public, POST /api/sales-tax/quote (signed in); admin: GET /api/admin/sales-tax, POST .../state, POST .../alerts/ack, GET .../ok-report. */
+export async function handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors, rateAllow }) {
   if (path === "/api/sales-tax/public" && request.method === "GET") return json(await publicSalesTax(env, now), 200, { "Cache-Control": "public, max-age=60" });
+  if (path === "/api/sales-tax/quote" && request.method === "POST") {
+    // Checkout preview of the Sales tax line. Cheap and quiet while tax isn't live: no Stripe call, no database read.
+    if (!salesTaxEnabled(env)) return json({ status: "inactive" });
+    const userId = await userIdFromRequest();
+    if (!userId) return json({ error: "Sign in to check out" }, 401);
+    if (rateAllow && !(await rateAllow(env, `saltaxquote:${userId}`, 40, 600, now))) return json({ error: "Too many tries. Wait a moment." }, 429);
+    const body = await request.json().catch(() => ({}));
+    const cents = (v) => Math.max(0, Math.min(10_000_000, Math.round(Number(v) || 0)));
+    return json(await quoteSalesTax(env, now, userId, {
+      amount: cents(body.amount), fee: cents(body.fee), shipping: cents(body.shipping),
+      state: String(body.state || "").slice(0, 40), line1: String(body.line1 || "").slice(0, 120), line2: String(body.line2 || "").slice(0, 120),
+      city: String(body.city || "").slice(0, 80), zip: String(body.zip || "").slice(0, 10),
+      pickup: !!body.pickup, seller_id: body.seller_id ? String(body.seller_id).slice(0, 64) : null,
+    }));
+  }
   if (!path.startsWith("/api/admin/sales-tax")) return null;
   const userId = await userIdFromRequest();
   if (!userId || !(await isAdmin(userId))) return json({ error: "Admin only" }, 403);
   if (path === "/api/admin/sales-tax" && request.method === "GET") return json(await adminOverview(env, now));
-  if (path === "/api/admin/sales-tax/refresh" && request.method === "POST") { const r = await refreshSalesTax(env, now); _resetPublicMemo(); return json({ ok: true, ...r }); }
+  if (path === "/api/admin/sales-tax/refresh" && request.method === "POST") { const r = await refreshSalesTax(env, now); const reg = await refreshRegistrations(env, now); _resetPublicMemo(); return json({ ok: true, ...r, registrations: reg }); }
   if (path === "/api/admin/sales-tax/state" && request.method === "POST") {
     const body = await request.json().catch(() => ({}));
-    if (typeof body.collecting !== "boolean") return json({ error: "Send collecting: true or false" }, 400);
-    const r = await setCollecting(env, now, userId, body.state, body.collecting);
+    if (typeof body.collecting !== "boolean" && body.default !== true) return json({ error: "Send collecting: true or false" }, 400);
+    const r = await setCollecting(env, now, userId, body.state, body.collecting, { default: body.default === true });
     if (!r.ok) return json({ error: r.error }, 400);
     _resetPublicMemo();
-    return json({ ...r, note: r.inert && r.collecting ? "Saved. Nothing is collected until Stripe keys are set and sales-tax collection is turned on." : null });
+    return json({ ...r, note: r.inert ? "Saved. Nothing is collected until Stripe keys are set." : null });
   }
   if (path === "/api/admin/sales-tax/alerts/ack" && request.method === "POST") {
     const body = await request.json().catch(() => ({}));

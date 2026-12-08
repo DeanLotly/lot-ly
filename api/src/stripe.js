@@ -252,12 +252,15 @@ export const createOrphanRefund = (env, paymentIntent, opts = {}) =>
 
 // ---- Sales tax (Stripe Tax). Inert unless SALES_TAX_ENABLED is on AND Stripe is configured. ----
 
-/** True only when the sales-tax flag is on and Stripe has its secrets. With no keys this is always false. */
+/**
+ * True only when the sales-tax flag is on AND card payments are on (STRIPE_ENABLED plus the three Stripe secrets). Sales tax is only ever
+ * added to card payments, so while checkout is the pre-Stripe ledger flow this is false and nothing about checkout changes.
+ */
 export function salesTaxEnabled(env) {
   if (!env) return false;
   const flag = String(env.SALES_TAX_ENABLED || "").toLowerCase().trim();
   if (flag !== "true" && flag !== "1" && flag !== "yes") return false;
-  return stripeConfigured(env);
+  return stripeEnabled(env);
 }
 
 /** Stripe Tax calculation for one order. Item, Buyer Protection fee and shipping are priced exclusive of tax. */
@@ -283,3 +286,7 @@ export const createTaxTransaction = (env, { orderId, calculationId }, opts = {})
 /** Reverse the whole transaction when the order is refunded. */
 export const createTaxReversal = (env, { orderId, transactionId }, opts = {}) =>
   stripeRequest(env, "POST", "/v1/tax/transactions/create_reversal", { original_transaction: transactionId, mode: "full", reference: `refund_${orderId}` }, { idempotencyKey: `taxrev_${orderId}`, ...opts });
+
+/** Active Stripe Tax registrations (read-only). Used by the admin Sales tax tab to warn about states that collect but aren't registered. */
+export const listTaxRegistrations = (env, opts = {}) =>
+  stripeRequest(env, "GET", "/v1/tax/registrations", { status: "active", limit: 100 }, { ...opts });

@@ -93,7 +93,19 @@ export const STATE_THRESHOLDS = Object.freeze(
 const BY_CODE = new Map(STATE_THRESHOLDS.map((s) => [s.code, s]));
 export const thresholdFor = (code) => BY_CODE.get(String(code || "").toUpperCase()) || null;
 export const trackedStates = () => STATE_THRESHOLDS.filter((s) => s.kind !== "no_tax");
-export const canCollectIn = (code) => { const t = thresholdFor(code); return !!t && t.kind === "sales_tax"; };
+/** States an admin can switch: every state that has sales tax, plus Alaska (local taxes only). */
+export const canCollectIn = (code) => { const t = thresholdFor(code); return !!t && t.kind !== "no_tax"; };
+export const hasSalesTax = canCollectIn;
+
+/**
+ * Is the admin's choice for a state "collect"? override: NULL/undefined = default. Default is collect everywhere there is sales tax
+ * (Levi, Dec 8: "sales tax needs added at checkout always"). 0 = don't collect; for Oklahoma 0 = notice and reporting.
+ */
+export const collectByChoice = (code, override) => {
+  if (!canCollectIn(code)) return false;
+  if (override === null || override === undefined || override === "") return true;
+  return Number(override) === 1;
+};
 
 /** Normalise a ship-to state to its 2-letter code ("ok", "Oklahoma" -> "OK"), or null when it isn't a state we know. */
 export const stateCodeOf = (raw) => {
@@ -156,7 +168,11 @@ export const OK_NOTICE_MORE_URL = "https://oklahoma.gov/tax.html";
 export const OK_NOTICE_MORE = "Ask the Oklahoma Tax Commission whether and how to pay use tax: oklahoma.gov/tax";
 
 /** Who sees the Oklahoma notice: ship-to Oklahoma, the threshold crossed, and Lot-ly not actually collecting Oklahoma tax (collectingNow). */
-export const okNoticeApplies = (okRow, shipState, collectingNow = false) => !!okRow && stateCodeOf(shipState) === OK_CODE && okRow.status === "crossed" && !collectingNow;
+/**
+ * Who sees the Oklahoma notice: ship-to Oklahoma, an admin switched Oklahoma to notice and reporting (okRow.notice_mode), the threshold
+ * crossed, and Lot-ly not actually collecting Oklahoma tax. Oklahoma now collects by default, so this is normally off.
+ */
+export const okNoticeApplies = (okRow, shipState, collectingNow = false) => !!okRow && !!okRow.notice_mode && stateCodeOf(shipState) === OK_CODE && okRow.status === "crossed" && !collectingNow;
 
 // ---- CSV ---------------------------------------------------------------------------------------------------------
 
