@@ -19,12 +19,12 @@ function utm() {
   } catch { return {} }
 }
 
-function send(referrer) {
+function send(referrer, tags) {
   const path = window.location.pathname
   if (SKIP.test(path) || path === last) return
   if (navigator.doNotTrack === '1' || navigator.globalPrivacyControl) return
   last = path
-  const body = JSON.stringify({ p: path, r: referrer || '', ...utm() })
+  const body = JSON.stringify({ p: path, r: referrer || '', ...(tags || {}) })
   const headers = { 'Content-Type': 'text/plain' }
   try { const t = localStorage.getItem('lotly-token'); if (t) headers.Authorization = 'Bearer ' + t } catch {}
   try { fetch(API + '/api/t', { method: 'POST', body, headers, keepalive: true, credentials: 'omit' }).catch(() => {}) } catch {}
@@ -38,8 +38,10 @@ function schedule(referrer) {
 export function startTraffic() {
   if (typeof window === 'undefined' || window.__lotlyTraffic) return
   window.__lotlyTraffic = true
+  // Read the campaign tags now: the app tidies the address bar (drops ?utm_...) before the first view is sent.
+  const landing = utm()
   const first = () => {
-    const run = () => send(document.referrer)
+    const run = () => send(document.referrer, landing)
     if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 4000 })
     else setTimeout(run, 1500)
   }
