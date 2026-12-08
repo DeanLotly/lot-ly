@@ -114,6 +114,11 @@ export const processSeller = async (env, now, userId, hv, enforce, enforceSince)
   let row = await env.DB.prepare("SELECT * FROM inform_sellers WHERE user_id = ?").bind(userId).first();
   const user = await loadUser(env, userId);
   if (!user) return { action: "none", outstanding: [] };
+  // "stored": a seller acted (saved details, certified): re-run the path from what we already know, without rescanning orders.
+  if (hv === "stored") {
+    if (!row || !row.active) return { action: "none", outstanding: [] };
+    hv = { qualifies: true, qualifiedAt: row.qualified_at, best: { sales: row.hv_sales, cents: row.hv_cents }, trailing: { sales: row.trailing_sales, cents: row.trailing_cents } };
+  }
   if (!hv || !hv.qualifies) {
     if (row && row.active) {
       await env.DB.prepare("UPDATE inform_sellers SET active = 0, due_at = NULL, final_notice_at = NULL, suspend_after_at = NULL, reminded_at = NULL, updated_at = ? WHERE user_id = ?").bind(now, userId).run();
@@ -373,7 +378,7 @@ export const handleInformRoutes = async ({ path, request, env, now, userIdFromRe
     await env.DB.prepare("UPDATE inform_sellers SET contact_name = ?, contact_phone = ?, contact_provided_at = ?, updated_at = ?, verification_status = CASE WHEN ? = 1 THEN 'pending' ELSE verification_status END WHERE user_id = ?")
       .bind(v.value.name, v.value.phone, now, now, changed ? 1 : 0, uid).run();
     await event(env, now, uid, "info_provided", changed ? "changed" : "first");
-    await processSeller(env, now, uid, evaluateFor(await loadSellerOrders(env, now, uid), uid, now), informEnforced(env), await ensureConfigSince(env, now));
+    await processSeller(env, now, uid, "stored", informEnforced(env), await ensureConfigSince(env, now));
     return json(await sellerView(env, now, uid));
   }
   if (path === "/api/inform/certify" && method === "POST") {
@@ -383,7 +388,7 @@ export const handleInformRoutes = async ({ path, request, env, now, userIdFromRe
     if (!row) return json({ error: "Nothing to confirm right now." }, 404);
     await env.DB.prepare("UPDATE inform_sellers SET last_certified_at = ?, updated_at = ? WHERE user_id = ?").bind(now, now, uid).run();
     await event(env, now, uid, "certified", "Seller confirmed information is current");
-    await processSeller(env, now, uid, evaluateFor(await loadSellerOrders(env, now, uid), uid, now), informEnforced(env), await ensureConfigSince(env, now));
+    await processSeller(env, now, uid, "stored", informEnforced(env), await ensureConfigSince(env, now));
     return json(await sellerView(env, now, uid));
   }
   if (path === "/api/inform/disclosure" && method === "POST") {
@@ -400,7 +405,7 @@ export const handleInformRoutes = async ({ path, request, env, now, userIdFromRe
          disc_phone = ?, disc_no_business_phone = ?, disc_provided_at = ?, updated_at = ? WHERE user_id = ?`
     ).bind(d.name, d.line1, d.city, d.state, d.zip, d.country, d.no_business_address ? 1 : 0, d.returns_address ? 1 : 0, d.phone, d.no_business_phone ? 1 : 0, now, now, uid).run();
     await event(env, now, uid, "disclosure_provided", null);
-    await processSeller(env, now, uid, evaluateFor(await loadSellerOrders(env, now, uid), uid, now), informEnforced(env), await ensureConfigSince(env, now));
+    await processSeller(env, now, uid, "stored", informEnforced(env), await ensureConfigSince(env, now));
     return json(await sellerView(env, now, uid));
   }
   if (path === "/api/inform/report-seller" && method === "POST") {
@@ -439,4 +444,3 @@ export const handleInformRoutes = async ({ path, request, env, now, userIdFromRe
   return json({ error: "Not found" }, 404);
 };
 
-const evaluateFor = (map, id, now) => evaluateHighVolume(map.get(id) || [], now);

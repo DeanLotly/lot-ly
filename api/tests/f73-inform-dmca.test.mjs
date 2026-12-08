@@ -320,3 +320,16 @@ test("DMCA: removal, strikes, counter-notice restore, repeat infringer terminati
   assert.ok(q.notices.length >= 2); assert.equal(q.agent.status, "pending registration");
   assert.ok(raw.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = 'seller'").get().n >= 4);
 });
+
+test("a seller saving details re-runs their path without rescanning orders (and is never dropped by it)", async () => {
+  const { raw, env } = mem({ INFORM_ENFORCE: "true" });
+  addUser(raw, "s1");
+  const { processSeller } = await import("../src/inform.js");
+  raw.prepare("INSERT INTO inform_sellers (user_id, qualified_at, first_seen_at, hv_sales, hv_cents, created_at, updated_at) VALUES ('s1', ?, ?, 210, 600000, ?, ?)").run(NOW - DAY, NOW - DAY, NOW, NOW);
+  raw.prepare("UPDATE inform_sellers SET contact_name = 'Sam Seller', contact_phone = '(918) 555-0123', contact_provided_at = ? WHERE user_id = 's1'").run(NOW);
+  const r = await processSeller(env, NOW, "s1", "stored", true, NOW - DAY);
+  assert.equal(r.action, "start");
+  assert.equal(raw.prepare("SELECT active FROM inform_sellers").get().active, 1);
+  assert.deepEqual(r.outstanding.sort(), ["bank", "tax"]);                       // contact done, Stripe Express still to do
+  assert.equal((await processSeller(env, NOW, "nobody", "stored", true, 0)).action, "none");
+});
