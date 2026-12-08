@@ -84,6 +84,7 @@ const STATIC_META = {
   "/help": { title: "Help — How Lot-ly works", description: "How buying, selling, offers, bundles, shipping and payouts work on Lot-ly." },
   "/buyer-protection": { title: "Buyer Protection — Lot-ly", description: "How Lot-ly Buyer Protection works: the 5% + $0.70 fee, the 2-day claim window, refunds and when sellers are paid." },
   "/terms": { title: "Terms of use — Lot-ly", description: "Terms of use for Lot-ly, a peer-to-peer marketplace. Fees, Buyer Protection, claims, and how disputes are handled." },
+  "/copyright": { title: "Copyright — Lot-ly", description: "How to send a copyright takedown notice or a counter-notice to Lot-ly, and how Lot-ly handles repeat infringers." },
   "/privacy": { title: "Privacy — Lot-ly", description: "How Lot-ly collects, uses, and stores your information, and how to ask for a copy or deletion of your data." },
   "/watchlist": { title: "Watchlist — Lot-ly", description: DEFAULT_DESC },
   "/following": { title: "Following — Lot-ly", description: DEFAULT_DESC },
@@ -242,6 +243,7 @@ const staticSitemapUrls = (origin, categories) => [
   })),
   { loc: `${origin}/terms`, changefreq: "yearly", priority: "0.3" },
   { loc: `${origin}/privacy`, changefreq: "yearly", priority: "0.3" },
+  { loc: `${origin}/copyright`, changefreq: "yearly", priority: "0.2" },
   ...(categories || CATEGORY_PAGES).map((c) => ({ loc: `${origin}${c.path || categoryPath(c.slug)}`, changefreq: "daily", priority: "0.7" })),
 ];
 

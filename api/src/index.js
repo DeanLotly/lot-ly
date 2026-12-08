@@ -38,6 +38,8 @@ import { parseGoLive, MAX_SCHEDULED_PER_SELLER, formatInZone } from "../../share
 import { SUB_RATINGS, parseSubRatings, subRatingSummary } from "../../shared/ratings.js";
 import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
 import { reviewNewListing, logGuardBlock, afterListingReport, reviewRoutes } from "./listing-review.js";
+import { handleInformRoutes, refreshInform, informSalesBlock, informListingInfo } from "./inform.js";
+import { handleDmcaRoutes, sweepDmca } from "./dmca.js";
 import {
   scanMessage, scanListing, publicizeMessageRow, prohibitedBlockMessage, PROHIBITED_HELP,
   loadAccountLimits, limitsPublic, assertAccountCap, isNewConversation,
@@ -1883,6 +1885,7 @@ export default {
         await cronJob(env, minute === 0 ? "maintenance-hourly" : "maintenance-10min", () => runMaintenance(env, now, { hourly: minute === 0 }));
         try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
         try { await sweepWelcome(env, now); } catch (_e) { /* welcome emails retry on the next pass */ }
+        try { await sweepDmca(env, now); } catch (_e) { /* counter-notice restores retry on the next pass */ }
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
         try { await rollupTraffic(env, now); } catch (_e) { /* traffic rollup is best-effort */ }
       }
@@ -1891,6 +1894,8 @@ export default {
       // Health: self-check every 5 minutes (home page, /api/lots, checkout config, D1); prune error/uptime logs hourly.
       if (minute % 5 === 3) { try { await cronJob(env, "self-check-5min", () => selfCheck(env, now)); } catch (_e) { /* recorded in cron_runs */ } }
       if (minute === 7) { try { await cronJob(env, "health-prune-hourly", () => pruneHealth(env, now)); } catch (_e) { /* retried next hour */ } }
+      // INFORM Act: once an hour, find high-volume sellers and move them along (notices and suspension only run once card payments are live).
+      if (minute === 15) { try { await cronJob(env, "inform-hourly", () => refreshInform(env, now)); } catch (_e) { /* retried next hour */ } }
       try { if (await purgeStaleQa(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       // Spotlight credits: award members who reached "5 listed, 1 sale" without opening their account. Hourly, bounded.
       if (minute === 30) { try { await cronJob(env, "spotlight-milestones-hourly", () => sweepMilestones(env, now, { notify })); } catch (_e) { /* retried next hour */ } }
@@ -2115,6 +2120,13 @@ const handleRequest = async (request, env, ctx) => {
       const out = await selfCheck(env, now, { send: async () => ({ ok: false, skipped: true }) });
       return json(out);
     }
+    // INFORM: a high-volume seller who hasn't finished their information (after notice and 10 days) can't start new sales.
+    if (request.method !== "GET" && (path === "/api/lots" || /^\/api\/lots\/[^/]+\/(publish|relist|duplicate)$/.test(path))) {
+      const uid = await userIdFromRequest();
+      const blocked = uid ? await informSalesBlock(env, uid) : null;
+      if (blocked) return json({ error: blocked, inform_suspended: true }, 403);
+    }
+
     const welcomeRes = await handleWelcomeRoutes({ path, request, url, env, userIdFromRequest, isAdmin, json, cors });
     if (welcomeRes) return welcomeRes;
     const salesTaxRes = await handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors, rateAllow });
@@ -2123,6 +2135,11 @@ const handleRequest = async (request, env, ctx) => {
     if (shipRes) return shipRes;
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
     if (supportRes) return supportRes;
+    // INFORM Consumers Act (high-volume sellers) and DMCA copyright takedowns.
+    const informRes = await handleInformRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, rateAllow });
+    if (informRes) return informRes;
+    const dmcaRes = await handleDmcaRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, rateAllow, clientIp });
+    if (dmcaRes) return dmcaRes;
 
     // ---- Feature 34: admin-only seed/cleanup for the e2e regression suite (qa-e2e-*@lot-ly.test only) ----
     const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession, closeAuctions: closeExpiredAuctions, sweeps: async (e, t) => ({ unpaid: await sweepUnpaidOrders(e, t, { notify, postOrderThreadEvent }), second_chance: await sweepSecondChances(e, t, { notify }), vacation: await sweepVacations(e, t, { notify }), auto_confirm: await autoConfirmDue(e, t) }) } });
@@ -2789,6 +2806,8 @@ const handleRequest = async (request, env, ctx) => {
       } catch (_e) {
         Object.assign(presented, attachSellerFollow({}, {}));
       }
+      // INFORM Act: reporting options (and the seller's identity, for $20,000+ sellers) on a high-volume seller's listing.
+      try { const inf = await informListingInfo(env, lot.seller_id); if (inf) presented.inform = inf; } catch (_e) { /* table arrives with migration 0069 */ }
       if (viewer && viewer === lot.seller_id) {
         try {
           const usage = await countRecentRefreshes(env, lot.seller_id, now);
