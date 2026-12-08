@@ -147,6 +147,7 @@ export const publicizeLot = (lot, viewerId, nowSecs) => {
     delete out.auto_decline_cents;
     // Feature 44: where the seller ships from is private to them.
     delete out.ship_from_zip;
+    delete out.import_source;
     delete out.shipping_preset_id;
   }
   // Feature 42: "Reserved" when someone holds the item (or every remaining unit). Only the seller sees how many are held.
