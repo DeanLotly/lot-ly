@@ -23,6 +23,9 @@ export const MAX_URL = 4000;
 export const DEFAULT_BODY_CAP = 128 * 1024; // JSON bodies are a few KB; this is generous
 export const UPLOAD_BODY_CAP = 9 * 1024 * 1024; // 8 MB image + multipart framing (the API also enforces 8 MB)
 export const WEBHOOK_BODY_CAP = 512 * 1024;
+// Photo size variants (WebP/AVIF, up to 5 widths x 2 formats) posted by the browser after an upload. The largest single
+// variant is capped at 600 KB in the API; this is the cap for the whole multipart request.
+export const VARIANTS_BODY_CAP = 6 * 1024 * 1024;
 
 const WEBHOOK = /^\/api\/(stripe|email|resend)\/webhook$/;
 const AUTH_PATHS = new Set(["/api/login", "/api/unsubscribe"]);
@@ -44,6 +47,7 @@ export const classify = (method, path, hasSearchQuery = false) => {
   if (path === "/api/register") return { cls: "RL_SIGNUP", cap: DEFAULT_BODY_CAP };
   if (AUTH_PATHS.has(path) || path.startsWith("/api/auth/")) return { cls: "RL_AUTH", cap: DEFAULT_BODY_CAP };
   if (path === "/api/upload") return { cls: "RL_UPLOAD", cap: UPLOAD_BODY_CAP };
+  if (path === "/api/image-variants") return { cls: "RL_UPLOAD", cap: VARIANTS_BODY_CAP };
   if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && /^\/api\/lots\/[^/]+\/refresh$/.test(path)) return { cls: "RL_REFRESH", cap: DEFAULT_BODY_CAP };
   if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && /^\/api\/lots\/[^/]+\/questions$/.test(path)) return { cls: "RL_QUESTION", cap: DEFAULT_BODY_CAP };
   return { cls: "RL_WRITE", cap: DEFAULT_BODY_CAP };

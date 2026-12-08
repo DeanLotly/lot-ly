@@ -1,6 +1,7 @@
 import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
 import { offerTrust } from "./offer-trust.js";
 import { importMany, importPublishError } from "./listing-import.js";
+import { checkVariant, VARIANTS_MAX_PARTS } from "./image-variants.js";
 import { IMPORT_MAX_LINKS } from "./listing-import-parse.js";
 import { CART_MAX, CART_FULL_MSG, SAVED_FULL_MSG, normalizeCartInput, cartTotals, listCartLines, addCartLine, removeCartLines, mergeCartLines, buildCart, bundleOrderStatements, runOrderBatch, setCartSaved, setCartQty, shapeLine, countUnits, isSaved } from "./cart.js";
 import { combineShipping, rulesOf, parseCombinedShip, describeCombinedShip } from "../../shared/combined-shipping.js";
@@ -3901,6 +3902,8 @@ const handleRequest = async (request, env, ctx) => {
         const exists = await env.IMAGES.head(base);
         if (!exists) return json({ error: "Photo not found" }, 404);
         let stored = 0;
+        let rejected = 0;
+        let seen = 0;
         for (const [name, file] of form.entries()) {
           if (name === "key" || !file || typeof file === "string") continue;
           const m = /^v_(\d+)_(webp|avif)$/.exec(name);
@@ -3908,12 +3911,14 @@ const handleRequest = async (request, env, ctx) => {
           const vkey = `${base}__w${m[1]}.${m[2]}`;
           if (!validImageKey(vkey)) continue;
           const buf = new Uint8Array(await file.arrayBuffer());
-          if (buf.byteLength < 32 || buf.byteLength > UPLOAD_MAX_BYTES) continue;
+          // Trust the bytes, not the part name: the file must be the format and the width it claims, and at most 600 KB.
+          if (!checkVariant(buf, m[2], Number(m[1])).ok) { rejected += 1; continue; }
+          if (++seen > VARIANTS_MAX_PARTS) break;
           const type = m[2] === "avif" ? "image/avif" : "image/webp";
           await env.IMAGES.put(vkey, buf, { httpMetadata: { contentType: type, cacheControl: "public, max-age=31536000, immutable" } });
           stored += 1;
         }
-        return json({ ok: true, stored });
+        return json({ ok: true, stored, rejected });
       } catch (e) {
         return json({ error: e.message }, 400);
       }

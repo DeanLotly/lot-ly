@@ -20,6 +20,7 @@ export const legacyHostAllows = (method, path) => {
 export const BODY_CAP = 128 * 1024;
 export const UPLOAD_CAP = 9 * 1024 * 1024;
 export const WEBHOOK_CAP = 512 * 1024;
+export const VARIANTS_CAP = 6 * 1024 * 1024; // photo size variants, see src/guard.js VARIANTS_BODY_CAP
 
 /** True when a declared Content-Length is over the cap for this path (the site Worker enforces the same numbers). */
 export const bodyTooLarge = (request, path) => {
@@ -27,7 +28,7 @@ export const bodyTooLarge = (request, path) => {
   if (m === "GET" || m === "HEAD" || m === "OPTIONS") return false;
   const len = request.headers.get("content-length");
   if (len === null) return false;
-  const cap = path === "/api/upload" ? UPLOAD_CAP : path === "/api/stripe/webhook" ? WEBHOOK_CAP : BODY_CAP;
+  const cap = path === "/api/upload" ? UPLOAD_CAP : path === "/api/image-variants" ? VARIANTS_CAP : path === "/api/stripe/webhook" ? WEBHOOK_CAP : BODY_CAP;
   return Number(len) > cap;
 };
 
