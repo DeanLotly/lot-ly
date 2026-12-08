@@ -98,6 +98,8 @@ export async function apiJson(path, opts) {
 // Public flags from /api/config (stripe_enabled, usps_enabled, ...). Cached for the page and for the tab (sessionStorage)
 // so copy that depends on a flag does not flip after first paint for returning visitors.
 let publicConfigPromise = null
+/** "Women · Adult" from a listing's optional who-it's-for fields, or '' when the seller left both blank. */
+export const whoForText = (lot) => [({ women: 'Women', men: 'Men', unisex: 'Unisex' })[lot && lot.gender], ({ adult: 'Adult', kids: 'Kids', baby: 'Baby' })[lot && lot.age_group]].filter(Boolean).join(' · ')
 export function fetchPublicConfig() {
   if (!publicConfigPromise) {
     publicConfigPromise = apiFetch('/api/config').then(r => r.json()).then(c => {
@@ -1881,6 +1883,7 @@ export function LotDetail({ acceptedOffer, onBuyOffer, lot, pending, onClose, on
     lot.condition ? ['Condition', conditionLabel(lot.condition) || pretty(lot.condition)] : null,
     lot.size ? ['Size', lot.size] : null,
     lot.measurements ? ['Measurements', lot.measurements] : null,
+    whoForText(lot) ? ["Who it's for", whoForText(lot)] : null,
     lot.color ? ['Color', lot.color] : null,
     lot.material ? ['Material', lot.material] : null,
     lot.brand ? ['Brand', lot.brand] : null,

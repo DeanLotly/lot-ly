@@ -381,6 +381,9 @@ export function CreateModal({ onClose, onCreate, lot, limits, onImported }) {
   const [color, setColor] = useState(lot ? (lot.color || '') : '')
   const [material, setMaterial] = useState(lot ? (lot.material || '') : '')
   const [measurements, setMeasurements] = useState(lot ? (lot.measurements || '') : '')
+  const [gender, setGender] = useState(lot ? (lot.gender || '') : '')
+  const [ageGroup, setAgeGroup] = useState(lot ? (lot.age_group || '') : '')
+  const showWhoFor = ['fashion', 'shoes', 'vintage'].includes(String(category || '').toLowerCase())
   const [shipping, setShipping] = useState(lot ? (lot.shipping || '') : '')
   const [shippingType, setShippingType] = useState(lot ? (lot.shipping_type || 'free') : 'free')
   const [shippingCost, setShippingCost] = useState(lot && lot.shipping_cents ? String(lot.shipping_cents / 100) : '')
@@ -435,7 +438,7 @@ export function CreateModal({ onClose, onCreate, lot, limits, onImported }) {
     setUploading(true)
     setFormErr('')
     setFormHelp('')
-    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, shipping, shippingType, shippingCost, shippingPresetId: activePresetId, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock: listingType === 'fixed' ? stock : null, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft && !sched.on), schedule: opts.draft ? null : sched, wasScheduled })
+    const result = await onCreate({ buyNow, autoAccept, autoDecline, title, brand, bid, hours, photos, listingType, autoRelist, description, category, condition, size, color, material, measurements, gender: showWhoFor ? gender : '', ageGroup: showWhoFor ? ageGroup : '', shipping, shippingType, shippingCost, shippingPresetId: activePresetId, pickupCity, handlingDays, returnPolicy, packagePreset, pkgLen, pkgWid, pkgHt, pkgWt, reserve, minOffer, stock: listingType === 'fixed' ? stock : null, edit: editing, lotId: lot && lot.id, draft: !!opts.draft, publish: !!(editing && lot && lot.status === 'draft' && !opts.draft && !sched.on), schedule: opts.draft ? null : sched, wasScheduled })
     setUploading(false)
     if (result && result.error) {
       setFormErr(result.error)
@@ -517,6 +520,26 @@ export function CreateModal({ onClose, onCreate, lot, limits, onImported }) {
             <input aria-label="Size" placeholder="Size (optional)" value={size} onChange={e => setSize(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
           )}
           <input aria-label="Measurements" placeholder="Measurements (optional)" value={measurements} onChange={e => setMeasurements(e.target.value)} style={{ padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }} />
+          {showWhoFor ? (
+            <div role="group" aria-label="Who it's for" style={{ display: 'grid', gap: 6 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#2A1C12' }}>Who it's for (optional)</div>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <select aria-label="Gender" value={gender} onChange={e => setGender(e.target.value)} style={{ flex: 1, minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, outline: 'none' }}>
+                  <option value="">Any / not sure</option>
+                  <option value="women">Women</option>
+                  <option value="men">Men</option>
+                  <option value="unisex">Unisex</option>
+                </select>
+                <select aria-label="Age group" value={ageGroup} onChange={e => setAgeGroup(e.target.value)} style={{ flex: 1, minWidth: 0, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 16, outline: 'none' }}>
+                  <option value="">Any age</option>
+                  <option value="adult">Adult</option>
+                  <option value="kids">Kids</option>
+                  <option value="baby">Baby</option>
+                </select>
+              </div>
+              <div style={{ fontSize: 12, color: '#5C4A3A' }}>Helps shoppers and search sites find the right fit.</div>
+            </div>
+          ) : null}
           <div style={{ display: 'flex', gap: 10 }}>
             <select aria-label="Color" value={color} onChange={e => setColor(e.target.value)} style={{ flex: 1, padding: '14px 16px', border: '1px solid #e5e5e5', borderRadius: 12, fontSize: 15, outline: 'none' }}>
               <option value="">Color (optional)</option>
