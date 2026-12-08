@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 import NativeBridge, { markEngaged, unregisterNativePush, nativePlatform } from './native.jsx'
 import { InstallHint, registerServiceWorker, reloadWithWaitingWorker } from './pwa.jsx'
 import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, EmailSettings, SecuritySettings } from './AuthPages.jsx'
+import { TwoStepLoginModal } from './TwoStep73.jsx'
 import { SiteFooter } from './SiteFooter.jsx'
 import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSections, EmptyState, AwningStripe, useHearthCounts, usePastTiles } from './HearthHome.jsx'
 import { PAGE_META, isInfoRoute } from './page-meta.js'
@@ -275,6 +276,7 @@ export default function App() {
   const publicCfg = usePublicConfig({ defer: true })
   const tsKey = (publicCfg && publicCfg.turnstile_site_key) || ''
   const [authError, setAuthError] = useState('')
+  const [twoStepChallenge, setTwoStepChallenge] = useState('')
 
   const itemBgRef = useRef(null)
 
@@ -1245,6 +1247,12 @@ export default function App() {
     const data = await res.json()
     if (authMode === 'register' && tsKey) { setTsToken(''); setTsNonce(n => n + 1) }
     if (data.error) { setAuthError(data.error); return }
+    if (data.two_step && data.challenge) { setTwoStepChallenge(data.challenge); return }
+    finishAuth(data)
+  }
+
+  const finishAuth = (data) => {
+    setTwoStepChallenge('')
     if (authMode === 'register') clearInviteRef()
     localStorage.setItem('lotly-token', data.token)
     setUser(data.user)
@@ -2095,7 +2103,8 @@ export default function App() {
         onClose={() => setShowOnboarding(false)}
         onSaved={(prefs) => { setUser((u) => u ? { ...u, feed_prefs: prefs } : u); loadFeed({ append: false }) }}
       />
-      {showAuth && (
+      {showAuth && twoStepChallenge && <TwoStepLoginModal challenge={twoStepChallenge} onDone={finishAuth} onCancel={() => { setTwoStepChallenge(''); setAuthPassword('') }} />}
+      {showAuth && !twoStepChallenge && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowAuth(false)}>
           <div ref={authRef} className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" style={{ background: '#fff', borderRadius: 20, maxWidth: 380, width: '100%', padding: 28 }} onClick={e => e.stopPropagation()}>
             <div id="auth-title" style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{authMode === 'forgot' ? 'Reset your password' : authMode === 'login' ? (authIntent === 'checkout' ? 'Sign in to check out' : 'Sign in') : (authIntent === 'checkout' ? 'Create an account to check out' : 'Create account')}</div>

@@ -13,6 +13,7 @@ import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
 import { SalesTaxAdmin, SalesTaxCheckoutNote, SalesTaxLine } from './SalesTax71.jsx'
 import { ReviewQueue } from './ReviewQueue67.jsx'
+import { HealthAdmin, AdminTwoStepNotice } from './TwoStep73.jsx'
 const ImportFromSite = lazy(() => import('./ImportFromSite66.jsx'))
 const AnalyticsAdmin = lazy(() => import('./Analytics72.jsx').then(m => ({ default: m.AnalyticsAdmin })))
 import {
@@ -735,7 +736,8 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
   const loadAttention = (detail) => apiFetch('/api/admin/attention' + (detail ? '?detail=1' : ''), { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.error) return; setAttn(d); if (detail) setAttnDetail(d) }).catch(() => {})
   const loadPayments = () => apiFetch('/api/admin/payments', { headers: authHeaders() }).then(r => r.json()).then(d => setPay(d.error ? { error: d.error } : d)).catch(() => setPay({ error: 'Could not load payments' }))
   useEffect(() => { if (cardOn) loadPayments() }, [cardOn])
-  const loadStats = () => apiFetch('/api/admin/stats', { headers: authHeaders() }).then(r => r.json()).then(d => { if (!d.error) setStats(d) })
+  const [needsTwoStep, setNeedsTwoStep] = useState(false)
+  const loadStats = () => apiFetch('/api/admin/stats', { headers: authHeaders() }).then(r => r.json()).then(d => { if (d.code === 'admin_two_step_required') setNeedsTwoStep(true); else if (!d.error) setStats(d) })
   const loadReturns = () => apiFetch('/api/admin/returns?status=escalated', { headers: authHeaders() }).then(r => r.json()).then(d => setRets(d.returns || []))
   const loadModeration = (st) => apiFetch('/api/admin/moderation?status=' + encodeURIComponent(st || flagStatus), { headers: authHeaders() }).then(r => r.json()).then(d => setFlags(d.flags || [])).catch(() => setFlags([]))
   const loadAudit = () => apiFetch('/api/admin/moderation/audit', { headers: authHeaders() }).then(r => r.json()).then(d => setAudit(d.audit || [])).catch(() => setAudit([]))
@@ -781,6 +783,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         </div>
     </div>
   ) : null
+  if (needsTwoStep) return (<div><div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Admin</div><AdminTwoStepNotice /></div>)
   return (
     <div>
       <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Admin</div>
@@ -797,11 +800,13 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('analytics', 'Analytics')}
         {tab('review', 'Listing review')}
         {tab('salestax', 'Sales tax')}
+        {tab('health', 'Health')}
         {tab('tickets', 'Support')}
       </div>
       {view === 'analytics' && <Suspense fallback={<div style={{ color: '#8A7460', fontSize: 14, minHeight: 400 }}>Loading…</div>}><AnalyticsAdmin /></Suspense>}
       {view === 'review' && <ReviewQueue onChanged={() => loadAttention()} />}
       {view === 'salestax' && <SalesTaxAdmin />}
+      {view === 'health' && <HealthAdmin />}
       {view === 'payments' && cardOn && (
         <div>
           {!pay && <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div>}

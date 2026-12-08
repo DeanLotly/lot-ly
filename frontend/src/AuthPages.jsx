@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { DeleteAccount } from './DeleteAccount.jsx'
+import { TwoStepSettings } from './TwoStep73.jsx'
 
 const card = { background: '#fff', borderRadius: 16, border: '1px solid #eee', padding: 24, maxWidth: 440, margin: '24px auto' }
 const input = { width: '100%', padding: 14, border: '1px solid #e5e5e5', borderRadius: 12, marginBottom: 10, fontSize: 15, boxSizing: 'border-box' }
@@ -251,6 +252,7 @@ export function SecuritySettings({ api, onToast, onLoggedOut, go }) {
         <input type="password" autoComplete="new-password" placeholder="Confirm new password" value={next2} onChange={e => setNext2(e.target.value)} style={{ width: '100%', padding: 12, border: '1px solid #e5e5e5', borderRadius: 10, marginBottom: 12, fontSize: 15, boxSizing: 'border-box' }} />
         <button disabled={busy === 'pw'} onClick={changePw} style={{ background: '#111', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', minHeight: 40, opacity: busy === 'pw' ? 0.6 : 1 }}>Update password</button>
       </div>
+      <TwoStepSettings onToast={onToast} />
       <div style={{ background: '#fff', border: '1px solid #eee', borderRadius: 14, padding: 16 }}>
         <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Signed-in devices</div>
         <div style={{ fontSize: 13, color: '#666', marginBottom: 12 }}>Sessions expire after 30 days of inactivity.</div>
