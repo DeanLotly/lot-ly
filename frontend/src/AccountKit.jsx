@@ -12,6 +12,7 @@ import { lotPhotoAlt } from '../../shared/notify-prefs.js'
 import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
 import { SalesTaxAdmin, SalesTaxCheckoutNote } from './SalesTax71.jsx'
+import { ReviewQueue } from './ReviewQueue67.jsx'
 const AnalyticsAdmin = lazy(() => import('./Analytics72.jsx').then(m => ({ default: m.AnalyticsAdmin })))
 import {
   API,
@@ -146,6 +147,7 @@ export function MyListings({ onToast, lots, onEdit, onOpen, onDuplicate, onDelet
     drafts: (lots || []).filter(l => l.status === 'draft'),
     sold: (lots || []).filter(l => l.status === 'sold'),
     ended: (lots || []).filter(l => l.status === 'ended'),
+    review: (lots || []).filter(l => l.status === 'hidden' && l.review_state),
   }
   const tabs = [
     ['active', 'Active', groups.active.length],
@@ -153,6 +155,7 @@ export function MyListings({ onToast, lots, onEdit, onOpen, onDuplicate, onDelet
     ['drafts', 'Drafts', groups.drafts.length],
     ['sold', 'Sold', groups.sold.length],
     ['ended', 'Ended', groups.ended.length],
+    ...(groups.review.length ? [['review', 'In review', groups.review.length]] : []),
   ]
   const list = groups[tab] || []
   const allIds = list.map(l => l.id)
@@ -248,6 +251,7 @@ export function MyListings({ onToast, lots, onEdit, onOpen, onDuplicate, onDelet
           <div style={{ flex: 1, minWidth: 0 }}>
             <div onClick={() => onOpen(lot)} style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lot.title}</div>
             <div style={{ fontSize: 13, color: '#555', margin: '2px 0 6px' }}>{money(lot.current_bid)} · {lot.listing_type === 'fixed' ? 'Fixed' : 'Auction'}{lot.closed_reason === 'sold_elsewhere' ? ' · sold elsewhere' : ''}{lot.auto_relist_max > 0 && lot.status === 'active' ? ` · auto-relist ${lot.auto_relist_count || 0}/${lot.auto_relist_max}` : ''}</div>
+            {lot.status === 'hidden' && lot.review_state ? <div className="review-note" style={{ fontSize: 13, color: '#5C4A3A', background: '#F6EFE3', borderRadius: 8, padding: '6px 10px', margin: '0 0 6px' }}>{lot.review_state === 'held' ? 'Paused while we take a quick look. Nothing for you to do.' : 'Removed: ' + (lot.review_reason || 'This item isn\u2019t allowed on Lot-ly.')} <a href="/help/account-safety/prohibited-items" style={{ color: '#3F6B4A' }}>What can I sell?</a></div> : null}
             {lot.status === 'scheduled' ? <div className="scheduled-label" style={{ fontSize: 12, fontWeight: 700, color: '#7A3B16', marginBottom: 2 }}>Scheduled · goes live {lot.scheduled_label || ''}</div> : null}
             <div style={{ fontSize: 12, color: '#6b6b6b' }}>{lot.views || 0} view{Number(lot.views || 0) === 1 ? '' : 's'} · {lot.favorite_count || 0} favorite{Number(lot.favorite_count || 0) === 1 ? '' : 's'}{lot.bid_count ? ` · ${lot.bid_count} bid${Number(lot.bid_count) === 1 ? '' : 's'}` : ''}</div>
             {lot.health && lot.health.hints && lot.health.hints.length > 0 && lot.status === 'active' && (
@@ -767,10 +771,12 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('reviews', 'Reviews')}
         {cardOn && tab('payments', 'Payments', pay && pay.flagged ? pay.flagged.length : (stats && stats.payments_flagged) || 0)}
         {tab('analytics', 'Analytics')}
+        {tab('review', 'Review')}
         {tab('salestax', 'Sales tax')}
         {tab('tickets', 'Support')}
       </div>
       {view === 'analytics' && <Suspense fallback={<div style={{ color: '#8A7460', fontSize: 14, minHeight: 400 }}>Loading…</div>}><AnalyticsAdmin /></Suspense>}
+      {view === 'review' && <ReviewQueue onChanged={() => loadAttention()} />}
       {view === 'salestax' && <SalesTaxAdmin />}
       {view === 'payments' && cardOn && (
         <div>
