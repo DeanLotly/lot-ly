@@ -26,6 +26,7 @@ import { shipLabelsEnabled } from "./ship-provider.js";
 import { orderColumnsSql, orderReturnSql, unpackOrder } from "./order-select.js";
 import { whoForError, saveWhoFor, normalizeGender, normalizeAgeGroup } from "./who-for.js";
 import { handleShipRoutes, buyDueLabels, buyLabelForOrder, voidOrderLabel, liveShipOverride, labelView } from "./ship-labels.js";
+import { handlePickupRoutes, attachPickups } from "./ship-pickup.js";
 import {
   normalizeImageKey, postThreadMessage, postThreadEvent, postOfferThreadMessage,
   postOrderThreadEvent, setThreadArchived, unarchiveThread, stateLotKey,
@@ -706,8 +707,9 @@ const computeSellerBadges = async (env, now) => {
 
 
 const attachShipment = async (env, orders) => {
-  const list = orders || [];
+  let list = orders || [];
   const map = await loadShipmentEvents(env, list.map((o) => o.id));
+  list = await attachPickups(env, list);
   const labelsOn = labelsEnabled(env);
   // Feature 67: how long each delivered order is held before it confirms by itself (2 days, or 5 for a new seller's sales).
   const waiting = list.filter((o) => o.status === "delivered" || o.status === "picked_up");
@@ -2032,7 +2034,7 @@ const handleRequest = async (request, env, ctx) => {
       const handling = o.handling_days ? Number(o.handling_days) : null;
       const shipBy = shipByOf(o, now);
       const shipLabel = role === "seller" && o.label_status ? labelView(o) : null;
-      return { ...o, role, label_provider: undefined, label_status: undefined, label_shipment_id: undefined, label_tracker_id: undefined, label_service: undefined, label_cost_cents: undefined, label_pdf_url: undefined, label_qr_url: undefined, label_error: undefined, label_attempts: undefined, label_next_attempt_at: undefined, label_bought_at: undefined, label_voided_at: undefined, ship_label: shipLabel, stripe_session_id: undefined, stripe_payment_intent: undefined, stripe_charge_id: undefined, stripe_transfer_id: undefined, stripe_refund_id: undefined, stripe_dispute_id: undefined, admin_flag: undefined, admin_flag_note: undefined, admin_flagged_at: undefined, payment_error: o.payment_status === 'failed' || o.status === 'awaiting_payment' ? o.payment_error : undefined,
+      return { ...o, role, label_provider: undefined, label_status: undefined, label_shipment_id: undefined, label_tracker_id: undefined, label_service: undefined, label_cost_cents: undefined, label_pdf_url: undefined, label_qr_url: undefined, label_error: undefined, label_attempts: undefined, label_next_attempt_at: undefined, label_bought_at: undefined, label_voided_at: undefined, ship_label: shipLabel, usps_pickup: role === "seller" ? o.usps_pickup : undefined, stripe_session_id: undefined, stripe_payment_intent: undefined, stripe_charge_id: undefined, stripe_transfer_id: undefined, stripe_refund_id: undefined, stripe_dispute_id: undefined, admin_flag: undefined, admin_flag_note: undefined, admin_flagged_at: undefined, payment_error: o.payment_status === 'failed' || o.status === 'awaiting_payment' ? o.payment_error : undefined,
         needs_payment: o.status === "awaiting_payment" && role === "buyer", claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, auto_confirm_at: (o.status === "delivered" || o.status === "picked_up") && o.payout_status === "pending" ? deadline : null, hold_days: (o.status === "delivered" || o.status === "picked_up") ? holdDays : undefined, claim_active: claimActive,
         can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
         needs_checkout: o.status === "awaiting_checkout" && role === "buyer",
@@ -2128,6 +2130,8 @@ const handleRequest = async (request, env, ctx) => {
     if (salesTaxRes) return salesTaxRes;
     const shipRes = await handleShipRoutes({ path, request, env, now, userIdFromRequest, json, deps: { notify, postOrderThreadEvent }, rateAllow });
     if (shipRes) return shipRes;
+    const pickupRes = await handlePickupRoutes({ path, request, env, now, userIdFromRequest, json, rateAllow });
+    if (pickupRes) return pickupRes;
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
     if (supportRes) return supportRes;
     // INFORM Consumers Act (high-volume sellers) and DMCA copyright takedowns.

@@ -243,3 +243,21 @@ Demo sellers' and QA test users' orders never buy labels on a live key (`EZAK...
 3. `cd api` then `wrangler secret put EASYPOST_API_KEY` and `wrangler secret put EASYPOST_WEBHOOK_SECRET`. No redeploy flag is needed; setting the key is the switch.
 4. For live labels: fund the EasyPost Wallet by ACH (card top-ups cost 3.75%), then swap in the production key and webhook.
 5. Optional vars in `wrangler.toml`: `SHIP_CARRIERS = "USPS,UPS"` once UPS is enabled on the account, `SHIP_MARKUP_CENTS`.
+
+### USPS home pickup (added Dec 8, 2026)
+Once a seller has a Lot-ly USPS label, the label card offers **Have USPS pick it up**: choose a day, enter a phone number for the
+driver and, optionally, where to look. It uses EasyPost's Pickup API (`POST /v2/pickups`, then `/pickups/{id}/buy` with the rate's
+carrier and service, `/pickups/{id}/cancel`). Code: `api/src/ship-pickup.js`, `api/src/easypost.js`, `frontend/src/ShipPickup74.jsx`.
+
+- **Same switch as labels.** No `EASYPOST_API_KEY` means no pickup button, no pickup routes (they answer 404) and no pickup data on orders.
+- **Free only.** USPS Package Pickup is free. We create the pickup, read the rates EasyPost returns and book it only when the USPS
+  rate is exactly `0.00`. Anything else is not booked (the seller is told to drop it off), so it can never touch the EasyPost Wallet.
+- Days offered: tomorrow (Central time) onward, 7 days, no Sundays, no U.S. federal holidays (`isFederalHoliday` in `shared/dmca.js`).
+  Window sent to the carrier: 9 am to 5 pm on that day, from the seller's saved ship-from address.
+- The phone number goes to EasyPost for the driver and is **not stored**. Table `order_pickups` (migration 0074) keeps the status,
+  day, confirmation number, note and EasyPost id; one live pickup per order.
+- Voiding a label (including when an order is cancelled) cancels a booked pickup. Sellers can also cancel it from the label card.
+- Routes: `GET /api/shipping/pickup-dates`, `POST /api/orders/:id/usps-pickup` (`{date, phone, instructions}`),
+  `POST /api/orders/:id/usps-pickup/cancel`. 12 requests an hour per seller.
+- Tested with mocked EasyPost only (`api/tests/f74-ship-pickup.test.mjs`). Before relying on it, book one test pickup with an `EZTK` test
+  key and check the dashboard; the real USPS pickup window and the `shipment: {id}` request shape are from the docs, not yet exercised live.
