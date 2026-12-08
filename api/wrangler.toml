@@ -51,3 +51,7 @@ USPS_API_BASE = "https://apis.usps.com"
 # The ledger checkout stays the default; the flag only takes effect when all three secrets exist.
 STRIPE_ENABLED = "false"
 STRIPE_API_BASE = "https://api.stripe.com"
+
+# Sales-tax groundwork (marketplace facilitator). Tracking and alerts always run. COLLECTING sales tax at checkout stays off until this is
+# "true" AND the Stripe secrets exist AND an admin switches a state to collecting (Admin -> Sales tax). Uses Stripe Tax; no extra secret.
+SALES_TAX_ENABLED = "false"

@@ -8,6 +8,7 @@ import {
   checkoutSessionParams, createCheckoutSession, retrieveCheckoutSession, expireCheckoutSession, createTransfer, reverseTransfer, createRefund,
   createOrphanRefund, CHECKOUT_MINUTES, ORDER_PAY_HOLD_SEC,
 } from "./stripe.js";
+import { applyOrderSalesTax, recordTaxTransaction, reverseTaxTransaction } from "./sales-tax.js";
 
 const money = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 const siteUrl = (env) => String((env && env.SITE_URL) || "https://lot-ly.com").replace(/\/$/, "");
@@ -83,7 +84,7 @@ export async function connectStatus(env, now, userId, refresh) {
 
 /** Create (or reuse) the hosted Checkout Session for an unpaid card order. */
 export async function startOrderPayment(env, now, orderId, userId) {
-  const order = await env.DB.prepare(
+  let order = await env.DB.prepare(
     `SELECT o.*, l.title AS lot_title, bu.email AS buyer_email FROM orders o JOIN lots l ON l.id = o.lot_id LEFT JOIN users bu ON bu.id = o.buyer_id WHERE o.id = ?`
   ).bind(orderId).first();
   if (!order) return { status: 404, error: "Order not found" };
@@ -95,10 +96,14 @@ export async function startOrderPayment(env, now, orderId, userId) {
     const existing = await retrieveCheckoutSession(env, order.stripe_session_id);
     if (existing.ok && existing.data) {
       if (existing.data.payment_status === "paid") return { status: 409, error: "This order is already paid" };
-      if (existing.data.status === "open" && existing.data.url) return { status: 200, url: existing.data.url, session_id: existing.data.id };
+      if (existing.data.status === "open" && existing.data.url) return { status: 200, url: existing.data.url, session_id: existing.data.id, tax: Number(order.tax) || 0, total: Number(order.total) };
     }
   }
   const title = order.item_count > 1 ? `${order.lot_title} + ${order.item_count - 1} more` : order.lot_title;
+  // Sales tax (inert unless Stripe Tax is on and this state is switched to collecting): adds orders.tax to the total for this payment.
+  const taxed = await applyOrderSalesTax(env, now, order);
+  if (!taxed.ok) return { status: 502, error: taxed.error };
+  order = taxed.order;
   const params = checkoutSessionParams(order, { siteUrl: siteUrl(env), buyerEmail: order.buyer_email, title, expiresAt: now + CHECKOUT_MINUTES * 60 });
   const made = await createCheckoutSession(env, params, `cs_${order.id}_${order.stripe_session_id ? now : 0}`);
   if (!made.ok || !made.data || !made.data.url) {
@@ -108,7 +113,7 @@ export async function startOrderPayment(env, now, orderId, userId) {
   await env.DB.prepare(
     "UPDATE orders SET stripe_session_id = ?, payment_expires_at = ?, payment_error = NULL, updated_at = ? WHERE id = ? AND status = 'awaiting_payment'"
   ).bind(made.data.id, now + ORDER_PAY_HOLD_SEC, now, order.id).run();
-  return { status: 200, url: made.data.url, session_id: made.data.id };
+  return { status: 200, url: made.data.url, session_id: made.data.id, tax: Number(order.tax) || 0, total: Number(order.total) };
 }
 
 const getOrderForIntent = async (env, pi) => {
@@ -160,6 +165,7 @@ export async function onPaymentSucceeded(env, now, pi, deps) {
     link: "/account/orders", entityType: "order", entityId: order.id, eventKey: `order_paid:${order.id}`,
   });
   await deps.postOrderThreadEvent(env, now, { ...order, status: "pending" }, "paid");
+  try { await recordTaxTransaction(env, now, order); } catch (_e) { /* Stripe Tax record is best effort; the order is already paid */ }
   const seller = await loadPayoutUser(env, order.seller_id);
   if (!payoutsReady(seller)) {
     await deps.notify(env, now, {
@@ -314,6 +320,7 @@ export async function refundStripeOrder(env, now, fresh, total, sellerPayout) {
   ];
   if (prior === "paid") stmts.push(walletRow(env, { id: `wt_stripe_reversal_${fresh.id}`, userId: fresh.seller_id, type: "stripe_reversal", amount: -sellerPayout, orderId: fresh.id, lotId: fresh.lot_id, description: "Payout reversed", now }));
   await env.DB.batch(stmts);
+  try { await reverseTaxTransaction(env, fresh); } catch (_e) { /* best effort */ }
   return true;
 }
 

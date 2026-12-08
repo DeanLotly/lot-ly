@@ -54,6 +54,7 @@ import { parsePresetBody, presetPublic, applyPresetToLot, detachPreset, presetBl
 import { attachBuyerRecords } from "./buyer-record.js";
 import { shipToFor, sellerMaySeeShipTo } from "./ship-to.js";
 import { handleSupportRoutes } from "./support.js";
+import { handleSalesTaxRoutes, refreshSalesTax } from "./sales-tax.js";
 import { handleE2eRoutes, purgeStaleQa } from "./e2e-admin.js";
 import { withQaView, qaHideSql } from "./qa-hide.js";
 import { loadHomePersonal } from "./home-personal.js";
@@ -1869,6 +1870,8 @@ export default {
         try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
       }
+      // Sales-tax groundwork: once an hour, total sales per ship-to state and record "approaching" / "crossed". No emails.
+      if (minute === 0) { try { await refreshSalesTax(env, now); } catch (_e) { /* retried next hour */ } }
       try { if (await purgeStaleQa(env, now)) changed = true; } catch (_e) { /* retried next minute */ }
       // Spotlight credits: award members who reached "5 listed, 1 sale" without opening their account. Hourly, bounded.
       if (minute === 30) { try { await sweepMilestones(env, now, { notify }); } catch (_e) { /* retried next hour */ } }
@@ -2036,6 +2039,8 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
 
+    const salesTaxRes = await handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors });
+    if (salesTaxRes) return salesTaxRes;
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
     if (supportRes) return supportRes;
 
@@ -5185,7 +5190,7 @@ const handleRequest = async (request, env, ctx) => {
         };
         if (stripeOn) {
           const pay = await startOrderPayment(env, now, order.id, userId);
-          return json({ status: "payment_required", order_id: order.id, ...quote, address, checkout_url: pay.url || null, payment_error: pay.error || null });
+          return json({ status: "payment_required", order_id: order.id, ...quote, address, ...(pay.total != null ? { total: pay.total, tax: pay.tax || 0 } : {}), checkout_url: pay.url || null, payment_error: pay.error || null });
         }
         await postOrderThreadEvent(env, now, { ...order, status: "pending", item_count: order.item_count }, "paid");
         return json({ status: "checked_out", order_id: order.id, ...quote, address });
@@ -5211,7 +5216,7 @@ const handleRequest = async (request, env, ctx) => {
         await afterStockSale(env, now, lot);
         if (stripeOn) {
           const pay = await startOrderPayment(env, now, order.id, userId);
-          return json({ status: "payment_required", order_id: order.id, itemPrice: order.amount, ...quote, address, checkout_url: pay.url || null, payment_error: pay.error || null });
+          return json({ status: "payment_required", order_id: order.id, itemPrice: order.amount, ...quote, address, ...(pay.total != null ? { total: pay.total, tax: pay.tax || 0 } : {}), checkout_url: pay.url || null, payment_error: pay.error || null });
         }
         await notify(env, now, {
           userId: lot.seller_id, actorId: userId, type: "item_sold",
@@ -5237,7 +5242,7 @@ const handleRequest = async (request, env, ctx) => {
         // Card order: the seller is told and the thread event is posted when the payment succeeds (webhook).
         await declineOtherPendingOffers(env, now, lot.id, null, lot.title);
         const pay = await startOrderPayment(env, now, order.id, userId);
-        return json({ status: "payment_required", order_id: order.id, itemPrice, ...quote, address, checkout_url: pay.url || null, payment_error: pay.error || null });
+        return json({ status: "payment_required", order_id: order.id, itemPrice, ...quote, address, ...(pay.total != null ? { total: pay.total, tax: pay.tax || 0 } : {}), checkout_url: pay.url || null, payment_error: pay.error || null });
       }
       await notify(env, now, {
         userId: lot.seller_id, actorId: userId, type: "item_sold",
@@ -6802,7 +6807,7 @@ const handleRequest = async (request, env, ctx) => {
         if (stripeOn) {
           await afterBundleSale(env, now, q.lots, null);
           const pay = await startOrderPayment(env, now, made.id, userId);
-          return json({ status: "payment_required", order_id: made.id, ...q.quote, address, checkout_url: pay.url || null, payment_error: pay.error || null });
+          return json({ status: "payment_required", order_id: made.id, ...q.quote, address, ...(pay.total != null ? { total: pay.total, tax: pay.tax || 0 } : {}), checkout_url: pay.url || null, payment_error: pay.error || null });
         }
         const n = q.lots.length;
         await notify(env, now, {
