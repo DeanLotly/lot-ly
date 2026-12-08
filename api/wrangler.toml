@@ -1,6 +1,9 @@
 name = "lot-ly-api"
 main = "src/index.js"
 compatibility_date = "2024-12-01"
+# The 5-minute self-check fetches https://lot-ly.com like a visitor. Without this flag a Worker's fetch to its own zone skips
+# the site Worker and goes to the (non-existent) origin, which answers 522.
+compatibility_flags = ["global_fetch_strictly_public"]
 
 [[d1_databases]]
 binding = "DB"
