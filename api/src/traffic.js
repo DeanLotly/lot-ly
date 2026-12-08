@@ -370,6 +370,8 @@ export const cachedTraffic = async (env, { now, range }) => {
     const row = await env.DB.prepare("SELECT value, expires_at FROM app_cache WHERE key = ?").bind(key).first();
     if (row && row.expires_at > now) return JSON.parse(row.value);
   } catch (_e) { /* cache is optional */ }
+  // Today's numbers come straight from the raw views, so the dashboard isn't up to ten minutes behind the cron.
+  try { await rollupTrafficDay(env, dayKey(now)); } catch (_e) { /* the cron rolls it up anyway */ }
   const data = await computeTraffic(env, { now, range: days });
   try {
     await env.DB.prepare(
