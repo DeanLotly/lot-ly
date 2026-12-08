@@ -19,6 +19,7 @@
 //   Required id, title, description, availability ("in stock"), condition, price, link, image_link. Images JPEG or PNG.
 
 import { itemPath, shopPath, CATEGORY_PAGES, normalizeConditionId, escapeHtml } from "../../shared/seo.js";
+import { handleFeedImage, metaImageUrl, jpegConverterOn } from "./feed-images.js";
 import { awayHideSql } from "./away.js";
 import { hydrateSales } from "./shop-sale.js";
 
@@ -293,22 +294,31 @@ export function csvFeed(items, { extra = [] } = {}) {
   return rows.join("\r\n") + "\r\n";
 }
 
+/** Meta cannot read WebP, GIF or AVIF: give those photos a JPEG address (only when the converter is on). */
+export const withMetaImages = (items, opts = {}) => items.map((it) => ({
+  ...it,
+  image_link: metaImageUrl(it.image_link, opts),
+  additional_image_link: (it.additional_image_link || []).map((u) => metaImageUrl(u, opts)),
+}));
+
 export function renderFeed(channel, items, opts = {}) {
   if (channel === "google") return googleFeedXml(items, opts);
-  if (channel === "meta" || channel === "facebook") return csvFeed(items, { extra: [] });
+  if (channel === "meta" || channel === "facebook") return csvFeed(opts.jpegImages ? withMetaImages(items) : items, { extra: [] });
   return csvFeed(items); // pinterest
 }
 
 // ---------- Route ----------
 /** GET /api/feeds/{google.xml|pinterest.csv|meta.csv|facebook.csv}[?page=N] */
 export async function handleProductFeedRoutes({ path, request, url, env }) {
+  const img = await handleFeedImage({ path, request, env });
+  if (img) return img;
   const m = path.match(/^\/api\/feeds\/(google\.xml|pinterest\.csv|meta\.csv|facebook\.csv)$/);
   if (!m || (request.method !== "GET" && request.method !== "HEAD")) return null;
   const channel = m[1].split(".")[0];
   const page = Math.max(1, Math.min(1000, Math.floor(Number(url.searchParams.get("page") || 1) || 1)));
   const built = await loadFeedItems(env, { page });
   if (page > built.pages) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
-  const body = renderFeed(channel, built.items);
+  const body = renderFeed(channel, built.items, { jpegImages: jpegConverterOn(env) });
   return new Response(body, {
     status: 200,
     headers: {

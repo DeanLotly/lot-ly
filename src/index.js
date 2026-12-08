@@ -255,6 +255,38 @@ export const parseFeedRequest = (pathname) => {
   return { file: m[1], type: FEED_FILES[m[1]] };
 };
 
+// JPEG copies of photos for the Meta feed (Meta rejects WebP). Made by the API Worker's Images binding, kept at the edge for good.
+export const parseFeedImageRequest = (pathname) => {
+  const m = String(pathname || "").match(/^\/feeds\/img\/([A-Za-z0-9][A-Za-z0-9._-]{0,120})\.jpg$/);
+  if (!m || m[1].includes("..") || m[1].includes("__w") || /\.(jpe?g|png)$/i.test(m[1])) return null;
+  return { key: m[1] };
+};
+
+const feedImageResponse = async (env, ctx, self, imgReq) => {
+  const headers = { "content-type": "image/jpeg", "cache-control": "public, max-age=31536000, immutable", "x-robots-tag": "noindex" };
+  const cacheKey = new Request(`${self}/.feedimgcache/${imgReq.key}`, { method: "GET" });
+  const missKey = new Request(`${self}/.feedimgmiss/${imgReq.key}`, { method: "GET" });
+  const notFound = () => new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } });
+  try {
+    const hit = await caches.default.match(cacheKey);
+    if (hit) return new Response(hit.body, { headers: { ...headers, "X-Lotly-Cache": "img-hit" } });
+    // Unknown names are remembered for 5 minutes, so guessing names cannot turn into a storage lookup each time.
+    if (await caches.default.match(missKey)) return notFound();
+  } catch { /* cache optional */ }
+  let apiRes = null;
+  try { apiRes = await apiFetch(env, `/api/feeds/img/${encodeURIComponent(imgReq.key)}.jpg`, { headers: { "User-Agent": "Lot-ly-Feed/1" } }); } catch { apiRes = null; }
+  if (apiRes && apiRes.ok && /^image\/jpeg/i.test(apiRes.headers.get("content-type") || "")) {
+    const bytes = await apiRes.arrayBuffer();
+    try { ctx.waitUntil(caches.default.put(cacheKey, new Response(bytes, { headers }))); } catch { /* ignore */ }
+    return new Response(bytes, { headers: { ...headers, "X-Lotly-Cache": "img-miss" } });
+  }
+  if (apiRes && apiRes.status === 404) {
+    try { ctx.waitUntil(caches.default.put(missKey, new Response("", { headers: { "cache-control": "public, max-age=300" } }))); } catch { /* ignore */ }
+    return notFound();
+  }
+  return new Response("Photo temporarily unavailable", { status: 503, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": "600" } });
+};
+
 const feedResponse = async (env, ctx, self, feedReq, searchParams) => {
   const page = Math.max(1, Math.min(1000, Math.floor(Number(searchParams.get("page") || 1) || 1)));
   const qs = page > 1 ? `?page=${page}` : "";
@@ -371,6 +403,11 @@ const handle = async (request, env, ctx) => {
   const feedReq = parseFeedRequest(path);
   if (feedReq && (request.method === "GET" || request.method === "HEAD")) {
     return withSecurity(await feedResponse(env, ctx, self, feedReq, url.searchParams));
+  }
+
+  const feedImgReq = parseFeedImageRequest(path);
+  if (feedImgReq && (request.method === "GET" || request.method === "HEAD")) {
+    return withSecurity(await feedImageResponse(env, ctx, self, feedImgReq));
   }
 
   const sitemapReq = parseSitemapRequest(path, url.searchParams);

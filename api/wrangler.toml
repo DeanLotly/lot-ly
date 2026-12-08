@@ -12,6 +12,11 @@ migrations_dir = "migrations"
 binding = "IMAGES"
 bucket_name = "lot-ly-images"
 
+# Cloudflare Images binding (Free plan: 5,000 unique transformations a month, never billed). Makes the JPEG copies of non-JPEG/PNG
+# photos for the Meta feed (api/src/feed-images.js). Without it those photos keep their original address in the feed.
+[images]
+binding = "IMG_JPEG"
+
 # Last-good response snapshots for the stale fallback. A separate, private bucket: the images bucket is public on img.lot-ly.com.
 [[r2_buckets]]
 binding = "SNAPSHOTS"
