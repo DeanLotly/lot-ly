@@ -239,7 +239,7 @@ Demo sellers' and QA test users' orders never buy labels on a live key (`EZAK...
 ### Switch it on
 
 1. Open an EasyPost account at easypost.com (free). In the dashboard copy the **Test API key** (starts with `EZTK`) first, the Production key (`EZAK`) later.
-2. In **Webhooks**, add `https://lot-ly.com/api/easypost/webhook` for the matching mode (test, then production) and set a long random **webhook secret**.
+2. In **Webhooks**, add `https://lot-ly-api.dean-holdings-fcc.workers.dev/api/easypost/webhook` (the same kind of address the Stripe webhook uses; the lot-ly.com firewall blocks automated callers, the workers.dev address allows only this path) for the matching mode (test, then production) and set a long random **webhook secret**.
 3. `cd api` then `wrangler secret put EASYPOST_API_KEY` and `wrangler secret put EASYPOST_WEBHOOK_SECRET`. No redeploy flag is needed; setting the key is the switch.
 4. For live labels: fund the EasyPost Wallet by ACH (card top-ups cost 3.75%), then swap in the production key and webhook.
 5. Optional vars in `wrangler.toml`: `SHIP_CARRIERS = "USPS,UPS"` once UPS is enabled on the account, `SHIP_MARKUP_CENTS`.
