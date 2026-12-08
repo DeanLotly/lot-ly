@@ -516,6 +516,9 @@ export function CreateModal({ onClose, onCreate, lot, limits }) {
               )}
             </div>
             {listingType === 'fixed' && <div style={{ fontSize: 12, color: '#5C4A3A' }}>Buyers pay the Buyer Protection fee on top, so you keep the full price.</div>}
+            {limits && limits.seller_new && (
+              <div className="listing-new-seller-note" style={{ fontSize: 12, color: '#6b6b6b' }}>New sellers can list items up to {priceCapText()}. Payouts are held {NEW_SELLER_HOLD_DAYS} days after delivery until your first {NEW_SELLER_SALES} completed sales.</div>
+            )}
           </div>
           {!editing && <PriceSuggest title={title} brand={brand} category={category} condition={condition} listingType={listingType} onUse={(cents) => setBid((cents / 100).toFixed(2))} />}
           {listingType === 'auction' && !editing && (

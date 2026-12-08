@@ -32,7 +32,14 @@ const accent = 'var(--accent, #9E3B12)'
 const border = 'var(--card-border, #E0CDB6)'
 const card = 'var(--card-bg, #FBF6EE)'
 
-const Badge = ({ n }) => (n > 0 ? <span className="account-badge" style={{ marginLeft: 'auto', background: accent, color: '#FFF8F2', borderRadius: 999, padding: '1px 7px', fontSize: 11, fontWeight: 700, minWidth: 18, textAlign: 'center' }}>{n > 99 ? '99+' : n}</span> : null)
+/** Small bell beside "Settings" when its badge is an unread-notifications count, so the number isn't read as a settings problem. */
+const BellMark = () => (
+  <svg className="account-badge-bell" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ marginLeft: 6, verticalAlign: '-1px', color: accent }}>
+    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+  </svg>
+)
+
+const Badge = ({ n, kind }) => (n > 0 ? <span className={'account-badge' + (kind ? ' is-' + kind : '')} style={{ marginLeft: 'auto', background: accent, color: '#FFF8F2', borderRadius: 999, padding: '1px 7px', fontSize: 11, fontWeight: 700, minWidth: 18, textAlign: 'center' }}>{n > 99 ? '99+' : n}{kind === 'notifications' ? <span className="sr-only-badge-label" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}> unread notifications</span> : null}</span> : null)
 
 const kids = (area) => area.items.filter((s) => s !== area.landing || area.items.length > 1)
 
@@ -58,14 +65,14 @@ export function AccountSidebar({ section, labels, go, isAdmin, counts }) {
             <li key={a.id}>
               <button type="button" className={'account-side-link' + (open ? ' is-active' : '')} aria-current={open && (section === a.landing || section === a.hub) ? 'page' : undefined}
                 onClick={() => go(pathOf(a.landing))}>
-                <span>{a.label}</span><Badge n={open ? 0 : byArea[a.id]} />
+                <span>{a.label}{a.id === 'settings' && !open && byArea.settings > 0 ? <BellMark /> : null}</span><Badge n={open ? 0 : byArea[a.id]} kind={a.id === 'settings' ? 'notifications' : undefined} />
               </button>
               {open && sub.length > 0 && (
                 <ul className="account-side-sub" style={{ listStyle: 'none', margin: '2px 0 6px', padding: 0, display: 'grid', gap: 1 }}>
                   {sub.map((s) => (
                     <li key={s}>
                       <button type="button" className={'account-side-sublink' + (section === s ? ' is-active' : '')} aria-current={section === s ? 'page' : undefined} onClick={() => go(pathOf(s))}>
-                        <span>{labels[s] || s}</span><Badge n={bySection[s]} />
+                        <span>{labels[s] || s}</span><Badge n={bySection[s]} kind={s === 'notifications' ? 'notifications' : undefined} />
                       </button>
                     </li>
                   ))}
@@ -86,13 +93,13 @@ export function AccountSidebar({ section, labels, go, isAdmin, counts }) {
   )
 }
 
-const Row = ({ title, help, badge, onClick, last }) => (
+const Row = ({ title, help, badge, badgeKind, onClick, last }) => (
   <button type="button" className="account-list-row" onClick={onClick} style={{ borderBottom: last ? 'none' : `1px solid ${border}` }}>
     <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
       <span style={{ display: 'block', fontSize: 16, fontWeight: 650, color: ink }}>{title}</span>
       {help ? <span style={{ display: 'block', fontSize: 13, color: muted, marginTop: 2 }}>{help}</span> : null}
     </span>
-    <Badge n={badge} />
+    <Badge n={badge} kind={badgeKind} />
     <span aria-hidden="true" style={{ color: muted, fontSize: 20, marginLeft: 8 }}>›</span>
   </button>
 )
@@ -104,7 +111,7 @@ export function AccountListMenu({ go, isAdmin, counts, onLogout }) {
   return (
     <nav className="account-list-menu" aria-label="Account" style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, marginBottom: 16, overflow: 'hidden' }}>
       {rows.map((a, i) => (
-        <Row key={a.id} title={a.label} help={a.blurb} badge={byArea[a.id]} onClick={() => go(pathOf(a.hub || a.landing))} last={!isAdmin && !onLogout && i === rows.length - 1} />
+        <Row key={a.id} title={a.id === 'settings' && byArea.settings > 0 ? <>{a.label} <BellMark /></> : a.label} help={a.blurb} badge={byArea[a.id]} badgeKind={a.id === 'settings' ? 'notifications' : undefined} onClick={() => go(pathOf(a.hub || a.landing))} last={!isAdmin && !onLogout && i === rows.length - 1} />
       ))}
       {isAdmin && <Row title="Admin" help="Queues, stats and tools" badge={bySection.admin} onClick={() => go('/account/admin')} last={!onLogout} />}
       {onLogout && <button type="button" className="account-list-row" onClick={onLogout} style={{ borderTop: `1px solid ${border}` }}><span style={{ flex: 1, textAlign: 'left', fontSize: 16, fontWeight: 650, color: ink }}>Sign out</span></button>}
@@ -121,7 +128,7 @@ export function AccountHub({ hub, labels, go, counts }) {
     <section className="account-hub" aria-labelledby="account-hub-h" style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, overflow: 'hidden', marginBottom: 16 }}>
       <h2 id="account-hub-h" style={{ margin: 0, padding: '14px 16px 6px', fontSize: 20, fontWeight: 700, color: ink }}>{area.label}</h2>
       <div style={{ padding: '0 16px 10px', fontSize: 13, color: muted }}>{area.blurb}</div>
-      {area.items.map((s, i) => <Row key={s} title={labels[s] || s} help={SECTION_HELP[s]} badge={bySection[s]} onClick={() => go(pathOf(s))} last={i === area.items.length - 1} />)}
+      {area.items.map((s, i) => <Row key={s} title={labels[s] || s} help={SECTION_HELP[s]} badge={bySection[s]} badgeKind={s === 'notifications' ? 'notifications' : undefined} onClick={() => go(pathOf(s))} last={i === area.items.length - 1} />)}
     </section>
   )
 }

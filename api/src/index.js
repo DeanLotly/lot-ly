@@ -2300,6 +2300,8 @@ const handleRequest = async (request, env, ctx) => {
           const lim = await loadAccountLimits(env, user.id, now);
           user.limits = limitsPublic(lim);
         } catch (_e) { user.limits = { new_account: false }; }
+        // New-seller limits (price cap, longer payout hold): the listing form shows one quiet line when this is true.
+        try { user.limits = { ...(user.limits || {}), seller_new: !!(await sellerStatus(env, user.id)).is_new }; } catch (_e) { /* leave unset */ }
         try { user.feed_prefs = await loadFeedPrefs(env, user.id); }
         catch (_e) { user.feed_prefs = { categories: [], sizes: [], brands: [], min_price: null, max_price: null, onboarded: false }; }
       }
