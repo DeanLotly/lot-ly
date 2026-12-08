@@ -66,7 +66,10 @@ const get = async (url, env, fetchImpl) => {
   try {
     // The QA header marks our own probe so traffic analytics skip it. Sent only when the key exists.
     const headers = { "User-Agent": "Lot-ly-selfcheck/1", ...(env.QA_KEY ? { "x-lotly-qa": env.QA_KEY } : {}) };
-    return await (fetchImpl || fetch)(url, { headers, signal: ctl.signal, cf: { cacheTtl: 0 } });
+    if (fetchImpl) return await fetchImpl(url, { headers, signal: ctl.signal });
+    // Through the site Worker binding when it exists (same path a visitor takes, minus the edge WAF).
+    if (env.SITE && typeof env.SITE.fetch === "function") return await env.SITE.fetch(new Request(url, { headers, signal: ctl.signal }));
+    return await fetch(url, { headers, signal: ctl.signal });
   } finally { clearTimeout(t); }
 };
 
