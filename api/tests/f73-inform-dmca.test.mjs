@@ -8,7 +8,7 @@ import {
   validateContact, validateDisclosure, buyerDisclosure, validPhone, INFORM_REPORT_PHONE,
 } from "../../shared/inform.js";
 import {
-  DMCA_AGENT, dmcaAgentRegistered, STRIKE_LIMIT, strikeDecision, addBusinessDays, counterWindow, validateTakedown, validateCounter, extractLotRefs,
+  DMCA_AGENT, dmcaAgentRegistered, STRIKE_LIMIT, strikeDecision, addBusinessDays, counterWindow, federalHolidays, isFederalHoliday, validateTakedown, validateCounter, extractLotRefs,
 } from "../../shared/dmca.js";
 import { refreshInform, outstandingFor, informSalesBlock, informListingInfo, sellerView, reportSeller, adminOverview, informEnforced } from "../src/inform.js";
 import { fileNotice, removeItem, restoreItem, sweepDmca, mineView, adminQueue } from "../src/dmca.js";
@@ -119,7 +119,31 @@ test("business days and the counter-notice window (10 to 14 business days)", () 
   assert.equal(new Date(addBusinessDays(mon, 5) * 1000).getUTCDay(), 1);                                // next Monday
   const w = counterWindow(mon);
   assert.equal(new Date(w.restoreAfter * 1000).toISOString().slice(0, 10), "2026-12-21");
-  assert.equal(new Date(w.restoreBy * 1000).toISOString().slice(0, 10), "2026-12-25");
+  assert.equal(new Date(w.restoreBy * 1000).toISOString().slice(0, 10), "2026-12-28");   // Fri Dec 25 is Christmas, so it is skipped
+});
+test("business days skip U.S. federal holidays, observed days included", () => {
+  const day = (iso) => Math.floor(Date.parse(iso + "T12:00:00Z") / 1000);
+  const iso = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+  assert.deepEqual([...federalHolidays(2026)].sort(), ["2026-01-01", "2026-01-19", "2026-02-16", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-10-12", "2026-11-11", "2026-11-26", "2026-12-25"]);
+  // Jul 4 2026 is a Saturday: observed Friday Jul 3.
+  assert.equal(iso(addBusinessDays(day("2026-07-02"), 1)), "2026-07-06");
+  // Thanksgiving week: Wed Nov 25 + 1 business day lands on Fri Nov 27 (Thu Nov 26 skipped).
+  assert.equal(iso(addBusinessDays(day("2026-11-25"), 1)), "2026-11-27");
+  // 2027: Jun 19 is Saturday (observed Fri Jun 18), Jul 4 is Sunday (observed Mon Jul 5), Dec 25 is Saturday (observed Fri Dec 24),
+  // and Jan 1 2028 is a Saturday (observed Fri Dec 31 2027).
+  const h27 = federalHolidays(2027);
+  for (const d of ["2027-06-18", "2027-07-05", "2027-12-24", "2027-01-01", "2027-01-18", "2027-02-15", "2027-05-31", "2027-09-06", "2027-10-11", "2027-11-11", "2027-11-25"]) assert.equal(h27.has(d), true, d);
+  assert.equal(isFederalHoliday(new Date("2027-12-31T10:00:00Z")), true);
+  assert.equal(iso(addBusinessDays(day("2027-12-30"), 1)), "2028-01-03");
+  // Memorial Day 2026 (last Monday of May) and Labor Day 2027 (first Monday of Sep).
+  assert.equal(iso(addBusinessDays(day("2026-05-22"), 1)), "2026-05-26");
+  // An ordinary Tuesday is a business day; weekends still are not.
+  assert.equal(isFederalHoliday(new Date("2026-12-08T10:00:00Z")), false);
+  assert.equal(iso(addBusinessDays(day("2026-12-11"), 1)), "2026-12-14");
+  // A counter-notice filed Dec 14 2026: 10 business days is Dec 29 (Dec 25 skipped), 14 business days is Jan 5 (Jan 1 skipped too).
+  const w = counterWindow(day("2026-12-14"));
+  assert.equal(iso(w.restoreAfter), "2026-12-29");
+  assert.equal(iso(w.restoreBy), "2027-01-05");
 });
 test("designated agent is a placeholder until Levi registers", () => {
   assert.equal(DMCA_AGENT.status, "pending registration");

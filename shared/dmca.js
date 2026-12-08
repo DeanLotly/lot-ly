@@ -34,14 +34,61 @@ export const strikeDecision = (strikes, now) => {
   return { active, action };
 };
 
-/** Add `n` business days (Mon-Fri, UTC) to a unix time. Federal holidays are not skipped, which is the safe direction for a minimum and a little late for a maximum. */
+const pad2 = (n) => String(n).padStart(2, "0");
+const ymd = (y, m, d) => `${y}-${pad2(m)}-${pad2(d)}`;
+/** The `n`th (1-based) given weekday (0=Sun) of a month; n = -1 means the last one. Month is 1-12. */
+const nthWeekday = (year, month, weekday, n) => {
+  if (n > 0) {
+    const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    return 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
+  }
+  const lastDate = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const lastDow = new Date(Date.UTC(year, month - 1, lastDate)).getUTCDay();
+  return lastDate - ((lastDow - weekday + 7) % 7);
+};
+
+/**
+ * U.S. federal holidays (5 U.S.C. 6103) that fall on a given calendar year, as "YYYY-MM-DD" strings. A holiday on a Saturday is
+ * kept on the Friday before and one on a Sunday on the Monday after, as the federal calendar does. A Saturday January 1 is
+ * observed on December 31 of the year before, so that date appears under the earlier year.
+ */
+export const federalHolidays = (year) => {
+  const out = new Set();
+  const fixed = (m, d) => {
+    const dow = new Date(Date.UTC(year, m - 1, d)).getUTCDay();
+    const shift = dow === 6 ? -1 : dow === 0 ? 1 : 0;
+    const dt = new Date(Date.UTC(year, m - 1, d + shift));
+    out.add(ymd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate()));
+  };
+  fixed(1, 1);   // New Year's Day
+  fixed(6, 19);  // Juneteenth
+  fixed(7, 4);   // Independence Day
+  fixed(11, 11); // Veterans Day
+  fixed(12, 25); // Christmas Day
+  out.add(ymd(year, 1, nthWeekday(year, 1, 1, 3)));   // Birthday of Martin Luther King, Jr.
+  out.add(ymd(year, 2, nthWeekday(year, 2, 1, 3)));   // Washington's Birthday
+  out.add(ymd(year, 5, nthWeekday(year, 5, 1, -1)));  // Memorial Day
+  out.add(ymd(year, 9, nthWeekday(year, 9, 1, 1)));   // Labor Day
+  out.add(ymd(year, 10, nthWeekday(year, 10, 1, 2))); // Columbus / Indigenous Peoples' Day
+  out.add(ymd(year, 11, nthWeekday(year, 11, 4, 4))); // Thanksgiving
+  return out;
+};
+
+/** True when the UTC calendar day of `d` (a Date) is a federal holiday, observed days included. */
+export const isFederalHoliday = (d) => {
+  const key = ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  // Next year's January 1 can be observed on December 31 of this year, so look one year ahead as well.
+  return federalHolidays(d.getUTCFullYear()).has(key) || federalHolidays(d.getUTCFullYear() + 1).has(key);
+};
+
+/** Add `n` business days (Mon-Fri, UTC, skipping U.S. federal holidays) to a unix time. */
 export const addBusinessDays = (ts, n) => {
   const d = new Date(ts * 1000);
   let left = n;
   while (left > 0) {
     d.setUTCDate(d.getUTCDate() + 1);
     const w = d.getUTCDay();
-    if (w !== 0 && w !== 6) left -= 1;
+    if (w !== 0 && w !== 6 && !isFederalHoliday(d)) left -= 1;
   }
   return Math.floor(d.getTime() / 1000);
 };
