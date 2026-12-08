@@ -193,6 +193,15 @@ const poshmarkImages = (html, listingId) => {
   return out;
 };
 
+/** Vinted marks each photo of the item with data-testid="item-photo-N"; other f800 images on the page belong to other items. */
+const vintedImages = (html) => {
+  const out = [];
+  const re = /data-testid="item-photo-\d+"[^>]*>\s*<img\b[^>]*?\bsrc="([^"]+)"/gi;
+  let m;
+  while ((m = re.exec(html)) && out.length < 20) out.push(m[1]);
+  return out;
+};
+
 // ---- Mapping to Lot-ly's labels. Only fill a field when the page is clear about it. ----
 export const mapCondition = ({ schemaCondition, text }) => {
   const t = String(text || "").toLowerCase();
@@ -289,6 +298,8 @@ export const parseListingHtml = (html, { siteId, url } = {}) => {
   let images = [];
   const listingId = (/\/listing\/(?:[^/]*-)?([0-9a-f]{24})\/?$/i.exec(String(url || "").split("?")[0]) || [])[1];
   if (siteId === "poshmark") images = poshmarkImages(src, listingId);
+  const first = imageUrlOf(p && p.image).concat(meta["og:image"] || []);
+  if (siteId === "vinted") images = first.slice(0, 1).concat(vintedImages(src));
   images = images.concat(imageUrlOf(p && p.image), meta["og:image"] || [], meta["og:image:secure_url"] || [], meta["twitter:image"] || [], meta["twitter:image:src"] || []);
   const seen = new Set();
   images = images

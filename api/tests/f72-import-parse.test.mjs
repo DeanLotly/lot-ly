@@ -141,6 +141,8 @@ test("Vinted: @graph with a breadcrumb list and an offers array", () => {
   assert.equal(r.brand, "Hunter");
   assert.equal(r.condition, "", "UsedCondition alone is not enough");
   assert.equal(r.category, "", "kids boots: toys and shoes tie, so the seller chooses");
+  assert.equal(r.images.length, 2, "item photos only: another item's photo on the page is not copied");
+  assert.ok(r.images[1].includes("02_def") && r.images[1].includes("&t=1"));
 });
 
 test("a bot-check page gives nothing to import", () => {
