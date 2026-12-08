@@ -22,6 +22,8 @@ import { detectCarrier, trackingUrl, resolveTracking, parseReturnPolicy, parseHa
 import { planClaimReturn, shapeClaimReturn, claimNeedsAction, CLAIM_RETURN_SELECT } from "./claim-returns.js";
 import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
 import { labelsEnabled, createLabelProvider } from "./labels.js";
+import { shipLabelsEnabled } from "./ship-provider.js";
+import { handleShipRoutes, buyDueLabels, buyLabelForOrder, voidOrderLabel, liveShipOverride, labelView } from "./ship-labels.js";
 import {
   normalizeImageKey, postThreadMessage, postThreadEvent, postOfferThreadMessage,
   postOrderThreadEvent, setThreadArchived, unarchiveThread, stateLotKey,
@@ -191,7 +193,9 @@ const showDemo = (env) => {
   return v !== "0" && v !== "false" && v !== "off" && v !== "no";
 };
 
-const lotShipping = (lot) => {
+const lotShipping = (lot, override = null) => {
+  // Live label rate (labels through EasyPost): replaces the placeholder estimate of a "calculated" listing at checkout.
+  if (override && Number.isFinite(override.cents) && override.cents >= 0) return { type: "flat", cents: Math.round(override.cents), label: "Shipping " + moneyText(Math.round(override.cents)) };
   const typed = String((lot && lot.shipping_type) || "").toLowerCase();
   const centsCol = Math.max(0, parseInt(lot && lot.shipping_cents, 10) || 0);
   const text = String((lot && lot.shipping) || "").trim();
@@ -287,10 +291,10 @@ const applyPresetToLots = async (env, presetIn, lots, sellerId) => {
 
 const loadOwnPreset = (env, userId, id) => env.DB.prepare("SELECT * FROM shipping_presets WHERE id = ? AND user_id = ?").bind(String(id || ""), userId).first();
 
-const createOrder = async (env, now, { lot, buyerId, amount, source, id, status, address, card }) => {
+const createOrder = async (env, now, { lot, buyerId, amount, source, id, status, address, card, shipOverride = null }) => {
   const orderId = id || crypto.randomUUID();
   const fee = orderFee(amount);
-  const ship = lotShipping(lot);
+  const ship = lotShipping(lot, shipOverride);
   const st = status || (address ? "pending" : "awaiting_checkout");
   const total = amount + fee + ship.cents;
   const a = address || {};
@@ -320,10 +324,10 @@ const createOrder = async (env, now, { lot, buyerId, amount, source, id, status,
  * Feature 41: an order out of a stocked listing (quantity and/or variations). The guarded decrement, the order and its
  * line are one batch (see stock.js), so it returns null instead of overselling when the stock just ran out.
  */
-const createStockOrder = async (env, now, { lot, variant = null, qty = 1, unit, amount, buyerId, source, status, address, card }) => {
+const createStockOrder = async (env, now, { lot, variant = null, qty = 1, unit, amount, buyerId, source, status, address, card, shipOverride = null }) => {
   const amt = amount != null ? amount : unit * qty;
   const fee = orderFee(amt);
-  const ship = lotShipping(lot);
+  const ship = lotShipping(lot, shipOverride);
   const st = status || (address ? "pending" : "awaiting_checkout");
   const r = await sellFromStock(env, now, {
     lot, variant, qty, unit, buyerId,
@@ -366,10 +370,10 @@ const afterBundleSale = async (env, now, lots, exceptOfferId) => {
 const cardOrderSql = (env, orderId, now) =>
   env.DB.prepare("UPDATE orders SET payment_method = 'stripe', payment_status = 'unpaid', payment_expires_at = ? WHERE id = ?").bind(now + ORDER_PAY_HOLD_SEC, orderId);
 
-const checkoutQuote = (lot, amount) => {
+const checkoutQuote = (lot, amount, shipOverride = null) => {
   const item = Number(amount);
   const fee = orderFee(item);
-  const ship = lotShipping(lot);
+  const ship = lotShipping(lot, shipOverride);
   return {
     item_price: item,
     fee,
@@ -706,7 +710,7 @@ const attachShipment = async (env, orders) => {
   if (waiting.length) { try { sellers = await sellerStatuses(env, waiting.map((o) => o.seller_id)); } catch (_e) { /* falls back to the standard hold */ } }
   return list.map((o) => {
     const st = sellers.get(o.seller_id);
-    return { ...o, shipment_events: map[o.id] || [], usps_labels_enabled: labelsOn, ...(waiting.includes(o) ? { hold_days: st && st.is_new ? NEW_SELLER_HOLD_DAYS : STANDARD_HOLD_DAYS } : {}) };
+    return { ...o, shipment_events: map[o.id] || [], usps_labels_enabled: labelsOn, ship_labels_enabled: shipLabelsEnabled(env), ...(waiting.includes(o) ? { hold_days: st && st.is_new ? NEW_SELLER_HOLD_DAYS : STANDARD_HOLD_DAYS } : {}) };
   });
 };
 
@@ -727,6 +731,7 @@ const runMaintenance = async (env, now, { hourly = true } = {}) => {
   if (hourly) await pruneEmailData(env, now).catch(() => {});
   if (hourly) { try { await computeSellerBadges(env, now); } catch (_e) { /* badges are best-effort */ } }
   try { await backfillLotImageDims(env, now); } catch (_e) { /* image dims are best-effort */ }
+  try { await buyDueLabels(env, now, { deps: { notify } }); } catch (_e) { /* labels retry next run; no-op without EASYPOST_API_KEY */ }
   try {
     await pollUspsShipments(env, now, {
       hooks: {
@@ -1130,7 +1135,7 @@ const autoAcceptOffer = async (env, now, offerId) => {
 };
 
 const payDeps = { notify, postOrderThreadEvent, declineOtherPendingOffers };
-const cancelDeps = { refundBuyer, walletInsert, notify, postOrderThreadEvent, activeClaimSql: ACTIVE_CLAIM };
+const cancelDeps = { refundBuyer, walletInsert, notify, postOrderThreadEvent, activeClaimSql: ACTIVE_CLAIM, voidLabel: voidOrderLabel };
 
 const offerRoleOf = (offer, userId) => {
   if (!userId) return null;
@@ -2025,7 +2030,8 @@ const handleRequest = async (request, env, ctx) => {
         && deliveredAt && now <= returnDeadline && !o.return_id && o.status !== "refunded";
       const handling = o.handling_days ? Number(o.handling_days) : null;
       const shipBy = shipByOf(o, now);
-      return { ...o, role, stripe_session_id: undefined, stripe_payment_intent: undefined, stripe_charge_id: undefined, stripe_transfer_id: undefined, stripe_refund_id: undefined, stripe_dispute_id: undefined, admin_flag: undefined, admin_flag_note: undefined, admin_flagged_at: undefined, payment_error: o.payment_status === 'failed' || o.status === 'awaiting_payment' ? o.payment_error : undefined,
+      const shipLabel = role === "seller" && o.label_status ? labelView(o) : null;
+      return { ...o, role, label_provider: undefined, label_status: undefined, label_shipment_id: undefined, label_tracker_id: undefined, label_service: undefined, label_cost_cents: undefined, label_pdf_url: undefined, label_qr_url: undefined, label_error: undefined, label_attempts: undefined, label_next_attempt_at: undefined, label_bought_at: undefined, label_voided_at: undefined, ship_label: shipLabel, stripe_session_id: undefined, stripe_payment_intent: undefined, stripe_charge_id: undefined, stripe_transfer_id: undefined, stripe_refund_id: undefined, stripe_dispute_id: undefined, admin_flag: undefined, admin_flag_note: undefined, admin_flagged_at: undefined, payment_error: o.payment_status === 'failed' || o.status === 'awaiting_payment' ? o.payment_error : undefined,
         needs_payment: o.status === "awaiting_payment" && role === "buyer", claim_deadline: (o.status === "delivered" || o.status === "picked_up") ? deadline : null, auto_confirm_at: (o.status === "delivered" || o.status === "picked_up") && o.payout_status === "pending" ? deadline : null, hold_days: (o.status === "delivered" || o.status === "picked_up") ? holdDays : undefined, claim_active: claimActive,
         can_claim: role === "buyer" && windowOpen && !claimActive && (o.claim_count || 0) < 3,
         needs_checkout: o.status === "awaiting_checkout" && role === "buyer",
@@ -2112,6 +2118,8 @@ const handleRequest = async (request, env, ctx) => {
     if (welcomeRes) return welcomeRes;
     const salesTaxRes = await handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors, rateAllow });
     if (salesTaxRes) return salesTaxRes;
+    const shipRes = await handleShipRoutes({ path, request, env, now, userIdFromRequest, json, deps: { notify, postOrderThreadEvent }, rateAllow });
+    if (shipRes) return shipRes;
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
     if (supportRes) return supportRes;
 
@@ -2159,7 +2167,7 @@ const handleRequest = async (request, env, ctx) => {
     }
 
     if (path === "/api/config" && request.method === "GET") {
-      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ...stripePublicConfig(env), push: { ios: apnsConfigured(env), android: fcmConfigured(env) }, ...(turnstileEnabled(env) ? { turnstile_site_key: env.TURNSTILE_SITE_KEY } : {}) });
+      return json({ show_demo: showDemo(env), usps_enabled: uspsEnabled(env), usps_labels_enabled: labelsEnabled(env), ship_labels_enabled: shipLabelsEnabled(env), ...stripePublicConfig(env), push: { ios: apnsConfigured(env), android: fcmConfigured(env) }, ...(turnstileEnabled(env) ? { turnstile_site_key: env.TURNSTILE_SITE_KEY } : {}) });
     }
     if (path === "/api/sitemap" && request.method === "GET") {
       return publicGet(600, async () => {
@@ -4804,6 +4812,12 @@ const handleRequest = async (request, env, ctx) => {
         if (!sellerMaySeeShipTo(order)) {
           return json({ error: "A label can be printed once the buyer has checked out and paid." }, 409);
         }
+        if (shipLabelsEnabled(env)) {
+          const body = await request.json().catch(() => ({}));
+          const bought = await buyLabelForOrder(env, now, order.id, { deps: { notify }, manual: true, force: !!(body && body.force) });
+          if (bought.ok) return json({ ok: true, label: bought.label });
+          return json({ error: bought.error || "Could not make a label", label_status: bought.label_status || null }, bought.status || 400);
+        }
         const provider = createLabelProvider(env);
         const result = await provider.createLabel(order);
         const status = result.disabled ? 409 : (result.error ? 400 : 200);
@@ -4867,6 +4881,8 @@ const handleRequest = async (request, env, ctx) => {
             if (order.status !== "pending") return json({ error: `Cannot ship an order that is ${order.status}` }, 409);
             if (!order.checkout_completed_at || !order.ship_line1) return json({ error: "The buyer hasn't completed checkout with a shipping address yet" }, 409);
             const body = await request.json().catch(() => ({}));
+            // A label bought through Lot-ly already has the carrier and tracking number; use them when none are typed in.
+            if (order.label_status === "purchased" && order.tracking_number && !String(body.tracking_number || "").trim()) { body.tracking_number = order.tracking_number; body.carrier = order.carrier || "USPS"; }
             const resolved = resolveTracking(body.tracking_number, body.carrier);
             result = await env.DB.prepare("UPDATE orders SET status = 'shipped', carrier = ?, tracking_number = ?, shipped_at = ?, updated_at = ?, usps_next_poll_at = CASE WHEN LOWER(COALESCE(?, '')) = 'usps' THEN ? ELSE usps_next_poll_at END WHERE id = ? AND status = 'pending'").bind(resolved.carrier, resolved.tracking_number, now, now, resolved.carrier, now, order.id).run();
             // Feature 46: shipping while the seller is away banks the away time, so shipping-speed stats ignore the trip.
@@ -5308,6 +5324,8 @@ const handleRequest = async (request, env, ctx) => {
       { const gr = await gateResponse(env, now, { actorId: userId, otherId: lot.seller_id, action: "buy", lot }); if (gr) return gr; }
       if (await isDemoSeller(env, lot.seller_id) && !(await isDemoUser(env, userId))) return json({ error: DEMO_SALE_MSG }, 409);
       { const away = await awayError(env, lot.seller_id, now); if (away) return json({ error: away, seller_away: true }, 409); }
+      // Labels through EasyPost: a "calculated" listing is charged the live label rate for this buyer's ZIP (null when off or no rate).
+      const shipOverride = await liveShipOverride(env, now, lot, address);
       if (isStocked(lot)) {
         // Feature 41: buy one or more units (of one variant) out of stock.
         if (lot.listing_type !== "fixed") return json({ error: "Lot not available" }, 400);
@@ -5316,9 +5334,9 @@ const handleRequest = async (request, env, ctx) => {
         const stripeOn = stripeEnabled(env);
         // Feature 58: checkout uses the server sale price, never a client-supplied amount.
         pick.unit = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now, pick.unit);
-        const order = await createStockOrder(env, now, { lot, variant: pick.variant, qty: pick.qty, unit: pick.unit, buyerId: userId, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn });
+        const order = await createStockOrder(env, now, { lot, variant: pick.variant, qty: pick.qty, unit: pick.unit, buyerId: userId, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn, shipOverride });
         if (!order) return json({ error: pick.qty > 1 ? "There aren't that many left. Lower the quantity and try again." : "Sorry, that just sold out.", code: "out_of_stock" }, 409);
-        const quote = { ...checkoutQuote(lot, order.amount), quantity: pick.qty, unit_price: pick.unit, variant_id: order.variant_id, variant_label: order.variant_label };
+        const quote = { ...checkoutQuote(lot, order.amount, shipOverride), quantity: pick.qty, unit_price: pick.unit, variant_id: order.variant_id, variant_label: order.variant_label };
         if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
         await afterStockSale(env, now, lot);
         if (stripeOn) {
@@ -5335,7 +5353,7 @@ const handleRequest = async (request, env, ctx) => {
       }
       // Feature 58: the paid amount is the live sale price computed here. A client amount is ignored.
       const itemPrice = checkoutUnitPrice(lot, await loadActiveSale(env, lot.seller_id, now), now);
-      const quote = checkoutQuote(lot, itemPrice);
+      const quote = checkoutQuote(lot, itemPrice, shipOverride);
       const sold = await env.DB.prepare(`UPDATE lots SET status = 'sold' WHERE id = ? AND status = 'active' AND ${NOT_RESERVED_BY_OTHERS_SQL}`).bind(lot.id, now, userId).run();
       if (!sold.meta.changes) {
         const held = await reservationBlock(env, lot, userId, now);
@@ -5343,7 +5361,7 @@ const handleRequest = async (request, env, ctx) => {
         return json({ error: "Lot not available" }, 400);
       }
       const stripeOn = stripeEnabled(env);
-      const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn });
+      const order = await createOrder(env, now, { lot, buyerId: userId, amount: itemPrice, source: "purchase", status: stripeOn ? "awaiting_payment" : "pending", address, card: stripeOn, shipOverride });
       if (body.save_address && address) await saveAddressForUser(env, userId, address, now, !!body.default_address);
       if (stripeOn) {
         // Card order: the seller is told and the thread event is posted when the payment succeeds (webhook).

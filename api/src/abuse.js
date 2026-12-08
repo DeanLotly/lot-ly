@@ -13,7 +13,7 @@ export const legacyHostAllows = (method, path) => {
   const m = String(method || "GET").toUpperCase();
   if (path.startsWith("/api/image/")) return m === "GET" || m === "HEAD" || m === "OPTIONS";
   if (path === "/api/email/unsubscribe") return true;
-  if (path === "/api/stripe/webhook") return m === "POST";
+  if (path === "/api/stripe/webhook" || path === "/api/easypost/webhook") return m === "POST";
   return false;
 };
 
@@ -28,7 +28,7 @@ export const bodyTooLarge = (request, path) => {
   if (m === "GET" || m === "HEAD" || m === "OPTIONS") return false;
   const len = request.headers.get("content-length");
   if (len === null) return false;
-  const cap = path === "/api/upload" ? UPLOAD_CAP : path === "/api/image-variants" ? VARIANTS_CAP : path === "/api/stripe/webhook" ? WEBHOOK_CAP : BODY_CAP;
+  const cap = path === "/api/upload" ? UPLOAD_CAP : path === "/api/image-variants" ? VARIANTS_CAP : path === "/api/stripe/webhook" || path === "/api/easypost/webhook" ? WEBHOOK_CAP : BODY_CAP;
   return Number(len) > cap;
 };
 

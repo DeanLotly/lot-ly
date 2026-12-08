@@ -27,7 +27,7 @@ export const WEBHOOK_BODY_CAP = 512 * 1024;
 // variant is capped at 600 KB in the API; this is the cap for the whole multipart request.
 export const VARIANTS_BODY_CAP = 6 * 1024 * 1024;
 
-const WEBHOOK = /^\/api\/(stripe|email|resend)\/webhook$/;
+const WEBHOOK = /^\/api\/(stripe|email|resend|easypost)\/webhook$/;
 const AUTH_PATHS = new Set(["/api/login", "/api/unsubscribe"]);
 
 /**
