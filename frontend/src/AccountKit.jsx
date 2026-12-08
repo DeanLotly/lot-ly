@@ -1,5 +1,7 @@
 import { DeliveryChoice, HowThisWorks, FEE_LINE } from './CheckoutExplain49.jsx'
 import { SpotlightAction } from './Spotlight62.jsx'
+import { useLiveShipRate, ShipRateNote } from './ShipQuote74.jsx'
+import { wantsLiveShipRate } from './ship-quote74.js'
 import { markEngaged } from './native.jsx'
 import { AcceptItem, sellerPayoutLine } from './Accept67.jsx'
 import { NEW_SELLER_SALES, NEW_SELLER_HOLD_DAYS, priceCapText } from '../../shared/new-seller-limits.js'
@@ -1545,6 +1547,11 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
   const [saveAddress, setSaveAddress] = useState(true)
   const [makeDefault, setMakeDefault] = useState(false)
   const [showErrors, setShowErrors] = useState(false)
+  // Live USPS rate for a listing with "calculated" shipping (only when the API has labels switched on; otherwise unchanged).
+  const cfg = usePublicConfig()
+  const liveWanted = wantsLiveShipRate({ cfg, cart, bundle, orderId, quote })
+  const live = useLiveShipRate({ enabled: liveWanted, lotId, addressId, addr, issues: addressIssues(addr) })
+  const shipNow = liveWanted && live.state === 'ok' ? live.cents : (quote ? quote.shipping : 0)
   const load = async () => {
     let res
     if (cart) {
@@ -1646,7 +1653,7 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
                 <div style={{ fontSize: 12, color: '#6b6b6b', marginBottom: 12 }}>{quote.lot && quote.lot.seller_name ? ('Sold by ' + quote.lot.seller_name) : ''}</div>
               </>
             )}
-            {cartMode ? null : <DeliveryChoice pickup={quote.shipping_type === 'pickup'} city={quote.lot && quote.lot.pickup_city} shippingLabel={quote.shipping_label} shippingCents={quote.shipping} bundle={!!(quote.items && quote.items.length)} />}
+            {cartMode ? null : <DeliveryChoice pickup={quote.shipping_type === 'pickup'} city={quote.lot && quote.lot.pickup_city} shippingLabel={quote.shipping_label} shippingCents={shipNow} bundle={!!(quote.items && quote.items.length)} />}
             {cartMode ? (cartReady ? (
               <div className="checkout-summary" style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
                 <CartTotals totals={quote.totals} />
@@ -1667,10 +1674,10 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee</span><span>{money(quote.fee)}</span></div>
               <div className="fee-line" style={{ fontSize: 12, color: '#5C4A3A', margin: '0 0 4px' }}>{FEE_LINE}</div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{quote.items ? 'Combined shipping' : 'Shipping'}{quote.shipping_type === 'pickup' ? ' (pickup)' : ''}</span><span>{quote.shipping ? money(quote.shipping) : 'Free'}</span></div>
-              {quote.shipping_label && !/^free shipping$/i.test(quote.shipping_label) ? <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 2 }}>{quote.shipping_label}</div> : null}
-              <SalesTaxLine onTax={setTaxAdd} addr={addr} amount={quote.item_price} fee={quote.fee} shipping={quote.shipping} pickup={quote.shipping_type === 'pickup'} sellerId={quote.lot && quote.lot.seller_id} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>You pay</span><span>{money(quote.total + (taxAdd || 0))}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{quote.items ? 'Combined shipping' : 'Shipping'}{quote.shipping_type === 'pickup' ? ' (pickup)' : ''}</span><span>{shipNow ? money(shipNow) : 'Free'}</span></div>
+              {liveWanted ? <ShipRateNote live={live} /> : (quote.shipping_label && !/^free shipping$/i.test(quote.shipping_label) ? <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 2 }}>{quote.shipping_label}</div> : null)}
+              <SalesTaxLine onTax={setTaxAdd} addr={addr} amount={quote.item_price} fee={quote.fee} shipping={shipNow} pickup={quote.shipping_type === 'pickup'} sellerId={quote.lot && quote.lot.seller_id} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>You pay</span><span>{money(quote.total - (quote.shipping || 0) + shipNow + (taxAdd || 0))}</span></div>
               {quote.payment_method === 'card'
                 ? <div style={{ fontSize: 11, color: '#666', marginTop: 8 }}>You'll pay by card on Stripe's secure page. Lot-ly never sees your card number. The item is held for you for about 30 minutes while you pay.</div>
                 : <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>Card payments are coming soon. For now this places your order without charging real money.</div>}

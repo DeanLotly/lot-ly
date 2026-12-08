@@ -5466,7 +5466,7 @@ const handleRequest = async (request, env, ctx) => {
         if (one && one.variant_label != null || (one && one.quantity > 1)) stockQuote = { quantity: one.quantity, unit_price: one.unit_price, variant_label: one.variant_label };
       }
       return json({
-        lot: lot && { id: lot.id, title: lot.title, image_keys: lot.image_keys, brand: lot.brand, condition: lot.condition, seller_id: lot.seller_id, seller_name: seller && seller.name, seller_is_demo: seller && seller.is_demo, shipping: lot.shipping, shipping_type: lot.shipping_type, shipping_cents: lot.shipping_cents, pickup_city: lot.pickup_city, handling_days: lot.handling_days, return_policy: lot.return_policy },
+        lot: lot && { id: lot.id, title: lot.title, image_keys: lot.image_keys, brand: lot.brand, condition: lot.condition, seller_id: lot.seller_id, seller_name: seller && seller.name, seller_is_demo: seller && seller.is_demo, shipping: lot.shipping, shipping_type: lot.shipping_type, shipping_cents: lot.shipping_cents, shipping_calc: lot.shipping_calc || null, pickup_city: lot.pickup_city, handling_days: lot.handling_days, return_policy: lot.return_policy },
         order_id: order ? order.id : null,
         status: order ? order.status : null,
         needs_checkout: !!(order && order.status === "awaiting_checkout"),
