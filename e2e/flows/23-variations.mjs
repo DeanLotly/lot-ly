@@ -144,7 +144,11 @@ test('variations: edit the grid, pick an option on an accessible radio group, bu
 
   // The pending offer is for S / Blue; the seller accepts it and one unit of that option goes.
   const acc = await call('/api/offers/respond', { method: 'POST', token: seller.token, json: { offer_id: off.data.id, action: 'accepted' } })
-  ok(acc.ok && acc.data.order_id, 'offer accepted: ' + JSON.stringify(acc.data).slice(0, 160))
+  ok(acc.ok && acc.data.reserved && !acc.data.order_id, 'accepting only reserves: ' + JSON.stringify(acc.data).slice(0, 160))
+  lot = await fresh('/api/lots/' + id, seller.token).then((d) => d.lot)
+  eq(v('S', 'Blue').quantity, 2, 'nothing leaves stock until the buyer presses Buy')
+  const bought = await call('/api/offers/buy', { method: 'POST', token: offerer.token, json: { offer_id: off.data.id } })
+  ok(bought.ok && bought.data.order_id, 'buyer presses Buy: ' + JSON.stringify(bought.data).slice(0, 160))
   lot = await fresh('/api/lots/' + id, seller.token).then((d) => d.lot)
   eq(v('S', 'Blue').quantity, 1); eq(lot.current_bid, 2000, 'an offer never changes the listing price')
 })

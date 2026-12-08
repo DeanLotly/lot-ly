@@ -58,7 +58,8 @@ export const HELP_ARTICLES = [
     body: [
       p("Many buy-now listings accept offers. Auctions do not. From the item page you can suggest a price; the seller can accept, decline, or counter. You can also counter or decline a seller’s reply."),
       p("There is a minimum offer the seller can set (or a site default). Offers apply to a single item. For several items from the same seller, you can also request a bundle offer from the bundle tray."),
-      p("If the seller accepts, you complete checkout from Account → Orders at the agreed price. Sold or removed items cannot be offered on."),
+      p("Offers work in two steps. First the seller accepts. That doesn’t charge you or create an order: the item is reserved for you for 24 hours and you get a notification and a message. Then you press Buy for the agreed price and go to checkout. Everyone else sees the item as Reserved while you decide."),
+      p("If you don’t buy within 24 hours, the offer expires and the item is open to everyone again; you and the seller both get a short note. You can also withdraw an accepted offer before buying, which releases the item at once. Sold or removed items cannot be offered on."),
       p("Some sellers set automatic limits, so a good offer can be accepted instantly, and a very low one is declined with a polite note. See Auto-accept and auto-decline offers."),
     ],
   },
@@ -287,7 +288,7 @@ export const HELP_ARTICLES = [
       h2("Quantity and variations"),
       p("A single-item listing is held whole. If you sell several units, you choose how many units to hold, and the rest stay on sale. If the listing has variations, you reserve one option (for example Size M in Blue), so every other option can still be bought. Only buy-now listings can be reserved; auctions are decided by bids."),
       h2("Ending a reservation"),
-      p("It ends by itself when the time is up, when the buyer buys, or when you or the buyer release it early. Both of you are told when it ends. You can hold up to 30 reservations at once. An accepted offer already holds the item for the buyer\u2019s checkout, so there is nothing more to reserve."),
+      p("It ends by itself when the time is up, when the buyer buys, or when you or the buyer release it early. Both of you are told when it ends. You can hold up to 30 reservations at once. An accepted offer already holds the item for the buyer for 24 hours, so there is nothing more to reserve."),
     ],
   },
   {
@@ -306,7 +307,7 @@ export const HELP_ARTICLES = [
       h2("Blocking"),
       p("You can block a member from their profile or from your message thread with them. A blocked member can\u2019t buy, bid, make offers or message you, you can\u2019t reserve an item for them, and you stop seeing each other\u2019s listings. They are not told that you blocked them. Your blocked members are listed under Account \u2192 Settings, where you can unblock them at any time."),
       h2("Unpaid orders and strikes"),
-      p("When an auction ends or an offer is accepted, the buyer has 3 days to check out. If checkout isn\u2019t finished in time the order is cancelled automatically, nothing is charged and the buyer gets an unpaid-item strike. You can also cancel an unpaid order yourself 24 hours after it was placed, which counts the same way. A strike is forgotten after 90 days, and an unpaid cancellation never counts against your own cancellation rate. After a cancellation you can relist the item, or for an auction offer it to another bidder."),
+      p("When an auction ends or a buyer presses Buy on an accepted offer, the buyer has 3 days to check out. If checkout isn\u2019t finished in time the order is cancelled automatically, nothing is charged and the buyer gets an unpaid-item strike. You can also cancel an unpaid order yourself 24 hours after it was placed, which counts the same way. A strike is forgotten after 90 days, and an unpaid cancellation never counts against your own cancellation rate. After a cancellation you can relist the item, or for an auction offer it to another bidder."),
     ],
   },
   {
