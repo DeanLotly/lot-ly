@@ -55,6 +55,7 @@ import { attachBuyerRecords } from "./buyer-record.js";
 import { shipToFor, sellerMaySeeShipTo } from "./ship-to.js";
 import { handleSupportRoutes } from "./support.js";
 import { handleSalesTaxRoutes, refreshSalesTax } from "./sales-tax.js";
+import { sweepWelcome, handleWelcomeRoutes } from "./welcome.js";
 import { handleE2eRoutes, purgeStaleQa } from "./e2e-admin.js";
 import { withQaView, qaHideSql } from "./qa-hide.js";
 import { loadHomePersonal } from "./home-personal.js";
@@ -1868,6 +1869,7 @@ export default {
         changed = true;
         await runMaintenance(env, now, { hourly: minute === 0 });
         try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
+        try { await sweepWelcome(env, now); } catch (_e) { /* welcome emails retry on the next pass */ }
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
       }
       // Sales-tax groundwork: once an hour, total sales per ship-to state and record "approaching" / "crossed". No emails.
@@ -2039,6 +2041,8 @@ const handleRequest = async (request, env, ctx) => {
       }
     }
 
+    const welcomeRes = await handleWelcomeRoutes({ path, request, url, env, userIdFromRequest, isAdmin, json, cors });
+    if (welcomeRes) return welcomeRes;
     const salesTaxRes = await handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors });
     if (salesTaxRes) return salesTaxRes;
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
