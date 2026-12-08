@@ -208,6 +208,7 @@ export function checkoutSessionParams(order, { siteUrl, buyerEmail, title, expir
   add(count > 1 ? `${title || "Bundle"} (${count} items)` : (title || "Item"), order.amount);
   add("Buyer Protection fee", order.fee);
   add(order.shipping_type === "pickup" ? "Local pickup" : "Shipping", order.shipping);
+  add("Sales tax", order.tax); // collected for the platform only when Stripe Tax is on for the buyer's state; 0 otherwise
   return {
     mode: "payment",
     client_reference_id: order.id,
@@ -248,3 +249,37 @@ export const createRefund = (env, { orderId, paymentIntent, amount, reason }, op
 /** Refund a payment that has no live order (late payment after the hold expired). */
 export const createOrphanRefund = (env, paymentIntent, opts = {}) =>
   stripeRequest(env, "POST", "/v1/refunds", { payment_intent: paymentIntent, metadata: { reason: "orphan_payment" } }, { idempotencyKey: `orphan_${paymentIntent}`, ...opts });
+
+// ---- Sales tax (Stripe Tax). Inert unless SALES_TAX_ENABLED is on AND Stripe is configured. ----
+
+/** True only when the sales-tax flag is on and Stripe has its secrets. With no keys this is always false. */
+export function salesTaxEnabled(env) {
+  if (!env) return false;
+  const flag = String(env.SALES_TAX_ENABLED || "").toLowerCase().trim();
+  if (flag !== "true" && flag !== "1" && flag !== "yes") return false;
+  return stripeConfigured(env);
+}
+
+/** Stripe Tax calculation for one order. Item, Buyer Protection fee and shipping are priced exclusive of tax. */
+export const createTaxCalculation = (env, { orderId, amount, fee, shipping, address }, opts = {}) => {
+  const line_items = [];
+  if (Number(amount) > 0) line_items.push({ amount: Number(amount), reference: "item", tax_behavior: "exclusive" });
+  if (Number(fee) > 0) line_items.push({ amount: Number(fee), reference: "buyer_protection_fee", tax_behavior: "exclusive" });
+  return stripeRequest(env, "POST", "/v1/tax/calculations", {
+    currency: "usd",
+    line_items,
+    shipping_cost: Number(shipping) > 0 ? { amount: Number(shipping), tax_behavior: "exclusive" } : undefined,
+    customer_details: {
+      address: { line1: address.line1, line2: address.line2 || undefined, city: address.city, state: address.state, postal_code: address.zip, country: address.country || "US" },
+      address_source: "shipping",
+    },
+  }, { ...opts });
+};
+
+/** Turn a paid order's calculation into a Stripe Tax transaction (what Stripe's reports and filing read). */
+export const createTaxTransaction = (env, { orderId, calculationId }, opts = {}) =>
+  stripeRequest(env, "POST", "/v1/tax/transactions/create_from_calculation", { calculation: calculationId, reference: `order_${orderId}` }, { idempotencyKey: `taxtxn_${orderId}`, ...opts });
+
+/** Reverse the whole transaction when the order is refunded. */
+export const createTaxReversal = (env, { orderId, transactionId }, opts = {}) =>
+  stripeRequest(env, "POST", "/v1/tax/transactions/create_reversal", { original_transaction: transactionId, mode: "full", reference: `refund_${orderId}` }, { idempotencyKey: `taxrev_${orderId}`, ...opts });
