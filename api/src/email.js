@@ -108,6 +108,18 @@ export const rateAllow = async (env, key, limit, windowSecs, now) => {
   }
 };
 
+// Password-reset request limits: per IP 10/hour, per email 3/hour and 10/day. Returns true when the request may
+// send. The caller answers every request with the same body, so a limit never reveals whether an account exists.
+// The email counters only move when the IP is still under its limit, so one noisy address cannot burn a victim's quota.
+export const FORGOT_LIMITS = { ip: [10, 3600], emailHour: [3, 3600], emailDay: [10, 86400] };
+export const forgotAllowed = async (env, ip, email, now) => {
+  const e = String(email || "").trim().toLowerCase();
+  if (!(await rateAllow(env, `forgot:ip:${ip}`, FORGOT_LIMITS.ip[0], FORGOT_LIMITS.ip[1], now))) return false;
+  const hour = await rateAllow(env, `forgot:email:${e}`, FORGOT_LIMITS.emailHour[0], FORGOT_LIMITS.emailHour[1], now);
+  const day = await rateAllow(env, `forgot:emailday:${e}`, FORGOT_LIMITS.emailDay[0], FORGOT_LIMITS.emailDay[1], now);
+  return hour && day;
+};
+
 // True when the key is already at/over the limit (does not increment).
 export const rateBlocked = async (env, key, limit, windowSecs, now) => {
   try {

@@ -1,4 +1,4 @@
-import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
+import { EMAIL_TYPE_LABELS, queueNotificationEmail, sendPasswordReset, sendVerification, consumeToken, rateAllow, forgotAllowed, rateBlocked, rateIncr, rateClear, emailPrefsFor, verifyUnsub, sendTestEmail, pruneEmailData, track, drain, undeliverableEmail, sendSavedSearchDigests, loadNotifyPrefs, syncEmailPrefsFromMatrix, flushEmailOutbox } from "./email.js";
 import { offerTrust } from "./offer-trust.js";
 import { importMany, importPublishError } from "./listing-import.js";
 import { checkVariant, VARIANTS_MAX_PARTS } from "./image-variants.js";
@@ -2268,8 +2268,7 @@ const handleRequest = async (request, env, ctx) => {
         if (!isQaRequest(env, request) && !(await verifyTurnstile(env, body.turnstile_token, clientIp, fetch, { appOrigin: isAppOriginRequest(request) })).ok) return json({ error: TURNSTILE_ERROR, turnstile: true }, 400);
         const email = String(body.email || "").trim().toLowerCase();
         if (!email || email.length > 254 || !email.includes("@")) return generic;
-        if (!(await rateAllow(env, `forgot:ip:${clientIp}`, 10, 3600, now))) return generic;
-        if (!(await rateAllow(env, `forgot:email:${email}`, 3, 3600, now))) return generic;
+        if (!(await forgotAllowed(env, clientIp, email, now))) return generic;
         const user = await env.DB.prepare("SELECT id, email, name, is_demo FROM users WHERE email = ?").bind(email).first();
         if (user) track(sendPasswordReset(env, now, user));
       } catch (e) {
