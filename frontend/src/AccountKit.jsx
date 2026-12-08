@@ -11,7 +11,7 @@ import NotificationPrefs from './NotificationPrefs.jsx'
 import { lotPhotoAlt } from '../../shared/notify-prefs.js'
 import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
-import { SalesTaxAdmin, SalesTaxCheckoutNote } from './SalesTax71.jsx'
+import { SalesTaxAdmin, SalesTaxCheckoutNote, SalesTaxLine } from './SalesTax71.jsx'
 import { ReviewQueue } from './ReviewQueue67.jsx'
 const ImportFromSite = lazy(() => import('./ImportFromSite66.jsx'))
 const AnalyticsAdmin = lazy(() => import('./Analytics72.jsx').then(m => ({ default: m.AnalyticsAdmin })))
@@ -1255,6 +1255,7 @@ export function OrderCard({ order, onAction, onClaim, onViewClaim, onReview, onC
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Items after discount</span><span>{money(order.amount)}</span></div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Buyer Protection fee</span><span>{money(order.fee)}</span></div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Combined shipping</span><span>{order.shipping ? money(order.shipping) : 'Free'}</span></div>
+              {(Number(order.tax) > 0 || order.tax_mode === 'collected') ? <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Sales tax</span><span>{money(order.tax)}</span></div> : null}
             </div>
           )}
         </div>
@@ -1518,6 +1519,7 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
   const modalRef = useRef(null)
   useFocusTrap(true, modalRef, { onEscape: onClose })
   const [quote, setQuote] = useState(null)
+  const [taxAdd, setTaxAdd] = useState(null) // sales tax from the checkout preview (null = not known / not live)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [addr, setAddr] = useState(emptyAddr())
@@ -1631,6 +1633,8 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
               <div className="checkout-summary" style={{ padding: '10px 12px', background: '#f3faf6', border: '1px solid #cfe9db', borderRadius: 10, fontSize: 13, marginBottom: 14 }}>
                 <CartTotals totals={quote.totals} />
                 <div className="fee-line" style={{ fontSize: 12, color: '#5C4A3A', margin: '4px 0' }}>{FEE_LINE}</div>
+                <SalesTaxLine onTax={setTaxAdd} addr={addr} amount={quote.totals.item_price} fee={quote.totals.fee} shipping={quote.totals.shipping} pickup={cartPickup} sellerId={cartGroups.length === 1 ? cartGroups[0].seller_id : null} />
+                {taxAdd ? <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>You pay</span><span>{money(quote.totals.total + taxAdd)}</span></div> : null}
                 <HowThisWorks pickup={cartPickup} />
               </div>
             ) : null) : (
@@ -1647,7 +1651,8 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
               <div className="fee-line" style={{ fontSize: 12, color: '#5C4A3A', margin: '0 0 4px' }}>{FEE_LINE}</div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{quote.items ? 'Combined shipping' : 'Shipping'}{quote.shipping_type === 'pickup' ? ' (pickup)' : ''}</span><span>{quote.shipping ? money(quote.shipping) : 'Free'}</span></div>
               {quote.shipping_label && !/^free shipping$/i.test(quote.shipping_label) ? <div style={{ fontSize: 12, color: '#5C4A3A', marginTop: 2 }}>{quote.shipping_label}</div> : null}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>You pay</span><span>{money(quote.total)}</span></div>
+              <SalesTaxLine onTax={setTaxAdd} addr={addr} amount={quote.item_price} fee={quote.fee} shipping={quote.shipping} pickup={quote.shipping_type === 'pickup'} sellerId={quote.lot && quote.lot.seller_id} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, borderTop: '1px solid #cfe9db', marginTop: 6, paddingTop: 6 }}><span>You pay</span><span>{money(quote.total + (taxAdd || 0))}</span></div>
               {quote.payment_method === 'card'
                 ? <div style={{ fontSize: 11, color: '#666', marginTop: 8 }}>You'll pay by card on Stripe's secure page. Lot-ly never sees your card number. The item is held for you for about 30 minutes while you pay.</div>
                 : <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>Card payments are coming soon. For now this places your order without charging real money.</div>}
