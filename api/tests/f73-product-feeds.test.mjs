@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { makeD1 } from "./helpers/d1-shim.mjs";
 import {
-  mapFeedItem, loadFeedItems, googleFeedXml, csvFeed, feedCondition, inferGender, inferAgeGroup, handleProductFeedRoutes,
+  mapFeedItem, loadFeedItems, FEED_SELECT, googleFeedXml, csvFeed, feedCondition, inferGender, inferAgeGroup, handleProductFeedRoutes,
 } from "../src/product-feeds.js";
 import { productJsonLd, offerAvailability } from "../../shared/seo.js";
 
@@ -111,6 +111,12 @@ function db() {
     INSERT INTO users (id, name, username, is_qa) VALUES ('qa', 'QA', 'qa', 123);
     INSERT INTO users (id, name, username, suspended_at) VALUES ('susp', 'Suspended', 'susp', 1);
   `);
+  // The feed query is the source of truth for which columns exist. Any column it reads that this hand-made table lacks is added,
+  // so a new feed field (another worker's change, say) can never turn this test red with "no such column".
+  for (const [alias, table] of [["l", "lots"], ["u", "users"]]) {
+    const have = new Set(d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    for (const m of FEED_SELECT.matchAll(new RegExp(`\\b${alias}\\.(\\w+)`, "g"))) if (!have.has(m[1])) { d.exec(`ALTER TABLE ${table} ADD COLUMN ${m[1]}`); have.add(m[1]); }
+  }
   const ins = d.prepare(`INSERT INTO lots (id, seller_id, title, description, brand, category, condition, listing_type, current_bid, status, image_keys, shipping_type)
     VALUES (?, ?, ?, 'desc', 'Brand', 'home', 'good', ?, 1500, ?, 'x.jpg', ?)`);
   ins.run("ok-1", "s1", "Real lamp", "fixed", "active", "flat");
@@ -126,7 +132,7 @@ function db() {
   ins.run("pick-1", "s1", "Pickup sofa", "fixed", "active", "pickup");
   d.exec(`UPDATE lots SET review_state = 'held', status = 'hidden' WHERE id = 'held-1';
     INSERT INTO moderation_flags VALUES ('f1', 'lot', 'flag-1', 'open');
-    INSERT INTO reservations (id, lot_id, status, scope, expires_at) VALUES ('r1', 'res-1', 'active', 'item', strftime('%s','now') + 3600);`);
+    INSERT INTO reservations (id, lot_id, status, scope, expires_at) VALUES ('r1', 'res-1', 'active', 'item', ${Math.floor(Date.now() / 1000) + 3600});`);
   return { DB: makeD1(d) };
 }
 

@@ -219,7 +219,7 @@ export const feedWhereSql = () => [
   "NOT EXISTS (SELECT 1 FROM reservations r WHERE r.lot_id = l.id AND r.status = 'active' AND r.scope = 'item' AND r.expires_at > CAST(strftime('%s','now') AS INTEGER))",
 ].join(" AND ");
 
-const FEED_SELECT = `l.id, l.seller_id, l.title, l.description, l.brand, l.category, l.condition, l.size, l.color, l.gender, l.age_group, l.listing_type,
+export const FEED_SELECT = `l.id, l.seller_id, l.title, l.description, l.brand, l.category, l.condition, l.size, l.color, l.gender, l.age_group, l.listing_type,
   l.current_bid, l.effective_price_cents, l.status, l.image_keys, l.shipping_type, l.shipping_cents, l.review_state,
   u.name AS seller_name, u.username AS seller_username, u.is_demo AS seller_is_demo, u.is_qa AS seller_is_qa`;
 
