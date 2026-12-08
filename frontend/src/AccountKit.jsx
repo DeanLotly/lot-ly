@@ -2,6 +2,7 @@ import { DeliveryChoice, HowThisWorks, FEE_LINE } from './CheckoutExplain49.jsx'
 import { SpotlightAction } from './Spotlight62.jsx'
 import { useLiveShipRate, ShipRateNote } from './ShipQuote74.jsx'
 import { wantsLiveShipRate } from './ship-quote74.js'
+import { smallPhotoCount, smallPhotoText, readImageSize } from './photo-size74.js'
 import { markEngaged } from './native.jsx'
 import { AcceptItem, sellerPayoutLine } from './Accept67.jsx'
 import { NEW_SELLER_SALES, NEW_SELLER_HOLD_DAYS, priceCapText } from '../../shared/new-seller-limits.js'
@@ -295,6 +296,8 @@ export function PhotoManager({ photos, setPhotos }) {
     else setMsg('')
     const add = files.slice(0, Math.max(room, 0)).map(f => ({ id: 'n' + Math.random().toString(36).slice(2), file: f, url: URL.createObjectURL(f) }))
     if (add.length) setPhotos([...photos, ...add])
+    // Read each new photo's size so a small one can get a gentle note. The update merges by id, so reordering meanwhile is safe.
+    add.forEach((ph) => { readImageSize(ph.url).then((sz) => { if (sz) setPhotos((cur) => cur.map((x) => (x.id === ph.id ? { ...x, width: sz.width, height: sz.height } : x))) }) })
   }
   const move = (i, d) => {
     const j = i + d
@@ -313,6 +316,7 @@ export function PhotoManager({ photos, setPhotos }) {
         <input type="file" accept="image/*" multiple disabled={photos.length >= MAX_PHOTOS} onChange={add} style={{ display: 'none' }} />
       </label>
       {msg && <div style={{ fontSize: 12, color: '#c00', marginTop: 6 }}>{msg}</div>}
+      {smallPhotoCount(photos) > 0 && <div role="status" data-testid="small-photo-note" style={{ fontSize: 12, color: '#5C4A3A', background: '#FBF6EE', border: '1px solid #E6D4BE', borderRadius: 10, padding: '8px 10px', marginTop: 8, lineHeight: 1.45 }}>{smallPhotoText(smallPhotoCount(photos))}</div>}
       {photos.length > 0 && (
         <>
           <div style={{ fontSize: 11, color: '#6b6b6b', marginTop: 8 }}>First photo is the cover. Use the arrows to reorder.</div>
