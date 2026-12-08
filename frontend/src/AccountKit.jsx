@@ -11,6 +11,7 @@ import NotificationPrefs from './NotificationPrefs.jsx'
 import { lotPhotoAlt } from '../../shared/notify-prefs.js'
 import { cancelReasonLabel, cancelledSummary } from '../../shared/cancel.js'
 import AdminOverview from './AdminOverview.jsx'
+import { SalesTaxAdmin, SalesTaxCheckoutNote } from './SalesTax71.jsx'
 import {
   API,
   IMG_ORIGIN,
@@ -764,8 +765,10 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('listings', 'Listings')}
         {tab('reviews', 'Reviews')}
         {cardOn && tab('payments', 'Payments', pay && pay.flagged ? pay.flagged.length : (stats && stats.payments_flagged) || 0)}
+        {tab('salestax', 'Sales tax')}
         {tab('tickets', 'Support')}
       </div>
+      {view === 'salestax' && <SalesTaxAdmin />}
       {view === 'payments' && cardOn && (
         <div>
           {!pay && <div style={{ color: '#6b6b6b', fontSize: 14 }}>Loading…</div>}
@@ -1625,6 +1628,7 @@ export function CheckoutModal({ lotId, orderId, bundle, variantId, quantity, car
               <HowThisWorks pickup={quote.shipping_type === 'pickup'} />
             </div>
             )}
+            <SalesTaxCheckoutNote state={addr.state} />
             {(cartMode ? (!cartReady || cartPickup) : quote.shipping_type === 'pickup') ? null : (
               <>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Shipping address</div>

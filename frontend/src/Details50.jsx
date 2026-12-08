@@ -3,6 +3,7 @@ import { OrderCard, fmtDate } from './AccountKit.jsx'
 import { AcceptItem } from './Accept67.jsx'
 import { apiJson, lotThumb, money, trackingUrl, formatShipAddr } from './lib.jsx'
 import { buildTimeline, nextStep } from '../../shared/order-timeline.js'
+import { SalesTaxReceiptRows, SalesTaxReceiptNote } from './SalesTax71.jsx'
 
 // Feature 50: first-run empty states and the buyer's Order details page.
 
@@ -106,6 +107,7 @@ export function OrderDetails({ order, loading, error, onBack, onAction, onClaim,
           {order.discount > 0 ? <div className="od-line is-good"><span>Bundle discount ({order.discount_percent}%)</span><span>−{money(order.discount)}</span></div> : null}
           <div className="od-line"><span>Buyer Protection fee</span><span>{money(order.fee)}</span></div>
           <div className="od-line"><span>{pickup ? 'Local pickup' : 'Shipping'}</span><span>{order.shipping ? money(order.shipping) : 'Free'}</span></div>
+          <SalesTaxReceiptRows order={order} />
           <div className="od-line is-total"><span>Total</span><span>{money(order.total)}</span></div>
         </section>
         <section className="od-card" aria-labelledby="od-ship">
@@ -117,6 +119,7 @@ export function OrderDetails({ order, loading, error, onBack, onAction, onClaim,
         </section>
       </div>
 
+      <SalesTaxReceiptNote order={order} />
       <section className="od-more" id="order-review" aria-label="Reviews, claims and returns">
         <OrderCard detail order={order} onAction={onAction} onClaim={onClaim} onViewClaim={onViewClaim} onReview={onReview} onCheckout={onCheckout} onReload={onReload} />
       </section>
