@@ -23,6 +23,7 @@ import { planClaimReturn, shapeClaimReturn, claimNeedsAction, CLAIM_RETURN_SELEC
 import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
 import { labelsEnabled, createLabelProvider } from "./labels.js";
 import { shipLabelsEnabled } from "./ship-provider.js";
+import { orderColumnsSql, orderReturnSql, unpackOrder } from "./order-select.js";
 import { handleShipRoutes, buyDueLabels, buyLabelForOrder, voidOrderLabel, liveShipOverride, labelView } from "./ship-labels.js";
 import {
   normalizeImageKey, postThreadMessage, postThreadEvent, postOfferThreadMessage,
@@ -1994,7 +1995,7 @@ const handleRequest = async (request, env, ctx) => {
     };
     const genericLogin = () => json({ error: "Invalid email or password" }, 401);
     const ORDER_SELECT = `
-      SELECT o.*, CASE WHEN o.item_count > 1 THEN l.title || ' + ' || (o.item_count - 1) || ' more' ELSE l.title END AS title, l.image_keys, l.brand, l.condition,
+      SELECT ${orderColumnsSql()}, CASE WHEN o.item_count > 1 THEN l.title || ' + ' || (o.item_count - 1) || ' more' ELSE l.title END AS title, l.image_keys, l.brand, l.condition,
         bu.name AS buyer_name, bu.username AS buyer_username,
         su.name AS seller_name, su.username AS seller_username,
         su.vacation_mode AS seller_vac_mode, su.vacation_until AS seller_vac_until, su.vacation_started_at AS seller_vac_since,
@@ -2002,14 +2003,7 @@ const handleRequest = async (request, env, ctx) => {
         (SELECT c.status FROM claims c WHERE c.order_id = o.id ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS claim_status,
         (SELECT COUNT(*) FROM claims c WHERE c.order_id = o.id) AS claim_count,
         l.handling_days, l.return_policy, l.pickup_city,
-        (SELECT r.id FROM returns r WHERE r.order_id = o.id) AS return_id,
-        (SELECT r.status FROM returns r WHERE r.order_id = o.id) AS return_status,
-        (SELECT r.reason FROM returns r WHERE r.order_id = o.id) AS return_reason,
-        (SELECT r.policy_days FROM returns r WHERE r.order_id = o.id) AS return_policy_days,
-        (SELECT r.carrier FROM returns r WHERE r.order_id = o.id) AS return_carrier,
-        (SELECT r.tracking_number FROM returns r WHERE r.order_id = o.id) AS return_tracking_number,
-        (SELECT r.decline_reason FROM returns r WHERE r.order_id = o.id) AS return_decline_reason,
-        (SELECT r.requested_at FROM returns r WHERE r.order_id = o.id) AS return_requested_at
+        ${orderReturnSql()}
       FROM orders o
       JOIN lots l ON l.id = o.lot_id
       LEFT JOIN users bu ON bu.id = o.buyer_id
@@ -4827,7 +4821,7 @@ const handleRequest = async (request, env, ctx) => {
       if (lm && request.method === "POST") {
         const userId = await userIdFromRequest();
         if (!userId) return json({ error: "Sign in" }, 401);
-        const order = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(lm[1]).first();
+        const order = unpackOrder(await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(lm[1]).first());
         if (!order) return json({ error: "Order not found" }, 404);
         if (order.seller_id !== userId) return json({ error: "Only the seller can print a label" }, 403);
         if (!sellerMaySeeShipTo(order)) {
@@ -4852,7 +4846,7 @@ const handleRequest = async (request, env, ctx) => {
       const where = role === "buyer" ? "o.buyer_id = ?" : role === "seller" ? "o.seller_id = ?" : "(o.buyer_id = ? OR o.seller_id = ?)";
       const binds = role === "buyer" || role === "seller" ? [userId] : [userId, userId];
       const { results } = await env.DB.prepare(`${ORDER_SELECT} WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`).bind(...binds).all();
-      const withRev = await attachShipment(env, await attachOrderItems(env, await attachReviews(env, now, results, userId)));
+      const withRev = await attachShipment(env, await attachOrderItems(env, await attachReviews(env, now, (results || []).map(unpackOrder), userId)));
       return json({ orders: withRev.map((o) => withRole(o, userId)) });
     }
     {
@@ -4861,7 +4855,7 @@ const handleRequest = async (request, env, ctx) => {
         try {
           const userId = await userIdFromRequest();
           if (!userId) return json({ error: "Sign in" }, 401);
-          const order = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(m[1]).first();
+          const order = unpackOrder(await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(m[1]).first());
           if (!order) return json({ error: "Order not found" }, 404);
           const isSeller = order.seller_id === userId;
           const isBuyer = order.buyer_id === userId;
@@ -5002,7 +4996,7 @@ const handleRequest = async (request, env, ctx) => {
               link: "/account/sales", entityType: "order", entityId: order.id, eventKey: `order_confirmed:${order.id}`,
             });
           }
-          const updated = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first();
+          const updated = unpackOrder(await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(order.id).first());
           const [one] = await attachShipment(env, await attachOrderItems(env, await attachReviews(env, now, [updated], userId)));
           return json({ order: withRole(one, userId) });
         } catch (e) {
