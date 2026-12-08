@@ -46,16 +46,15 @@ const bootHero = (lot, heroUrl) => {
   const key = String((lot && lot.image_keys) || "").split(",").map((x) => x.trim()).filter(Boolean)[0] || "";
   const natW = Number(lot && lot.image_width) || 0;
   const natH = Number(lot && lot.image_height) || 0;
-  const avif = isStoredKey(key) ? srcSetFor(IMG_ORIGIN, key, "avif", natW) : "";
   const webp = isStoredKey(key) ? srcSetFor(IMG_ORIGIN, key, "webp", natW) : "";
   const mobile = "(max-width:899px)";
-  const preload = avif
-    ? `<link rel="preload" as="image" type="image/avif" imagesrcset="${esc(avif)}" imagesizes="100vw" media="${mobile}" fetchpriority="high" />\n`
+  const preload = webp
+    ? `<link rel="preload" as="image" type="image/webp" imagesrcset="${esc(webp)}" imagesizes="100vw" media="${mobile}" fetchpriority="high" />\n`
     : (heroUrl ? `<link rel="preload" as="image" href="${esc(heroUrl)}" media="${mobile}" fetchpriority="high" />\n` : "");
   const dims = natW > 0 && natH > 0 ? ` width="${natW}" height="${natH}"` : ` width="800" height="800"`;
-  const img = `<img src="${avif || webp ? BOOT_BLANK : esc(heroUrl)}" alt=""${dims} fetchpriority="high" decoding="async" />`;
-  const markup = avif || webp
-    ? `<picture>${avif ? `<source media="${mobile}" type="image/avif" srcset="${esc(avif)}" sizes="100vw" />` : ""}${webp ? `<source media="${mobile}" type="image/webp" srcset="${esc(webp)}" sizes="100vw" />` : ""}<source media="${mobile}" srcset="${esc(heroUrl)}" />${img}</picture>`
+  const img = `<img src="${webp ? BOOT_BLANK : esc(heroUrl)}" alt=""${dims} fetchpriority="high" decoding="async" />`;
+  const markup = webp
+    ? `<picture>${webp ? `<source media="${mobile}" type="image/webp" srcset="${esc(webp)}" sizes="100vw" />` : ""}<source media="${mobile}" srcset="${esc(heroUrl)}" />${img}</picture>`
     : img;
   return { preload, markup };
 };

@@ -301,7 +301,6 @@ export function LotPicture({ keys, index = 0, lot, alt, sizes, widths, priority,
   const natH = Number(lot && lot.image_height) || 0
   const w = natW > 0 ? natW : 800
   const h = natH > 0 ? natH : 800
-  const avif = isStoredKey(key) ? srcSetFor(VARIANT_ORIGIN, key, 'avif', natW, widths) : ''
   const webp = isStoredKey(key) ? srcSetFor(VARIANT_ORIGIN, key, 'webp', natW, widths) : ''
   const style = { width: '100%', height: '100%', objectFit: 'cover', display: 'block', maxWidth: '100%', ...(imgStyle || {}) }
   const img = (
@@ -319,10 +318,9 @@ export function LotPicture({ keys, index = 0, lot, alt, sizes, widths, priority,
       style={style}
     />
   )
-  if (!avif && !webp) return img
+  if (!webp) return img
   return (
     <picture className={className} style={{ display: 'block', width: '100%', height: '100%' }}>
-      {avif ? <source type="image/avif" srcSet={avif} sizes={sizes} /> : null}
       {webp ? <source type="image/webp" srcSet={webp} sizes={sizes} /> : null}
       {img}
     </picture>
