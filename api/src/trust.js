@@ -1,5 +1,6 @@
 // Trust and safety helpers for Feature 32.
-// Detection rules live only in this module and must never be sent to ordinary clients.
+// Detection rules live only in the API and must never be sent to ordinary clients.
+import { scanListingText } from "./listing-guard.js";
 
 export const NEW_ACCOUNT_DAYS = 7;
 export const NEW_ACCOUNT_LISTING_CAP = 10;
@@ -166,64 +167,17 @@ export const publicMessageSafety = (scan) => ({
   safety_notice: !!(scan && scan.flagged),
 });
 
-// --- Prohibited listings: short, human-readable list kept in the repo. ---
-// `level`: "hard" blocks publish; "soft" publishes and queues for review.
-// Patterns are applied to a leet-folded, punctuation-stripped haystack.
-export const PROHIBITED_RULES = [
-  { category: "weapons", level: "hard", label: "weapons", any: ["firearm", "handgun", "pistol", "rifle", "shotgun", "ammunition", "ammo", "explosive", "grenade", "switchblade", "brassknuckle", "brassknuckles"] },
-  { category: "weapons", level: "hard", label: "weapons", any: ["gun"], near: ["sale", "sell", "ammo", "pistol", "rifle", "shotgun", "loaded", "9mm", "firearm"] },
-  { category: "drugs", level: "hard", label: "illegal drugs", any: ["cocaine", "heroin", "fentanyl", "methamphetamine", "meth ", " mdma", "ecstasy", "ketamine", "crackcocaine"] },
-  { category: "drugs", level: "soft", label: "controlled substances", any: ["cannabis", "marijuana", "weed", "thc", "cbd oil", "cbdoil", "prescription pills", "oxycodone", "adderall"] },
-  { category: "counterfeit", level: "hard", label: "counterfeit or replica items", any: ["counterfeit", "counterfit", "replica", "replika", "knockoff", "knock off", "not authentic", "fake authentic", "1:1", "1 1 replica"] },
-  { category: "counterfeit", level: "soft", label: "possible replicas", any: ["inspired by", "lookalike", "look alike", "dupe of", "super fake", "aaa quality"] },
-  { category: "animals", level: "hard", label: "live animals", any: ["live animal", "live puppy", "live dog", "live cat", "live kitten", "live bird", "for adoption puppy", "selling puppies", "selling kittens"] },
-  { category: "recalled", level: "hard", label: "recalled items", any: ["recalled item", "product recall", "fda recall", "cpsc recall", "subject to recall"] },
-  { category: "documents", level: "hard", label: "government IDs or personal documents", any: ["fake passport", "stolen passport", "fake id", "fake drivers license", "social security card", "ssn card"] },
-  { category: "stolen", level: "hard", label: "stolen property", any: ["stolen goods", "stolen property", "hot merch", "fell off a truck"] },
-  { category: "tobacco", level: "soft", label: "tobacco or vape products", any: ["cigarettes", "vape juice", "vape kit", "disposable vape", "chewing tobacco"] },
-  { category: "weapons", level: "soft", label: "weapon-like items", any: ["machete", "sword", "airsoft gun", "paintball gun", "crossbow", "taser", "stun gun"] },
-];
-
-const listingHaystack = (lot) => {
-  const parts = [lot && lot.title, lot && lot.description, lot && lot.brand, lot && lot.category, lot && lot.material];
-  return foldLeet(parts.filter(Boolean).join(" \n ")).toLowerCase();
-};
-
-const includesPhrase = (hay, phrase) => {
-  const p = foldLeet(phrase).toLowerCase();
-  if (!p) return false;
-  if (hay.includes(p)) return true;
-  // Catch spaced-out evasions like "re plica", but only for phrases with letters and enough length:
-  // squashing "1:1" down to "11" matched any listing containing 11 (iPhone 11, size 11, 2011...).
-  const squashed = p.replace(/[^a-z0-9]+/g, "");
-  if (squashed.length >= 5 && /[a-z]/.test(squashed) && hay.replace(/[^a-z0-9]+/g, "").includes(squashed)) return true;
-  return false;
-};
-
+// --- Prohibited listings. The matchers live in listing-guard.js (whole-word rules, kept in the repo). ---
+// A "hard" hit blocks publish. A "soft" hit and any counterfeit-risk reason publish and wait in the review queue.
 export const scanListing = (lot) => {
-  const hay = listingHaystack(lot || {});
-  if (!hay.trim()) return { hard: null, soft: null, score: 0, signals: [] };
-  let hard = null, soft = null;
-  const signals = [];
-  for (const rule of PROHIBITED_RULES) {
-    const hit = (rule.any || []).some((p) => includesPhrase(hay, p));
-    if (!hit) continue;
-    if (rule.near && rule.near.length) {
-      const ok = rule.near.some((n) => includesPhrase(hay, n));
-      if (!ok) continue;
-    }
-    const rec = { category: rule.category, label: rule.label, level: rule.level };
-    signals.push(rule.category + ":" + rule.level);
-    if (rule.level === "hard" && !hard) hard = rec;
-    if (rule.level === "soft" && !soft) soft = rec;
-  }
-  const score = (hard ? 5 : 0) + (soft ? 2 : 0);
-  return { hard, soft, score, signals };
+  const r = scanListingText(lot || {});
+  return { hard: r.hard, soft: r.soft, risks: r.risks, brands: r.brands, score: r.score, signals: r.signals };
 };
 
 export const prohibitedBlockMessage = (hit) => {
   const label = (hit && hit.label) || "a prohibited item";
-  return `This listing can't be published because it appears to include ${label}. See our Prohibited items help article for what you can and can't sell.`;
+  const found = hit && hit.match && hit.rule !== "pattern" ? ` (we found "${String(hit.match).slice(0, 40)}")` : "";
+  return `This listing can't be published because it appears to include ${label}${found}. If that's a mistake, change the wording and try again. See our Prohibited items help article for what you can and can't sell.`;
 };
 
 export const isNewAccountLimited = (user, completedSales, now) => {
@@ -515,6 +469,7 @@ export const SIGNAL_LABEL = {
   link: "External link",
   prohibited_hard: "Prohibited item",
   prohibited_soft: "Possible prohibited item",
+  counterfeit_risk: "Counterfeit risk",
   repeat_offender: "Repeated message flags",
   new_account: "New-account anomaly",
   report: "Member report",
@@ -539,6 +494,7 @@ export const recordMessageSafety = async (env, now, { id, userId, text }) => {
   return { safety_notice: true };
 };
 
+/** Soft hit on a listing that is still a draft (used by listing import). Live listings go through reviewNewListing in listing-review.js. */
 export const queueListingIfSoft = async (env, now, lot, scan, sellerId) => {
   if (!scan || !scan.soft || !lot || !lot.id) return null;
   return insertFlag(env, now, {

@@ -92,7 +92,7 @@ test('hard prohibited listings are blocked, soft ones are only marked', () => {
   const gun = scanListing({ title: 'Used 9mm pistol for sale', description: 'Firearm in good condition' })
   assert.ok(gun.hard)
   assert.equal(gun.hard.category, 'weapons')
-  assert.match(prohibitedBlockMessage(gun.hard), /weapons/)
+  assert.match(prohibitedBlockMessage(gun.hard), /firearms/)
   assert.ok(PROHIBITED_HELP.includes('prohibited-items'))
 
   const ammo = scanListing({ title: 'Ammunition, unopened', description: 'Ammo for range use' })
@@ -121,13 +121,14 @@ test('hard prohibited listings are blocked, soft ones are only marked', () => {
 })
 
 test('soft prohibited listings publish but are queued', () => {
+  // "Inspired by <designer>" is replica wording now (listing-guard.test.mjs covers it); a plain "inspired by" is fine.
   const inspired = scanListing({ title: 'Inspired by Birkin tote', description: 'A lookalike everyday bag' })
-  assert.equal(inspired.hard, null)
-  assert.ok(inspired.soft && inspired.soft.category === 'counterfeit')
+  assert.ok(inspired.hard && inspired.hard.category === 'counterfeit')
+  const plainInspired = scanListing({ title: 'Ocean inspired necklace', description: 'Handmade' })
+  assert.equal(plainInspired.hard, null)
 
   const vape = scanListing({ title: 'Disposable vape kit, unused', description: 'Mint' })
-  assert.equal(vape.hard, null)
-  assert.ok(vape.soft)
+  assert.ok(vape.hard && vape.hard.category === 'tobacco')
 
   const sword = scanListing({ title: 'Decorative katana sword', description: 'Wall display only' })
   assert.equal(sword.hard, null)

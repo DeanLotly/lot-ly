@@ -34,10 +34,11 @@ import { RESERVE_HOURS, RESERVED_MSG, NOT_RESERVED_BY_OTHERS_SQL, reservationBlo
 import { parseGoLive, MAX_SCHEDULED_PER_SELLER, formatInZone } from "../../shared/schedule.js";
 import { SUB_RATINGS, parseSubRatings, subRatingSummary } from "../../shared/ratings.js";
 import { shopStats, notifyFollowersOfNewListings, sanitizeShopFields, memberSinceLabel } from "./shop-profile.js";
+import { reviewNewListing, logGuardBlock, afterListingReport, reviewRoutes } from "./listing-review.js";
 import {
   scanMessage, scanListing, publicizeMessageRow, prohibitedBlockMessage, PROHIBITED_HELP,
   loadAccountLimits, limitsPublic, assertAccountCap, isNewConversation,
-  insertFlag, writeAudit, recordMessageSafety, queueListingIfSoft, listingFieldsOf,
+  insertFlag, writeAudit, recordMessageSafety, listingFieldsOf,
   maybeQueueNewAccountAnomaly, loadTrustSignals, listModerationFlags, enrichFlag, SIGNAL_LABEL,
 } from "./trust.js";
 import {
@@ -2946,7 +2947,7 @@ const handleRequest = async (request, env, ctx) => {
           material: body.material != null ? body.material : lot.material,
         };
         const editScan = scanListing(mergedListing);
-        if (editScan.hard) return json({ error: prohibitedBlockMessage(editScan.hard), help: PROHIBITED_HELP }, 400);
+        if (editScan.hard) { await logGuardBlock(env, now, userId, editScan.hard); return json({ error: prohibitedBlockMessage(editScan.hard), help: PROHIBITED_HELP, code: "prohibited_item" }, 400); }
         if (publishing || scheduling) {
           const cap = await assertAccountCap(env, userId, now, "listing", { extraActive: lot.status === "scheduled" ? 0 : 1 });
           if (cap.error) return json({ error: cap.error, limits: limitsPublic(cap.limits) }, cap.status);
@@ -2978,7 +2979,7 @@ const handleRequest = async (request, env, ctx) => {
           if (live) await alertsForNewListing(env, now, live);
         }
         if (parsedPrice != null) forgetInsights(lot.seller_id);
-        if (fresh) await queueListingIfSoft(env, now, fresh, editScan, userId);
+        if (fresh) await reviewNewListing(env, now, fresh, editScan, userId);
         return json({ lot: fresh, price_dropped: priceDropped });
       } catch (e) {
         return json({ error: e.message }, 400);
@@ -3145,7 +3146,7 @@ const handleRequest = async (request, env, ctx) => {
         const lotRules = resolveLotRules(body, { listingType: listingType === "fixed" ? "fixed" : "auction", price: Math.round(Number(body.starting_bid)) || 100, reserve });
         if (lotRules.error) return json({ error: lotRules.error }, 400);
         const listingScan = scanListing({ title, description: body.description, brand: body.brand, category, material });
-        if (listingScan.hard) return json({ error: prohibitedBlockMessage(listingScan.hard), help: PROHIBITED_HELP }, 400);
+        if (listingScan.hard) { await logGuardBlock(env, now, sellerId, listingScan.hard); return json({ error: prohibitedBlockMessage(listingScan.hard), help: PROHIBITED_HELP, code: "prohibited_item" }, 400); }
         // Feature 41: quantity and variations (buy now only).
         const stockIn = resolveStockInput(body, { listingType: listingType === "fixed" ? "fixed" : "auction", basePrice: Math.round(Number(body.starting_bid)) || 100, imageKeys: imgs.keys });
         if (stockIn.error) return json({ error: stockIn.error }, 400);
@@ -3176,7 +3177,7 @@ const handleRequest = async (request, env, ctx) => {
         }
         const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
         try { await syncLotEffectivePrice(env, createdLot || id, now); } catch (_e) { /* price column arrives with migration 0056 */ }
-        if (createdLot) await queueListingIfSoft(env, now, createdLot, listingScan, sellerId);
+        if (createdLot) await reviewNewListing(env, now, createdLot, listingScan, sellerId);
         if (createdLot && !asDraft && !asScheduled) {
           if (stockIn.touched && stockIn.stock.dims) createdLot.variant_sizes = stockIn.stock.rows.filter((r) => r.size && r.quantity > 0).map((r) => r.size);
           await notifySavedSearchMatches(env, now, createdLot);
@@ -3343,12 +3344,13 @@ const handleRequest = async (request, env, ctx) => {
           const imgs = normalizeImageKeys(lot.image_keys);
           if (!imgs.count) return json({ error: "Add at least one photo before publishing" }, 400);
           const pubScan = scanListing(listingFieldsOf(lot));
-          if (pubScan.hard) return json({ error: prohibitedBlockMessage(pubScan.hard), help: PROHIBITED_HELP }, 400);
+          if (pubScan.hard) { await logGuardBlock(env, now, userId, pubScan.hard); return json({ error: prohibitedBlockMessage(pubScan.hard), help: PROHIBITED_HELP, code: "prohibited_item" }, 400); }
           if (lot.status === "scheduled") {
             // Publish now: the scheduled listing already counted against the account cap.
             const went = await goLiveLot(env, now, lot, { manual: true });
             if (!went) return json({ error: "Listing could not be published" }, 409);
             const live = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
+            if (live) await reviewNewListing(env, now, live, pubScan, userId);
             return json({ lot: live, status: "created" });
           }
           {
@@ -3365,7 +3367,7 @@ const handleRequest = async (request, env, ctx) => {
           await env.DB.prepare("UPDATE lots SET status = 'active', ends_at = ? WHERE id = ? AND seller_id = ? AND status = 'draft'").bind(endsAt, lot.id, userId).run();
           const createdLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(lot.id).first();
           if (createdLot) {
-            await queueListingIfSoft(env, now, createdLot, pubScan, userId);
+            await reviewNewListing(env, now, createdLot, pubScan, userId);
             await notifySavedSearchMatches(env, now, createdLot);
           }
           return json({ lot: createdLot, status: "created" });
@@ -3719,7 +3721,7 @@ const handleRequest = async (request, env, ctx) => {
           const opts = parseRelistOptions(body, lot, now);
           if (opts.error) return json({ error: opts.error }, 400);
           const relistScan = scanListing(listingFieldsOf(lot));
-          if (relistScan.hard) return json({ error: prohibitedBlockMessage(relistScan.hard), help: PROHIBITED_HELP }, 400);
+          if (relistScan.hard) { await logGuardBlock(env, now, userId, relistScan.hard); return json({ error: prohibitedBlockMessage(relistScan.hard), help: PROHIBITED_HELP, code: "prohibited_item" }, 400); }
           {
             // Feature 67: new sellers can't relist over the price cap either.
             const capErr = await newSellerPriceError(env, userId, [opts.starting, opts.reserve, lot.buy_now_cents]);
@@ -3739,7 +3741,7 @@ const handleRequest = async (request, env, ctx) => {
           }
           const relistedLot = await env.DB.prepare("SELECT * FROM lots WHERE id = ?").bind(id).first();
           if (relistedLot) {
-            await queueListingIfSoft(env, now, relistedLot, relistScan, userId);
+            await reviewNewListing(env, now, relistedLot, relistScan, userId);
             await notifySavedSearchMatches(env, now, relistedLot);
           }
           return json({ id, status: "relisted", relisted_from: lot.id });
@@ -5962,7 +5964,12 @@ const handleRequest = async (request, env, ctx) => {
           reportId: id,
         });
       } catch (_e) { /* queue is best-effort so a report still records */ }
+      if (subjectType === "listing") await afterListingReport(env, now, subjectId);
       return json({ report: { id, subject_type: subjectType, subject_id: subjectId, reason, note, status: "open" } }, 201);
+    }
+    {
+      const reviewRes = await reviewRoutes({ env, request, url, path, now, userId: userIdFromRequest, isAdmin, json });
+      if (reviewRes) return reviewRes;
     }
     if (path === "/api/admin/moderation" && request.method === "GET") {
       const userId = await userIdFromRequest();
