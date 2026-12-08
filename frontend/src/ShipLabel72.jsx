@@ -2,6 +2,7 @@
 // (order.ship_labels_enabled). Plain wording, Hearth colors, big tap targets.
 import { useState } from 'react'
 import { apiJson } from './lib.jsx'
+import { PickupBox } from './ShipPickup74.jsx'
 
 const brown = '#5C4A3A'
 const card = { background: '#FBF6EE', border: '1px solid #E6D4BE', borderRadius: 12, padding: 12, marginBottom: 10 }
@@ -34,6 +35,7 @@ export function ShipLabelPanel({ order, onReload }) {
           {l.pdf_url ? <a className="ship-label-pdf" href={l.pdf_url} target="_blank" rel="noopener noreferrer" style={{ ...btn, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>Open label (PDF)</a> : null}
           {l.qr_url ? <a className="ship-label-qr" href={l.qr_url} target="_blank" rel="noopener noreferrer" style={{ ...ghost, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>No printer? Show QR code</a> : null}
         </div>
+        <PickupBox order={order} onReload={onReload} />
         {l.qr_url ? (
           <details style={{ marginTop: 10, fontSize: 13, color: brown }}>
             <summary style={{ cursor: 'pointer', minHeight: 32 }}>How the QR code works</summary>
