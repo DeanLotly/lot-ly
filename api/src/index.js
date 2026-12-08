@@ -2048,7 +2048,7 @@ const handleRequest = async (request, env, ctx) => {
 
     const welcomeRes = await handleWelcomeRoutes({ path, request, url, env, userIdFromRequest, isAdmin, json, cors });
     if (welcomeRes) return welcomeRes;
-    const salesTaxRes = await handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors });
+    const salesTaxRes = await handleSalesTaxRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, json, cors, rateAllow });
     if (salesTaxRes) return salesTaxRes;
     const supportRes = await handleSupportRoutes({ path, request, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, notify });
     if (supportRes) return supportRes;

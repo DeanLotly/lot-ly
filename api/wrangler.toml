@@ -52,6 +52,7 @@ USPS_API_BASE = "https://apis.usps.com"
 STRIPE_ENABLED = "false"
 STRIPE_API_BASE = "https://api.stripe.com"
 
-# Sales-tax groundwork (marketplace facilitator). Tracking and alerts always run. COLLECTING sales tax at checkout stays off until this is
-# "true" AND the Stripe secrets exist AND an admin switches a state to collecting (Admin -> Sales tax). Uses Stripe Tax; no extra secret.
-SALES_TAX_ENABLED = "false"
+# Sales tax on every order (marketplace facilitator). Tracking and alerts always run and are for information only.
+# Collecting sales tax at checkout needs this "true" AND the Stripe secrets AND card payments (STRIPE_ENABLED) on. With no Stripe keys it stays
+# inert, so the pre-Stripe checkout is unchanged. Set to "false" to switch sales tax off everywhere (kill switch).
+SALES_TAX_ENABLED = "true"

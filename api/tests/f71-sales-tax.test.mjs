@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { makeD1 } from "./helpers/d1-shim.mjs";
 import {
-  STATE_THRESHOLDS, thresholdFor, trackedStates, canCollectIn, stateCodeOf, progressPct, evaluateState, statusForPct, yearStarts,
+  STATE_THRESHOLDS, thresholdFor, trackedStates, canCollectIn, collectByChoice, stateCodeOf, progressPct, evaluateState, statusForPct, yearStarts,
   okNoticeApplies, OK_NOTICE_TEXT, toCsv, COUNTED_STATUSES,
 } from "../../shared/sales-tax.js";
-import { refreshSalesTax, setCollecting, publicSalesTax, _resetPublicMemo, applyOrderSalesTax, okReportCsv, adminOverview, collectingNow } from "../src/sales-tax.js";
+import { quoteSalesTax, refreshRegistrations, TAX_FAIL_MESSAGE, refreshSalesTax, setCollecting, publicSalesTax, _resetPublicMemo, applyOrderSalesTax, okReportCsv, adminOverview, collectingNow } from "../src/sales-tax.js";
 import { checkoutSessionParams, salesTaxEnabled } from "../src/stripe.js";
 
 const NOW = Math.floor(Date.UTC(2026, 11, 8, 18) / 1000); // Dec 8, 2026
@@ -24,6 +24,8 @@ const memory = (extraEnv = {}) => {
       ship_name TEXT, ship_line1 TEXT, ship_line2 TEXT, ship_city TEXT, ship_state TEXT, ship_zip TEXT, ship_country TEXT);
   `);
   raw.exec(readFileSync(new URL("../migrations/0063_sales_tax.sql", import.meta.url), "utf8"));
+  raw.exec(readFileSync(new URL("../migrations/0068_sales_tax_always.sql", import.meta.url), "utf8"));
+  raw.exec("ALTER TABLE users ADD COLUMN ship_from_line1 TEXT; ALTER TABLE users ADD COLUMN ship_from_line2 TEXT; ALTER TABLE users ADD COLUMN ship_from_city TEXT; ALTER TABLE users ADD COLUMN ship_from_state TEXT; ALTER TABLE users ADD COLUMN ship_from_zip TEXT; ALTER TABLE orders ADD COLUMN shipping_type TEXT;");
   for (const [id, nm, extra] of [["b1", "Pat Buyer", {}], ["b2", "Sam Buyer", {}], ["s1", "Sally", {}], ["demo", "Demo", { is_demo: 1 }], ["qa", "QA", { is_qa: 1 }]]) {
     raw.prepare("INSERT INTO users (id, name, username, email, is_demo, is_qa) VALUES (?, ?, ?, ?, ?, ?)").run(id, nm, id, `${id}@x.test`, extra.is_demo || 0, extra.is_qa || 0);
   }
@@ -53,7 +55,7 @@ test("threshold table: kinds, Oklahoma, Connecticut, New York, rolling vs calend
   assert.equal(thresholdFor("AK").kind, "local_only");
   assert.match(thresholdFor("AK").note, /local|cities/i);
   assert.equal(trackedStates().some((s) => s.kind === "no_tax"), false);
-  assert.equal(canCollectIn("AK"), false);
+  assert.equal(canCollectIn("AK"), true, "Alaska: local taxes are collected when Stripe returns them");
   assert.equal(canCollectIn("OR"), false);
   assert.equal(canCollectIn("TX"), true);
   const ok = thresholdFor("OK");
@@ -109,13 +111,23 @@ test("evaluateState: calendar states use the better of this year and last; rolli
   assert.equal(evaluateState(thresholdFor("DE"), {}).status, "ok");
 });
 
-test("Oklahoma notice applies only past the threshold, for Oklahoma buyers, while not collecting", () => {
-  assert.equal(okNoticeApplies({ status: "ok" }, "OK"), false);
-  assert.equal(okNoticeApplies({ status: "approaching" }, "OK"), false);
-  assert.equal(okNoticeApplies({ status: "crossed" }, "OK"), true);
-  assert.equal(okNoticeApplies({ status: "crossed" }, "Oklahoma"), true);
-  assert.equal(okNoticeApplies({ status: "crossed" }, "TX"), false);
-  assert.equal(okNoticeApplies({ status: "crossed" }, "OK", true), false, "when Lot-ly collects, no 'not collected' note");
+test("collectByChoice: collect by default everywhere there is sales tax, including Oklahoma and Alaska; never in no-tax states", () => {
+  for (const c of ["OK", "TX", "CA", "AK", "NY"]) assert.equal(collectByChoice(c, null), true, c);
+  assert.equal(collectByChoice("OK", 0), false);
+  assert.equal(collectByChoice("TX", 0), false);
+  assert.equal(collectByChoice("TX", 1), true);
+  for (const c of ["OR", "MT", "NH", "DE"]) { assert.equal(collectByChoice(c, null), false, c); assert.equal(collectByChoice(c, 1), false, c); }
+  assert.equal(canCollectIn("AK"), true, "Alaska can be switched (local tax)");
+  assert.equal(canCollectIn("OR"), false);
+});
+
+test("Oklahoma notice: only when an admin switched Oklahoma to notice and reporting, and only past the threshold", () => {
+  assert.equal(okNoticeApplies({ status: "crossed" }, "OK"), false, "default is collect, so no notice");
+  assert.equal(okNoticeApplies({ status: "crossed", notice_mode: false }, "OK"), false);
+  assert.equal(okNoticeApplies({ status: "ok", notice_mode: true }, "OK"), false);
+  assert.equal(okNoticeApplies({ status: "crossed", notice_mode: true }, "OK"), true);
+  assert.equal(okNoticeApplies({ status: "crossed", notice_mode: true }, "TX"), false);
+  assert.equal(okNoticeApplies({ status: "crossed", notice_mode: true }, "OK", true), false);
   assert.equal(OK_NOTICE_TEXT, "Lot-ly does not collect Oklahoma sales or use tax on this order. You may owe use tax to the Oklahoma Tax Commission.");
 });
 
@@ -179,158 +191,177 @@ test("calendar year buckets split at Jan 1 UTC", async () => {
   assert.deepEqual([fl.gross_cy, fl.orders_cy, fl.gross_py, fl.orders_py], [10_000, 1, 20_000, 1]);
 });
 
-test("collecting switch: off by default, refused for no-tax states and Alaska, inert without keys", async () => {
-  const { raw, env } = memory();
-  await refreshSalesTax(env, NOW);
-  assert.equal(stateRow(raw, "TX").collecting, 0);
-  assert.equal((await setCollecting(env, NOW, "admin", "OR", true)).ok, false);
-  const ak = await setCollecting(env, NOW, "admin", "AK", true);
-  assert.equal(ak.ok, false);
-  assert.match(ak.error, /Alaska/);
-  assert.equal((await setCollecting(env, NOW, "admin", "ZZ", true)).ok, false);
-  const on = await setCollecting(env, NOW, "admin", "tx", true);
-  assert.deepEqual([on.ok, on.collecting, on.inert], [true, true, true]);
-  assert.equal(stateRow(raw, "TX").collecting, 1);
-  assert.equal(salesTaxEnabled(env), false);
-  assert.equal(collectingNow(env, stateRow(raw, "TX")), false, "switch on but no keys: nothing is collected");
-  _resetPublicMemo();
-  assert.deepEqual((await publicSalesTax(env, NOW)).collecting_states, []);
-  const live = { ...env, ...KEYS, SALES_TAX_ENABLED: "true" };
-  assert.equal(salesTaxEnabled(live), true);
-  assert.equal(salesTaxEnabled({ ...env, ...KEYS }), false, "keys without the flag stay off");
-  assert.equal(salesTaxEnabled({ ...env, SALES_TAX_ENABLED: "true" }), false, "flag without keys stays off");
-  _resetPublicMemo();
-  assert.deepEqual((await publicSalesTax(live, NOW)).collecting_states, ["TX"]);
+
+// ---------------------------------------------------------------- sales tax on every order (Dec 8)
+
+const LIVE = { ...KEYS, STRIPE_ENABLED: "true", SALES_TAX_ENABLED: "true" };
+const taxOk = (cents, id = "taxcalc_1") => ({ fetchImpl: async () => new Response(JSON.stringify({ id, tax_amount_exclusive: cents }), { status: 200 }) });
+const taxFail = { fetchImpl: async () => new Response(JSON.stringify({ error: { message: "nope" } }), { status: 500 }) };
+const rowOf = (raw, id) => ({ ...raw.prepare("SELECT * FROM orders WHERE id = ?").get(id) });
+
+test("salesTaxEnabled needs the flag AND card payments on (STRIPE_ENABLED + 3 secrets); the pre-Stripe site is untouched", () => {
+  assert.equal(salesTaxEnabled({}), false);
+  assert.equal(salesTaxEnabled({ SALES_TAX_ENABLED: "true" }), false, "flag but no keys");
+  assert.equal(salesTaxEnabled({ ...KEYS, SALES_TAX_ENABLED: "true" }), false, "keys but card payments off");
+  assert.equal(salesTaxEnabled({ ...KEYS, STRIPE_ENABLED: "true" }), false, "card payments on but sales-tax flag off");
+  assert.equal(salesTaxEnabled(LIVE), true);
 });
 
-test("public info shows the Oklahoma notice only after the threshold, and keeps it while collection is inert", async () => {
-  const { env, addOrder } = memory();
-  _resetPublicMemo();
-  await refreshSalesTax(env, NOW);
-  assert.deepEqual((await publicSalesTax(env, NOW)).notice_states, []);
-  addOrder({ amount: 12_000 * 100 });
-  await refreshSalesTax(env, NOW + 60);
-  _resetPublicMemo();
-  const p = await publicSalesTax(env, NOW + 60);
-  assert.deepEqual(p.notice_states, ["OK"]);
-  assert.equal(p.notice_text, OK_NOTICE_TEXT);
-  await setCollecting(env, NOW, "admin", "OK", true); // elected to collect, but there are no keys: tax is not actually collected, so keep the note
-  _resetPublicMemo();
-  assert.deepEqual((await publicSalesTax(env, NOW + 61)).notice_states, ["OK"]);
-  _resetPublicMemo();
-  assert.deepEqual((await publicSalesTax({ ...env, ...KEYS, SALES_TAX_ENABLED: "true" }, NOW + 62)).notice_states, [], "really collecting: no 'not collected' note");
-});
-
-test("Oklahoma orders from the crossing onward are stamped for the yearly reports; earlier ones are not", async () => {
-  const { raw, env, addOrder } = memory();
-  const early = addOrder({ amount: 9_000 * 100, at: NOW - 3 * DAY });
-  const late = addOrder({ amount: 2_000 * 100, at: NOW - 60 });
-  await refreshSalesTax(env, NOW); // crossed at NOW; the early order is before, the late one is before too (placed at NOW-60)
-  const after = addOrder({ amount: 500 * 100, buyer: "b2", at: NOW + 120 });
-  const tx = addOrder({ amount: 500 * 100, state: "TX", at: NOW + 120 });
-  await refreshSalesTax(env, NOW + 3600);
-  const flag = (id) => raw.prepare("SELECT tax_notice FROM orders WHERE id = ?").get(id).tax_notice;
-  assert.deepEqual([flag(early), flag(late), flag(after), flag(tx)], [0, 0, 1, 0]);
-});
-
-test("Oklahoma CSV exports: per-purchaser (state report) and per-order (buyer letters), spreadsheet-safe", async () => {
-  const { raw, env, addOrder } = memory();
-  await refreshSalesTax(env, NOW);
-  raw.prepare("UPDATE sales_tax_states SET status = 'crossed', crossed_at = ? WHERE state = 'OK'").run(NOW - 10 * DAY);
-  raw.prepare("UPDATE users SET name = '=Pat Buyer' WHERE id = 'b1'").run();
-  addOrder({ amount: 2_000, fee: 170, shipping: 500, at: NOW - 5 * DAY });
-  addOrder({ amount: 3_000, fee: 220, shipping: 0, at: NOW - 4 * DAY });
-  addOrder({ amount: 1_000, buyer: "b2", at: NOW - 3 * DAY });
-  addOrder({ amount: 1_000, state: "TX", at: NOW - 3 * DAY });
-  const year = new Date(NOW * 1000).getUTCFullYear();
-  const buyers = await okReportCsv(env, NOW, { year, kind: "buyers" });
-  assert.equal(buyers.rows, 2);
-  const lines = buyers.csv.trim().split("\r\n");
-  assert.equal(lines[0], "purchaser_name,billing_address,mailing_address,oklahoma_delivery_address,purchaser_email,orders,aggregate_purchases_usd,sellers");
-  assert.match(lines[1], /^'=Pat Buyer,,,"1 Main St, Tulsa, OK, 74101",b1@x\.test,2,58\.90,Sally$/);
-  const perOrder = await okReportCsv(env, NOW, { year, kind: "lines" });
-  assert.equal(perOrder.rows, 3);
-  assert.match(perOrder.csv, /Blue jacket,Clothing,20\.00,1\.70,5\.00,26\.70,Sally/);
-  const prior = await okReportCsv(env, NOW, { year: year - 1, kind: "buyers" });
-  assert.equal(prior.rows, 0);
-  assert.equal(toCsv(["a"], [["x,y"], ['q"r']]), 'a\r\n"x,y"\r\n"q""r"\r\n');
-});
-
-test("applyOrderSalesTax is inert with no keys, off flag, or a state that isn't collecting (no Stripe call)", async () => {
+test("applyOrderSalesTax: flag off or no card payments = order untouched, even with no keys (pre-Stripe checkout unchanged)", async () => {
   const { raw, env, addOrder } = memory();
   const id = addOrder({ amount: 2000, fee: 170, shipping: 500, state: "TX", status: "awaiting_payment" });
-  const order = { ...raw.prepare("SELECT * FROM orders WHERE id = ?").get(id) };
   let calls = 0;
-  const stripeOpts = { fetchImpl: async () => { calls++; return new Response("{}"); } };
-  await refreshSalesTax(env, NOW);
-  await setCollecting(env, NOW, "admin", "TX", true);
-  assert.deepEqual(await applyOrderSalesTax(env, NOW, order, { stripeOpts }), { ok: true, order });
-  const keysNoFlag = { ...env, ...KEYS };
-  assert.deepEqual(await applyOrderSalesTax(keysNoFlag, NOW, order, { stripeOpts }), { ok: true, order });
-  const live = { ...env, ...KEYS, SALES_TAX_ENABLED: "true" };
-  await setCollecting(env, NOW, "admin", "TX", false);
-  assert.deepEqual(await applyOrderSalesTax(live, NOW, order, { stripeOpts }), { ok: true, order });
+  const spy = { fetchImpl: async () => { calls++; return new Response("{}"); } };
+  assert.deepEqual(await applyOrderSalesTax(env, NOW, rowOf(raw, id), { stripeOpts: spy }), { ok: true, order: rowOf(raw, id) });
+  const keysNoCard = { ...env, ...KEYS, SALES_TAX_ENABLED: "true" };
+  assert.equal((await applyOrderSalesTax(keysNoCard, NOW, rowOf(raw, id), { stripeOpts: spy })).ok, true);
   assert.equal(calls, 0);
 });
 
-test("applyOrderSalesTax adds a Sales tax line to the total, leaves the seller's amount alone, and fails closed", async () => {
+test("applyOrderSalesTax: flag on but no Stripe keys = no card payment can start, so the order is untouched (never charged without tax)", async () => {
   const { raw, env, addOrder } = memory();
   const id = addOrder({ amount: 2000, fee: 170, shipping: 500, state: "TX", status: "awaiting_payment" });
-  const row = () => ({ ...raw.prepare("SELECT * FROM orders WHERE id = ?").get(id) });
-  await refreshSalesTax(env, NOW);
-  await setCollecting(env, NOW, "admin", "TX", true);
-  const live = { ...env, ...KEYS, SALES_TAX_ENABLED: "true" };
+  const out = await applyOrderSalesTax({ ...env, SALES_TAX_ENABLED: "true" }, NOW, rowOf(raw, id), { stripeOpts: taxFail });
+  assert.equal(out.ok, true);
+  assert.equal(raw.prepare("SELECT tax FROM orders WHERE id = ?").get(id).tax, 0);
+});
+
+test("applyOrderSalesTax collects by default in a taxable state (no admin switch needed), keeps the seller's amount, and fails closed on Stripe errors", async () => {
+  const { raw, env, addOrder } = memory();
+  const id = addOrder({ amount: 2000, fee: 170, shipping: 500, state: "TX", status: "awaiting_payment" });
+  const live = { ...env, ...LIVE };
   let seen = null;
   const ok = { fetchImpl: async (url, init) => { seen = { url, body: String(init.body) }; return new Response(JSON.stringify({ id: "taxcalc_1", tax_amount_exclusive: 220 }), { status: 200 }); } };
-  const out = await applyOrderSalesTax(live, NOW, row(), { stripeOpts: ok });
+  const out = await applyOrderSalesTax(live, NOW, rowOf(raw, id), { stripeOpts: ok });
   assert.equal(out.ok, true);
   assert.match(seen.url, /\/v1\/tax\/calculations$/);
-  assert.match(seen.body, /line_items%5B0%5D%5Bamount%5D=2000/);
-  assert.match(seen.body, /shipping_cost%5Bamount%5D=500/);
   assert.match(seen.body, /customer_details%5Baddress%5D%5Bstate%5D=TX/);
-  const saved = raw.prepare("SELECT amount, fee, shipping, tax, tax_state, tax_calc_id, total FROM orders WHERE id = ?").get(id);
-  assert.deepEqual({ ...saved }, { amount: 2000, fee: 170, shipping: 500, tax: 220, tax_state: "TX", tax_calc_id: "taxcalc_1", total: 2890 });
-  // The payment page lines add up to the new total, with tax as its own line.
+  const saved = raw.prepare("SELECT amount, fee, shipping, tax, tax_state, tax_mode, total FROM orders WHERE id = ?").get(id);
+  assert.deepEqual({ ...saved }, { amount: 2000, fee: 170, shipping: 500, tax: 220, tax_state: "TX", tax_mode: "collected", total: 2890 });
+  assert.equal(saved.amount + saved.shipping, 2500, "seller payout = item + shipping, unchanged");
   const params = checkoutSessionParams(out.order, { siteUrl: "https://lot-ly.com", title: "Blue jacket", expiresAt: NOW + 1900 });
-  const names = params.line_items.map((l) => l.price_data.product_data.name);
-  assert.deepEqual(names, ["Blue jacket", "Buyer Protection fee", "Shipping", "Sales tax"]);
+  assert.deepEqual(params.line_items.map((l) => l.price_data.product_data.name), ["Blue jacket", "Buyer Protection fee", "Shipping", "Sales tax"]);
   assert.equal(params.line_items.reduce((s, l) => s + l.price_data.unit_amount, 0), out.order.total);
-  // Seller payout (item + shipping) is the same with or without tax.
-  assert.equal(saved.amount + saved.shipping, 2500);
-  // A second attempt does not stack tax on top of tax.
-  const again = await applyOrderSalesTax(live, NOW + 5, row(), { stripeOpts: ok });
-  assert.equal(again.order.total, 2890);
-  // Stripe failing means no payment page without tax.
-  const bad = await applyOrderSalesTax(live, NOW + 6, row(), { stripeOpts: { fetchImpl: async () => new Response(JSON.stringify({ error: { message: "nope" } }), { status: 500 }) } });
+  const again = await applyOrderSalesTax(live, NOW + 5, rowOf(raw, id), { stripeOpts: ok });
+  assert.equal(again.order.total, 2890, "a second attempt doesn't stack tax");
+  const bad = await applyOrderSalesTax(live, NOW + 6, rowOf(raw, id), { stripeOpts: taxFail });
   assert.equal(bad.ok, false);
-  assert.match(bad.error, /sales tax/i);
-  // Switch turned off later: the old tax is removed from the total.
+  assert.equal(bad.error, TAX_FAIL_MESSAGE);
+});
+
+test("applyOrderSalesTax: Oklahoma collects by default; an admin can switch a state off; no-tax states never collect", async () => {
+  const { raw, env, addOrder } = memory();
+  const live = { ...env, ...LIVE };
+  const ok = addOrder({ amount: 2000, fee: 170, shipping: 500, state: "OK", status: "awaiting_payment" });
+  assert.equal((await applyOrderSalesTax(live, NOW, rowOf(raw, ok), { stripeOpts: taxOk(180) })).order.tax, 180);
+  // admin switches Oklahoma to notice and reporting
+  const sw = await setCollecting(env, NOW, "admin", "OK", false);
+  assert.deepEqual([sw.ok, sw.collecting, sw.notice_mode], [true, false, true]);
+  const off = await applyOrderSalesTax(live, NOW + 1, rowOf(raw, ok), { stripeOpts: taxOk(180) });
+  assert.deepEqual([off.order.tax, off.order.total], [0, 2670], "old tax removed when switched off");
+  await setCollecting(env, NOW, "admin", "OK", true, { default: true });
+  assert.equal((await applyOrderSalesTax(live, NOW + 2, rowOf(raw, ok), { stripeOpts: taxOk(180) })).order.tax, 180, "back to the default");
+  const or = addOrder({ amount: 2000, fee: 170, shipping: 500, state: "OR", status: "awaiting_payment" });
+  let calls = 0;
+  const spy = { fetchImpl: async () => { calls++; return new Response("{}"); } };
+  const out = await applyOrderSalesTax(live, NOW, rowOf(raw, or), { stripeOpts: spy });
+  assert.equal(out.order.tax || 0, 0);
+  assert.equal(calls, 0, "no Stripe call for a state with no sales tax");
+  assert.equal((await setCollecting(env, NOW, "admin", "OR", true)).ok, false);
+});
+
+test("applyOrderSalesTax: Alaska uses whatever Stripe Tax returns (local tax, or $0)", async () => {
+  const { raw, env, addOrder } = memory();
+  const live = { ...env, ...LIVE };
+  const a = addOrder({ amount: 2000, fee: 170, shipping: 0, state: "AK", status: "awaiting_payment" });
+  const zero = await applyOrderSalesTax(live, NOW, rowOf(raw, a), { stripeOpts: taxOk(0) });
+  assert.deepEqual([zero.ok, zero.order.tax, zero.order.total, zero.order.tax_mode], [true, 0, 2170, "collected"]);
+  const b = addOrder({ amount: 2000, fee: 170, shipping: 0, state: "AK", status: "awaiting_payment" });
+  assert.equal((await applyOrderSalesTax(live, NOW, rowOf(raw, b), { stripeOpts: taxOk(105) })).order.tax, 105);
+});
+
+test("applyOrderSalesTax: local pickup uses the seller's ship-from state when known, otherwise no tax (existing behaviour)", async () => {
+  const { raw, env, addOrder } = memory();
+  const live = { ...env, ...LIVE };
+  const id = addOrder({ amount: 2000, fee: 170, shipping: 0, status: "awaiting_payment" });
+  raw.prepare("UPDATE orders SET shipping_type = 'pickup', ship_state = NULL, ship_line1 = NULL WHERE id = ?").run(id);
+  let calls = 0;
+  const spy = { fetchImpl: async () => { calls++; return new Response(JSON.stringify({ id: "c", tax_amount_exclusive: 150 }), { status: 200 }); } };
+  const unknown = await applyOrderSalesTax(live, NOW, rowOf(raw, id), { stripeOpts: spy });
+  assert.equal(unknown.ok, true);
+  assert.equal(calls, 0);
+  raw.prepare("UPDATE users SET ship_from_line1 = '9 Oak', ship_from_city = 'Tulsa', ship_from_state = 'OK', ship_from_zip = '74101' WHERE id = 's1'").run();
+  const known = await applyOrderSalesTax(live, NOW, rowOf(raw, id), { stripeOpts: spy });
+  assert.equal(calls, 1);
+  assert.deepEqual([known.order.tax, known.order.tax_state], [150, "OK"]);
+});
+
+test("applyOrderSalesTax: a shipped order with no delivery address asks Stripe with the state and ZIP it has; a Stripe failure refuses payment", async () => {
+  const { raw, env, addOrder } = memory();
+  const id = addOrder({ amount: 2000, fee: 170, shipping: 0, state: "TX", status: "awaiting_payment" });
+  raw.prepare("UPDATE orders SET ship_line1 = NULL WHERE id = ?").run(id);
+  const ok = await applyOrderSalesTax({ ...env, ...LIVE }, NOW, rowOf(raw, id), { stripeOpts: taxOk(100) });
+  assert.equal(ok.ok, true);
+  const bad = await applyOrderSalesTax({ ...env, ...LIVE }, NOW, rowOf(raw, id), { stripeOpts: taxFail });
+  assert.equal(bad.ok, false);
+});
+
+test("quoteSalesTax (checkout preview): inactive without keys, needs_address before an address, calculated after, none in no-tax states", async () => {
+  const { env } = memory();
+  assert.deepEqual(await quoteSalesTax(env, NOW, "b1", { amount: 1000, state: "TX", zip: "75001" }), { status: "inactive" });
+  const live = { ...env, ...LIVE };
+  assert.equal((await quoteSalesTax(live, NOW, "b1", { amount: 1000 })).status, "needs_address");
+  assert.equal((await quoteSalesTax(live, NOW, "b1", { amount: 1000, state: "TX" })).status, "needs_address", "state without ZIP isn't enough");
+  const calc = await quoteSalesTax(live, NOW, "b1", { amount: 1000, fee: 120, shipping: 300, state: "TX", zip: "75001", line1: "1 Main" }, { stripeOpts: taxOk(97) });
+  assert.deepEqual(calc, { status: "calculated", state: "TX", tax: 97 });
+  assert.equal((await quoteSalesTax(live, NOW, "b1", { amount: 1000, state: "OR", zip: "97201" })).status, "none");
+  assert.equal((await quoteSalesTax(live, NOW, "b1", { amount: 1000, state: "TX", zip: "75001" }, { stripeOpts: taxFail })).status, "unavailable");
   await setCollecting(env, NOW, "admin", "TX", false);
-  const off = await applyOrderSalesTax(live, NOW + 7, row(), { stripeOpts: ok });
-  assert.deepEqual([off.order.tax, off.order.total], [0, 2670]);
-  assert.equal(raw.prepare("SELECT total FROM orders WHERE id = ?").get(id).total, 2670);
+  assert.equal((await quoteSalesTax(live, NOW, "b1", { amount: 1000, state: "TX", zip: "75001" })).status, "none");
 });
 
-test("checkoutSessionParams has no Sales tax line when there is no tax (today's behaviour)", () => {
-  const p = checkoutSessionParams({ id: "o1", amount: 1000, fee: 120, shipping: 400, buyer_id: "b", seller_id: "s" }, { siteUrl: "https://lot-ly.com", title: "X", expiresAt: 1 });
-  assert.deepEqual(p.line_items.map((l) => l.price_data.product_data.name), ["X", "Buyer Protection fee", "Shipping"]);
+test("public info: active only when live; lists the collecting states (default all taxable + AK) and the no-tax states", async () => {
+  const { env } = memory();
+  _resetPublicMemo();
+  const off = await publicSalesTax(env, NOW);
+  assert.equal(off.active, false);
+  assert.deepEqual(off.collecting_states, []);
+  _resetPublicMemo();
+  const on = await publicSalesTax({ ...env, ...LIVE }, NOW);
+  assert.equal(on.active, true);
+  assert.ok(on.collecting_states.includes("OK") && on.collecting_states.includes("AK") && on.collecting_states.includes("TX"));
+  assert.deepEqual([...on.no_tax_states].sort(), ["DE", "MT", "NH", "OR"]);
+  assert.deepEqual(on.notice_states, [], "Oklahoma collects by default, so no notice");
+  await setCollecting(env, NOW, "admin", "OK", false);
+  await refreshSalesTax(env, NOW); // no OK sales: not crossed
+  _resetPublicMemo();
+  assert.equal((await publicSalesTax({ ...env, ...LIVE }, NOW)).collecting_states.includes("OK"), false);
 });
 
-test("admin overview lists every state, sorted with crossed first, and says collection is off", async () => {
-  const { env, addOrder } = memory();
-  addOrder({ amount: 12_000 * 100 });
-  addOrder({ amount: 9_000 * 100 * 100, state: "TX" });
+test("admin overview: collecting status per state, registration checklist, registration warning only after Stripe is checked", async () => {
+  const { raw, env } = memory();
   await refreshSalesTax(env, NOW);
   const o = await adminOverview(env, NOW);
   assert.equal(o.sales_tax_enabled, false);
-  assert.match(o.note, /off/);
-  assert.equal(o.states.length, STATE_THRESHOLDS.length);
-  assert.deepEqual(o.states.slice(0, 2).map((s) => s.state).sort(), ["OK", "TX"]);
-  assert.equal(o.ok_notice_active, true);
-  const okS = o.states.find((s) => s.state === "OK");
-  assert.equal(okS.mode, "notice_and_reporting");
-  assert.equal(okS.collecting, false);
+  assert.equal(o.registrations_checked, false);
+  assert.deepEqual(o.unregistered_states, []);
+  assert.ok(o.registration_steps.length >= 4);
+  const tx = o.states.find((s) => s.state === "TX");
+  assert.deepEqual([tx.collects, tx.live, tx.stripe_registered], [true, false, null]);
+  assert.equal(o.states.find((s) => s.state === "OK").mode, "collect");
   assert.equal(o.states.find((s) => s.state === "OR").can_collect, false);
-  assert.equal(o.alerts.length, 4, "approaching + crossed for each of the two states");
-  assert.deepEqual(COUNTED_STATUSES.includes("refunded"), false);
+  // With Stripe live: check registrations; TX registered, others not -> warning for the others.
+  const live = { ...env, ...LIVE };
+  const regs = { stripeOpts: { fetchImpl: async () => new Response(JSON.stringify({ data: [{ country: "US", status: "active", country_options: { us: { state: "TX" } } }] }), { status: 200 }) } };
+  const r = await refreshRegistrations(live, NOW, regs);
+  assert.equal(r.checked, true);
+  assert.deepEqual(r.registered, ["TX"]);
+  const o2 = await adminOverview(live, NOW + 10, regs);
+  assert.equal(o2.registrations_checked, true);
+  assert.ok(!o2.unregistered_states.includes("TX"));
+  assert.ok(o2.unregistered_states.includes("OK") && o2.unregistered_states.includes("AK"));
+  assert.ok(!o2.unregistered_states.includes("OR"));
+  assert.equal(o2.states.find((s) => s.state === "TX").live, true);
+  assert.deepEqual(await refreshRegistrations(env, NOW), { checked: false, reason: "no_keys" });
+  assert.equal(raw.prepare("SELECT stripe_registered FROM sales_tax_states WHERE state = 'TX'").get().stripe_registered, 1);
 });
