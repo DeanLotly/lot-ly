@@ -138,7 +138,13 @@ export function conditionSchemaUrl(raw) {
 
 export function offerAvailability(lot) {
   const status = lot && lot.status;
-  if (!status || status === "active") return "https://schema.org/InStock";
+  if (!status || status === "active") {
+    // Held for one buyer by an accepted offer: others cannot buy it until the hold ends.
+    const held = Number(lot && lot.held_units) || 0;
+    const units = lot && lot.quantity != null ? Number(lot.quantity) : 1;
+    if (held > 0 && held >= Math.max(1, units || 1)) return "https://schema.org/OutOfStock";
+    return "https://schema.org/InStock";
+  }
   if (status === "sold") return "https://schema.org/SoldOut";
   return "https://schema.org/OutOfStock";
 }
@@ -354,7 +360,19 @@ export function unavailableCopy(lot) {
   return "This item has sold";
 }
 
-export function productJsonLd(lot, { url, image } = {}) {
+/** All photos of a listing as absolute img.lot-ly.com URLs (originals, which are the largest copies). */
+export function lotImageUrls(keys, imgOrigin = "https://img.lot-ly.com") {
+  const legacy = /^https?:\/\/[^/]*(?:workers\.dev|lot-ly\.com)\/api\/image\/([^?#]+)/i;
+  return String(keys || "").split(",").map((k) => k.trim()).filter(Boolean).map((k) => {
+    if (/^https?:\/\//i.test(k)) {
+      const m = k.match(legacy);
+      return m ? `${imgOrigin}/${m[1]}` : k;
+    }
+    return `${imgOrigin}/${encodeURIComponent(k)}`;
+  });
+}
+
+export function productJsonLd(lot, { url, image, images, origin } = {}) {
   const name = String((lot && lot.title) || "Listing");
   const description = compactText((lot && lot.description) || name, 500);
   const offerUrl = url || "";
@@ -362,6 +380,13 @@ export function productJsonLd(lot, { url, image } = {}) {
   const brand = lot && lot.brand ? { "@type": "Brand", "name": String(lot.brand) } : undefined;
   const category = lot && lot.category ? String(lot.category) : undefined;
   const condition = conditionSchemaUrl(lot && lot.condition);
+  const sellerName = lot && (lot.seller_name || lot.seller_username);
+  const base = String(origin || (offerUrl.match(/^https?:\/\/[^/]+/) || [""])[0] || "").replace(/\/$/, "");
+  const seller = sellerName ? {
+    "@type": "Person",
+    name: String(sellerName),
+    ...(base && lot.seller_id ? { url: base + shopPath({ id: lot.seller_id, username: lot.seller_username }) } : {}),
+  } : undefined;
   const offer = {
     "@type": "Offer",
     url: offerUrl,
@@ -369,7 +394,10 @@ export function productJsonLd(lot, { url, image } = {}) {
     priceCurrency: "USD",
     availability: offerAvailability(lot),
     itemCondition: condition,
+    seller,
   };
+  const gallery = Array.isArray(images) ? images.filter(Boolean) : [];
+  const imgOut = gallery.length > 1 ? gallery : (gallery[0] || img);
   const product = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -377,7 +405,7 @@ export function productJsonLd(lot, { url, image } = {}) {
     description,
     sku: lot && lot.id ? String(lot.id) : undefined,
     url: offerUrl || undefined,
-    image: img,
+    image: imgOut,
     category,
     brand,
     itemCondition: condition,

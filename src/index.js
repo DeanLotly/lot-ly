@@ -1,9 +1,9 @@
 import {
-  itemPath, shopPath, categoryPath, categoryFromSlug, CATEGORY_PAGES,
+  itemPath, shopPath, categoryPath, categoryFromSlug, CATEGORY_PAGES, lotImageUrls,
   productJsonLd, itemBreadcrumbs, shopBreadcrumbs, categoryBreadcrumbs,
   robotsTxt, parseSeoPath, escapeHtml, shareItemTags,
   SITEMAP_CACHE_CONTROL, SEO_HTML_CACHE_CONTROL, SEO_LOOKUP_TTL_SECONDS,
-  parseSitemapRequest, buildUrlsetXml, buildSitemapIndexXml, sitemapIndexLocs,
+  parseSitemapRequest, buildUrlsetXml, buildSitemapIndexXml, sitemapIndexLocs, offerAvailability,
 } from "../shared/seo.js";
 import { helpSitemapPaths, helpStaticMeta } from "../shared/help.js";
 import { appLinksResponse } from "./app-links.js";
@@ -108,6 +108,14 @@ const withSecurity = (res, extra) => {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 };
 
+// Pinterest product Rich Pins read og:availability: instock, preorder, backorder, pending, "out of stock", discontinued.
+const ogAvailabilityFor = (lot) => {
+  const a = offerAvailability(lot);
+  if (/InStock$/.test(a)) return "instock";
+  if (/SoldOut$/.test(a)) return "discontinued"; // a sold one-of-a-kind item never comes back
+  return "out of stock";
+};
+
 const ldScript = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, "\\u003c")}</script>`;
 
 const imageSizeTags = (image, w, h) => {
@@ -169,6 +177,9 @@ const injectMeta = (html, tags) => {
     `<meta name="twitter:description" content="${esc(tags.description)}" />`,
     `<meta name="twitter:image" content="${esc(tags.image || DEFAULT_IMAGE)}" />`,
     tags.imageAlt ? `<meta name="twitter:image:alt" content="${esc(tags.imageAlt)}" />` : "",
+    tags.ogAvailability ? `<meta property="og:availability" content="${esc(tags.ogAvailability)}" />` : "",
+    tags.ogBrand ? `<meta property="og:brand" content="${esc(tags.ogBrand)}" />` : "",
+    tags.ogAvailability ? `<meta property="product:availability" content="${esc(tags.ogAvailability === "instock" ? "in stock" : "out of stock")}" />` : "",
     tags.productCondition ? `<meta property="product:condition" content="${esc(tags.productCondition)}" />` : "",
     tags.condition ? `<meta name="twitter:label1" content="Condition" />` : "",
     tags.condition ? `<meta name="twitter:data1" content="${esc(tags.condition)}" />` : "",
@@ -232,6 +243,50 @@ const staticSitemapUrls = (origin, categories) => [
   { loc: `${origin}/privacy`, changefreq: "yearly", priority: "0.3" },
   ...(categories || CATEGORY_PAGES).map((c) => ({ loc: `${origin}${c.path || categoryPath(c.slug)}`, changefreq: "daily", priority: "0.7" })),
 ];
+
+const FEED_FILES = { "google.xml": "application/xml; charset=utf-8", "pinterest.csv": "text/csv; charset=utf-8", "meta.csv": "text/csv; charset=utf-8", "facebook.csv": "text/csv; charset=utf-8" };
+const FEED_TTL_MS = 60 * 60 * 1000;
+export const parseFeedRequest = (pathname) => {
+  const m = String(pathname || "").match(/^\/feeds\/([a-z]+\.(?:xml|csv))$/);
+  if (!m || !FEED_FILES[m[1]]) return null;
+  return { file: m[1], type: FEED_FILES[m[1]] };
+};
+
+const feedResponse = async (env, ctx, self, feedReq, searchParams) => {
+  const page = Math.max(1, Math.min(1000, Math.floor(Number(searchParams.get("page") || 1) || 1)));
+  const qs = page > 1 ? `?page=${page}` : "";
+  const headers = {
+    "content-type": feedReq.type,
+    "cache-control": `public, max-age=${Math.round(FEED_TTL_MS / 1000)}`,
+    "x-robots-tag": "noindex",
+  };
+  const key = new Request(`${self}/.feedcache/${feedReq.file}${qs}`, { method: "GET" });
+  let cached = null;
+  try { cached = await caches.default.match(key); } catch { /* cache optional */ }
+  if (cached) {
+    const age = Date.now() - Number(cached.headers.get("x-built-at") || 0);
+    if (age < FEED_TTL_MS) return new Response(await cached.text(), { headers: { ...headers, "X-Lotly-Cache": "feed-hit", "x-lotly-feed-items": cached.headers.get("x-lotly-feed-items") || "" } });
+  }
+  let apiRes = null;
+  try {
+    apiRes = await apiFetch(env, `/api/feeds/${feedReq.file}${qs}`, { headers: { "User-Agent": "Lot-ly-Feed/1" } });
+  } catch { apiRes = null; }
+  if (apiRes && apiRes.ok) {
+    const body = await apiRes.text();
+    const items = apiRes.headers.get("x-lotly-feed-items") || "";
+    const pages = apiRes.headers.get("x-lotly-feed-pages") || "";
+    try {
+      ctx.waitUntil(caches.default.put(key, new Response(body, { headers: { ...headers, "x-built-at": String(Date.now()), "x-lotly-feed-items": items, "cache-control": "public, max-age=86400" } })));
+    } catch { /* ignore */ }
+    return new Response(body, { headers: { ...headers, "X-Lotly-Cache": "feed-miss", "x-lotly-feed-items": items, "x-lotly-feed-pages": pages } });
+  }
+  if (apiRes && apiRes.status === 404) {
+    return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } });
+  }
+  // The API failed: serve the last good copy if there is one, so a scheduled fetch never reads an error page as the catalog.
+  if (cached) return new Response(await cached.text(), { headers: { ...headers, "X-Lotly-Cache": "feed-stale" } });
+  return new Response("Feed temporarily unavailable", { status: 503, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": "600" } });
+};
 
 const sitemapXml = async (env, origin, page = 1) => {
   let lots = [];
@@ -308,6 +363,13 @@ const handle = async (request, env, ctx) => {
   if ((path === "/robots.txt") && (request.method === "GET" || request.method === "HEAD")) {
     return withSecurity(new Response(robotsTxt(self), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": SITEMAP_CACHE_CONTROL } }));
   }
+  // Product feeds for Google Merchant Center, Pinterest and Meta catalogs: https://lot-ly.com/feeds/google.xml etc.
+  // Built by the API Worker and kept at the edge for about an hour, like the sitemap.
+  const feedReq = parseFeedRequest(path);
+  if (feedReq && (request.method === "GET" || request.method === "HEAD")) {
+    return withSecurity(await feedResponse(env, ctx, self, feedReq, url.searchParams));
+  }
+
   const sitemapReq = parseSitemapRequest(path, url.searchParams);
   if (sitemapReq && (request.method === "GET" || request.method === "HEAD")) {
     // Cached at the edge for about an hour so crawlers never turn into database reads.
@@ -365,7 +427,9 @@ const handle = async (request, env, ctx) => {
             imageWidth: lot.image_width,
             imageHeight: lot.image_height,
             imageAlt: lot.title ? String(lot.title) : undefined,
-            jsonLd: tags.hidden ? undefined : [productJsonLd(lot, { url: shareUrl, image }), itemBreadcrumbs(lot, self)],
+            ogAvailability: tags.hidden ? undefined : ogAvailabilityFor(lot),
+            ogBrand: lot.brand ? String(lot.brand) : undefined,
+            jsonLd: tags.hidden ? undefined : [productJsonLd(lot, { url: shareUrl, image, images: lotImageUrls(lot.image_keys), origin: self }), itemBreadcrumbs(lot, self)],
           });
           const hero = firstImage(lot.image_keys, HERO_WIDTH);
           html = injectLotBoot(html, {
