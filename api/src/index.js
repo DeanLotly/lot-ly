@@ -2586,6 +2586,7 @@ const handleRequest = async (request, env, ctx) => {
       if (viewer && viewer !== lot.seller_id) {
         try { await recordRecentView(env, viewer, lot.id, now); } catch (_e) { /* table may not exist yet */ }
       }
+      if (viewer) { try { await expireAcceptedOffers(env, now); } catch (_e) { /* retried next run */ } }
       let liker_offer = null;
       let accepted_offer = null;
       if (viewer) {
