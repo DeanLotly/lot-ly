@@ -53,10 +53,11 @@ export function PhoneTabBar({ route, accountSection, inbox, profile, onHome, onS
   return (
     <nav className="tabbar" aria-label="Primary">
       {items.map((it) => (
-        <button type="button" key={it.key} className={'tab-item' + (it.active ? ' is-active' : '')} onClick={it.on} aria-current={it.active ? 'page' : undefined}
-          aria-label={it.badge > 0 ? `${it.key}, ${it.badge} ${it.word}` : undefined}>
+        <button type="button" key={it.key} className={'tab-item' + (it.active ? ' is-active' : '')} onClick={it.on} aria-current={it.active ? 'page' : undefined}>
           <span className="tab-icon" aria-hidden="true">{it.icon}{it.badge > 0 && <span className="hdr-badge">{countLabel(it.badge)}</span>}</span>
           <span className="tab-label">{it.key}</span>
+          {/* The count is read after the visible word (no aria-label), so the spoken name starts with what sighted users see. */}
+          {it.badge > 0 && <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>, {it.badge} {it.word}</span>}
         </button>
       ))}
     </nav>
