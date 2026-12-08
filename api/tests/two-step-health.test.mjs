@@ -49,3 +49,19 @@ test("routeOf collapses ids", () => {
   assert.equal(routeOf("/api/lots/123"), "/api/lots/:n");
   assert.equal(routeOf("/api/lots?q=x"), "/api/lots");
 });
+
+test("sendAlert 'test' kind goes to the alert address with a plain 'nothing is wrong' message (mocked, nothing is sent)", async () => {
+  const { sendAlert, DEFAULT_ALERT_TO } = await import("../src/health.js");
+  const real = globalThis.fetch;
+  let sent = null;
+  globalThis.fetch = async (url, init) => { sent = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify({ id: "em_test" }), { status: 200 }); };
+  try {
+    const r = await sendAlert({ RESEND_API_KEY: "re_fake" }, 1_800_000_000, "test", "test", "checking delivery");
+    assert.equal(r.ok, true);
+    assert.equal(sent.url, "https://api.resend.com/emails");
+    assert.deepEqual(sent.body.to, [DEFAULT_ALERT_TO]);
+    assert.equal(sent.body.subject, "[Lot-ly] Test alert (nothing is wrong)");
+    assert.match(sent.body.text, /Nothing is wrong/);
+    assert.match(sent.body.text, /checking delivery/);
+  } finally { globalThis.fetch = real; }
+});

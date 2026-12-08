@@ -105,11 +105,20 @@ export const runChecks = async (env, { fetchImpl } = {}) => {
 
 const ISSUE_LABEL = { home: "Home page", lots: "Listings API (/api/lots)", checkout: "Checkout config (/api/sales-tax/public)", d1: "Database (D1)", errors: "API error spike" };
 
-const sendAlert = async (env, now, issue, kind, detail) => {
+/** kind: "down" | "up" | "test". "test" is a one-off check that alert email reaches the inbox; nothing is wrong. */
+export const sendAlert = async (env, now, issue, kind, detail) => {
   const to = env.HEALTH_ALERT_TO || DEFAULT_ALERT_TO;
   const label = ISSUE_LABEL[issue] || issue;
   const down = kind === "down";
   const site = String(env.SITE_URL || "https://lot-ly.com").replace(/\/$/, "");
+  if (kind === "test") {
+    const { html, text } = renderEmail(env, {
+      heading: "Lot-ly test alert",
+      lines: ["This is a test of the health alert email. Nothing is wrong and you don't need to do anything.", detail ? `Note: ${detail}` : ""],
+      cta: { label: "Open Health in admin", url: site + "/account/admin" },
+    });
+    return sendViaResend(env, { to, subject: "[Lot-ly] Test alert (nothing is wrong)", html, text, idempotencyKey: `health:test:${Math.floor(now / 60)}` });
+  }
   const { html, text } = renderEmail(env, {
     heading: down ? `Lot-ly problem: ${label}` : `Lot-ly recovered: ${label}`,
     lines: down
