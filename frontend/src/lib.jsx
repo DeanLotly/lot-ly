@@ -8,6 +8,7 @@ import { lotPhotoAlt, groupNotifications } from '../../shared/notify-prefs.js'
 import { buildChart, shortDate } from '../../shared/insights.js'
 import { findVariant, unitPriceOf, variantLabel } from '../../shared/variants.js'
 import { VariantPicker, QuantitySelect } from './Variations.jsx'
+import { SpotlightTag, SpotlightAction, isSpotlit } from './Spotlight62.jsx'
 import { SubRatingBars, SubRatingLine, fmtWhen } from './Listing42.jsx'
 import { BidNotice, BuyerChip } from './Trust44.jsx'
 import { ReplyBox } from './Away45.jsx'
@@ -1632,7 +1633,7 @@ export function refreshLabel(lot, now = Math.floor(Date.now() / 1000)) {
   return 'You can refresh again later'
 }
 
-export function LotDetail({ acceptedOffer, onBuyOffer, lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth, onRefresh, cart, onViewCart }) {
+export function LotDetail({ acceptedOffer, onBuyOffer, lot, pending, onClose, onBid, onBuyItNow, onLowerPrice, onOffer, onPurchase, onMessage, onRelist, onSeller, canRelist, watched, onWatch, onReport, user, onEdit, onShopBundle, onAddToBundle, bundle, similar, moreFromSeller, moreFromSellerSlot, onOpen, likerOffer, onAcceptLikerOffer, onSendLikerOffer, onNeedAuth, onRefresh, onSpotlight, onToast, cart, onViewCart }) {
   const [amount, setAmount] = useState('')
   const [offerOpen, setOfferOpen] = useState(false)
   const [idx, setIdx] = useState(0)
@@ -2009,6 +2010,9 @@ export function LotDetail({ acceptedOffer, onBuyOffer, lot, pending, onClose, on
       {user && lot.seller_id === user.id && lot.status === 'active' && !lot.seller_is_demo && onRefresh && (
         <button type="button" className="refresh-listing-btn" disabled={refreshing || lot.can_refresh === false} onClick={async () => { if (lot.can_refresh === false) return; setRefreshing(true); await onRefresh(lot); setRefreshing(false) }} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: lot.can_refresh === false ? '#f6f4f1' : '#111', color: lot.can_refresh === false ? '#5C4A3A' : '#fff', border: 'none', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: refreshing || lot.can_refresh === false ? 'default' : 'pointer' }}>{refreshing ? 'Refreshing…' : refreshLabel(lot)}</button>
       )}
+      {user && lot.seller_id === user.id && lot.status === 'active' && !lot.seller_is_demo && onSpotlight && (
+        <SpotlightAction lot={lot} size="full" onChange={onSpotlight} onToast={onToast} />
+      )}
       {user && lot.seller_id === user.id && (lot.status === 'active' || lot.status === 'draft' || lot.status === 'scheduled' || item.sold_out) && !(Number(lot.bid_count) > 0) && onEdit && (
         <button type="button" onClick={() => onEdit(lot)} style={{ width: '100%', padding: '12px 16px', marginBottom: 12, background: '#fff', color: '#111', border: '1px solid #ddd', borderRadius: 12, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{lot.status === 'draft' ? 'Edit draft' : lot.status === 'scheduled' ? 'Edit schedule or listing' : (item.sold_out ? 'Restock or edit listing' : 'Edit listing')}</button>
       )}
@@ -2255,6 +2259,7 @@ export function LotCard({ lot, onClick, watched, onWatch, canRelist, onRelist, p
         </div>
         <div className="lot-seller" style={{ fontSize: 11, color: '#5C4A3A', marginTop: 4 }}>{lot.seller_name || 'Seller'}{lot.seller_is_demo ? ' · Demo seller' : ''}{lot.seller_rating_count > 0 ? ` · ★${Number(lot.seller_rating_avg).toFixed(1)}` : ''}{lot.bid_count > 0 ? ` · ${lot.bid_count} bid${lot.bid_count > 1 ? 's' : ''}` : ''}{lot.status && lot.status !== 'active' ? ' · ' + lot.status : ''}</div>
         <div className="lot-flag" style={{ fontSize: 11, marginTop: 3, height: 16, lineHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#5C4A3A' }}>
+          {isSpotlit(lot) ? <><SpotlightTag lot={lot} />{acceptsOffers(lot) || (isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo) ? ' · ' : ''}</> : null}
           {acceptsOffers(lot) ? <span className="lot-offers-tag" style={{ color: '#9E3B12', fontWeight: 600, fontFamily: 'var(--font-body, inherit)' }}>Offers welcome</span> : null}
           {isFixed && parseTiers(lot.seller_bundle_tiers).length > 0 && !lot.seller_is_demo ? <span className="lot-bundle-flag">{acceptsOffers(lot) ? ' · ' : ''}Bundle discount</span> : null}
         </div>

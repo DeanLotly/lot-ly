@@ -9,6 +9,9 @@ import { ResetPasswordPage, VerifyEmailPage, UnsubscribePage, VerifyBanner, Emai
 import { SiteFooter } from './SiteFooter.jsx'
 import { HearthHero, HearthCategoryTiles, HearthStickyChips, HearthMarketSections, EmptyState, AwningStripe, useHearthCounts, usePastTiles } from './HearthHome.jsx'
 import { PAGE_META, isInfoRoute } from './page-meta.js'
+import { SpotlightCard, withSpotlightFirst, captureInviteRef, inviteRef, clearInviteRef, loadSpotlightStatus } from './Spotlight62.jsx'
+
+if (typeof window !== 'undefined') captureInviteRef()
 import { helpStaticMeta } from '../../shared/help.js'
 import {
   API,
@@ -124,6 +127,7 @@ function initialFilters() {
 
 export default function App() {
   const [lots, setLots] = useState([])
+  const [spotlightLots, setSpotlightLots] = useState([])
   const [ended, setEnded] = useState([])
   const [myLots, setMyLots] = useState([])
   const [myBids, setMyBids] = useState([])
@@ -745,7 +749,13 @@ export default function App() {
       const d = await r.json()
       if (seq !== lotSeq.current) return
       const next = d.lots || []
-      setLots(prev => append ? [...prev, ...next] : next)
+      // Spotlight: page 1 of Newest comes with a few Spotlight listings to show first (in the same response, so nothing jumps).
+      if (!append) setSpotlightLots(d.spotlight || [])
+      setLots(prev => {
+        if (!append) return withSpotlightFirst(d.spotlight, next)
+        const seen = new Set(prev.map((l) => l.id))
+        return [...prev, ...next.filter((l) => !seen.has(l.id))]
+      })
       setLotTotal(d.total || 0)
       setLotHasMore(!!d.has_more)
       const nextCursor = d.next_cursor || null
@@ -1215,12 +1225,13 @@ export default function App() {
     const endpoint = authMode === 'login' ? '/api/login' : '/api/register'
     const body = authMode === 'login' 
       ? { email: authEmail, password: authPassword }
-      : { email: authEmail, password: authPassword, name: authName, ...(tsKey ? { turnstile_token: tsRef.current } : {}) }
+      : { email: authEmail, password: authPassword, name: authName, ...(inviteRef() ? { ref: inviteRef() } : {}), ...(tsKey ? { turnstile_token: tsRef.current } : {}) }
     if (authMode === 'register' && authPassword.length < 8) { setAuthError('Password must be at least 8 characters.'); return }
     const res = await apiFetch(endpoint, { method: 'POST', auth: false, json: true, body: JSON.stringify(body) })
     const data = await res.json()
     if (authMode === 'register' && tsKey) { setTsToken(''); setTsNonce(n => n + 1) }
     if (data.error) { setAuthError(data.error); return }
+    if (authMode === 'register') clearInviteRef()
     localStorage.setItem('lotly-token', data.token)
     setUser(data.user)
     setShowAuth(false)
@@ -1619,7 +1630,7 @@ export default function App() {
 
       <div className={'bleed bleed-cream' + (showTiles ? '' : ' content-below-awning') + (browsing ? ' is-results' : '')} style={{ padding: phone ? '16px 0 calc(88px + env(safe-area-inset-bottom, 0px))' : '0 0 40px', paddingTop: showTiles ? (phone ? 16 : 0) : 56 }}>
         {tab === 'home' && !filtersActive(filters) && (
-          <HearthMarketSections lots={lots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} recentLots={user ? recentLots : []} because={user ? becauseRail : null} />
+          <HearthMarketSections lots={lots} spotlightLots={spotlightLots} loading={lotsLoading} onOpen={openLot} onWatch={toggleWatch} watch={watch} onSeller={(id) => openSeller(id)} recentLots={user ? recentLots : []} because={user ? becauseRail : null} />
         )}
         <div className="page-shell" style={pageShellStyle(gutter)}>
         <Suspense fallback={<Fallback />}>
@@ -1733,8 +1744,10 @@ export default function App() {
               : <ConversationList convs={convs} loaded={convsLoaded} onOpen={(id) => go('/account/messages/' + encodeURIComponent(id))} showingArchived={showingArchived} onToggleView={setInboxView} onArchive={toggleArchive} onBrowse={() => go('/')} />}
           </div>
         )}
-        {tab === 'account' && user && accountSection === 'listings' && (
+        {tab === 'account' && user && accountSection === 'listings' && (<>
+          <SpotlightCard onToast={(m) => showToast(m, 4000)} />
           <MyListings
+            onToast={(m) => { showToast(m, 3500); loadSpotlightStatus() }}
             lots={myLots}
             onReload={loadMyLots}
             onOpen={openLot}
@@ -1750,7 +1763,7 @@ export default function App() {
             onBulk={bulkLots}
             onExport={exportLots}
           />
-        )}
+        </>)}
         {tab === 'account' && user && accountSection === 'dashboard' && (
           <SellerDashboard stats={stats} myLots={myLots} onLowerPrice={lowerPrice} reloadKey={stats} onNav={(sec, view) => { go('/account/' + (sec === 'orders' && view === 'selling' ? 'sales' : sec)) }} onSell={() => setShowCreate(true)} onRelist={openRelist} onOpenLot={(id) => openLot(id)} onReloadLots={loadMyLots} onToast={(m) => { setToast(m); setTimeout(() => setToast(''), 2500) }} />
         )}
@@ -2044,7 +2057,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} cart={cart} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} acceptedOffer={acceptedOffer} onBuyOffer={buyOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
+      <LotDetail onNeedAuth={() => setShowAuth(true)} lot={selected} pending={route.name === 'item' && !itemError} onShopBundle={shopBundle} onAddToBundle={toggleBundleItem} bundle={shopBundleCart} onClose={closeLot} onBid={placeBid} onBuyItNow={buyItNow} onLowerPrice={lowerPrice} onOffer={placeOffer} onPurchase={placePurchase} onMessage={sendMessage} onReport={openReport} user={user} onRelist={openRelist} onSeller={openSeller} canRelist={!!(selected && user && selected.seller_id === user.id && (selected.can_relist || myLots.some(l => l.id === selected.id && l.can_relist)))} watched={selected && watch.includes(selected.id)} onWatch={toggleWatch} onEdit={(lot) => setEditLot(lot)} similar={similarLots} moreFromSeller={moreFromSeller} moreFromSellerSlot={selected ? <MoreFromSeller lot={selected} items={moreFromSeller} cart={cart} onOpen={openLot} onSeeAll={() => go(shopPath({ id: selected.seller_id, username: selected.seller_username }))} /> : null} onOpen={openLot} likerOffer={likerOffer} acceptedOffer={acceptedOffer} onBuyOffer={buyOffer} onAcceptLikerOffer={acceptLikerOffer} onSendLikerOffer={sendLikerOffer} onRefresh={refreshListing} onSpotlight={(l) => { setSelected((s) => (s && s.id === l.id ? { ...s, spotlight_until: l.spotlight_until } : s)); loadMyLots() }} onToast={(m) => showToast(m, 3500)} cart={cart} onViewCart={() => { setSelected(null); setItemError(''); go('/cart') }} />
       {toast && !checkout && !listingSuccess && <div className="site-toast" role="status" aria-live="polite" aria-atomic="true" style={{ position: 'fixed', bottom: phone ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : 24, left: '50%', transform: 'translateX(-50%)', background: '#22180F', color: '#F8F0E4', padding: '12px 20px', borderRadius: 12, zIndex: 400, maxWidth: 'calc(100vw - 24px)', textAlign: 'center' }}>{toast}</div>}
       <NativeBridge user={user} go={go} pushOn={!!(publicCfg && publicCfg.push && publicCfg.push[nativePlatform()])} />
       {swUpdate && (

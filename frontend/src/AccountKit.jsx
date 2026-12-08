@@ -1,4 +1,5 @@
 import { DeliveryChoice, HowThisWorks, FEE_LINE } from './CheckoutExplain49.jsx'
+import { SpotlightAction } from './Spotlight62.jsx'
 import { markEngaged } from './native.jsx'
 import { AcceptItem, sellerPayoutLine } from './Accept67.jsx'
 import { NEW_SELLER_SALES, NEW_SELLER_HOLD_DAYS, priceCapText } from '../../shared/new-seller-limits.js'
@@ -127,7 +128,7 @@ export function RelistModal({ lot, onClose, onConfirm }) {
   )
 }
 
-export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onUnpublish, onRelist, onRefresh, onCreate, onBulk, onExport, onReload }) {
+export function MyListings({ onToast, lots, onEdit, onOpen, onDuplicate, onDelete, onSoldElsewhere, onPublish, onUnpublish, onRelist, onRefresh, onCreate, onBulk, onExport, onReload }) {
   const [tab, setTab] = useState('active')
   const [selected, setSelected] = useState(() => new Set())
   const [priceOpen, setPriceOpen] = useState(false)
@@ -258,6 +259,7 @@ export function MyListings({ lots, onEdit, onOpen, onDuplicate, onDelete, onSold
               {lot.status === 'active' && onRefresh && (
                 <button type="button" className="refresh-listing-btn" disabled={lot.can_refresh === false} onClick={() => { if (lot.can_refresh !== false) onRefresh(lot) }} style={lot.can_refresh === false ? { ...miniBtn, color: '#5C4A3A', cursor: 'default' } : miniBtnDark}>{refreshLabel(lot)}</button>
               )}
+              {lot.status === 'active' && !lot.seller_is_demo && <SpotlightAction lot={lot} onChange={() => onReload && onReload()} onToast={onToast} />}
               {lot.can_relist && onRelist && <button type="button" onClick={() => onRelist(lot)} style={miniBtnDark}>Relist</button>}
               {lot.can_sold_elsewhere && onSoldElsewhere && <button type="button" onClick={() => onSoldElsewhere(lot)} style={miniBtn}>Sold elsewhere</button>}
               {lot.can_delete && onDelete && <button type="button" onClick={() => onDelete(lot)} style={{ ...miniBtn, color: '#a11' }}>Delete</button>}
