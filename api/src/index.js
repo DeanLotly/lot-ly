@@ -76,6 +76,7 @@ import { SHIP_FROM_SELECT, shipFromOf, parseShipFrom, sellerShipFromZip, presetW
 import { checkReplyText, replyPublic, canEditReply, shapeReviewReplies } from "./review-replies.js";
 import { apnsConfigured, fcmConfigured, PUSH_TYPES, sendPushForNotification, registerPushToken, unregisterPushToken } from "./push.js";
 import { isLegacyHost, legacyHostAllows, bodyTooLarge, validImageKey, turnstileEnabled, verifyTurnstile, isAppOriginRequest, isQaRequest, TURNSTILE_ERROR } from "./abuse.js";
+import { handleTrafficRoutes, rollupTraffic } from "./traffic.js";
 import { handleAnalyticsRoutes, excludedUserSql, logEvent, rollupAnalytics, EVENT_VIEW, EVENT_CHECKOUT, EVENT_SEARCH_ZERO } from "./analytics.js";
 import { stripeEnabled, stripeConfigured, stripePublicConfig, ORDER_PAY_HOLD_SEC } from "./stripe.js";
 import {
@@ -1871,6 +1872,7 @@ export default {
         try { await flushEmailOutbox(env, now); } catch (_e) { /* outbox flush is best-effort */ }
         try { await sweepWelcome(env, now); } catch (_e) { /* welcome emails retry on the next pass */ }
         try { await rollupAnalytics(env, now); } catch (_e) { /* analytics rollup is best-effort */ }
+        try { await rollupTraffic(env, now); } catch (_e) { /* traffic rollup is best-effort */ }
       }
       // Sales-tax groundwork: once an hour, total sales per ship-to state and record "approaching" / "crossed". No emails.
       if (minute === 0) { try { await refreshSalesTax(env, now); } catch (_e) { /* retried next hour */ } }
@@ -2051,6 +2053,8 @@ const handleRequest = async (request, env, ctx) => {
     // ---- Feature 34: admin-only seed/cleanup for the e2e regression suite (qa-e2e-*@lot-ly.test only) ----
     const e2eRes = await handleE2eRoutes({ path, request, env, now, userIdFromRequest, isAdmin, json, deps: { allocateUsername, hashPassword, createSession, closeAuctions: closeExpiredAuctions, sweeps: async (e, t) => ({ unpaid: await sweepUnpaidOrders(e, t, { notify, postOrderThreadEvent }), second_chance: await sweepSecondChances(e, t, { notify }), vacation: await sweepVacations(e, t, { notify }), auto_confirm: await autoConfirmDue(e, t) }) } });
     if (e2eRes) return e2eRes;
+    const trafficRes = await handleTrafficRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, clientIp, cors });
+    if (trafficRes) return trafficRes;
     const analyticsRes = await handleAnalyticsRoutes({ path, request, url, env, now, userIdFromRequest, isAdmin, rateAllow, json, ctx, clientIp, cors });
     if (analyticsRes) return analyticsRes;
 
