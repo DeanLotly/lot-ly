@@ -771,7 +771,7 @@ export function AdminConsole({ claims, reports, onOpenClaim, onReloadReports }) 
         {tab('reviews', 'Reviews')}
         {cardOn && tab('payments', 'Payments', pay && pay.flagged ? pay.flagged.length : (stats && stats.payments_flagged) || 0)}
         {tab('analytics', 'Analytics')}
-        {tab('review', 'Review')}
+        {tab('review', 'Listing review')}
         {tab('salestax', 'Sales tax')}
         {tab('tickets', 'Support')}
       </div>

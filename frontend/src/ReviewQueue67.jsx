@@ -102,7 +102,7 @@ export function ReviewQueue({ onChanged }) {
   return (
     <div style={{ marginTop: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-        <div style={{ fontSize: 16, fontWeight: 700, color: ink }}>Review</div>
+        <div style={{ fontSize: 16, fontWeight: 700, color: ink }}>Listing review</div>
         <div style={{ display: 'flex', gap: 6 }}>
           {[['open', 'To review'], ['all', 'Everything']].map(([id, label]) => (
             <button key={id} type="button" onClick={() => setShow(id)} aria-pressed={show === id} style={{ ...btn, minHeight: 36, background: show === id ? ink : '#fff', color: show === id ? '#fff' : ink }}>{label}</button>
