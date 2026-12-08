@@ -223,6 +223,7 @@ export const insertListingCopy = async (env, now, lot, opts = {}) => {
     status, lot.pickup_city || null, lot.handling_days || null, lot.return_policy || "none",
     lot.color || "", lot.material || "", lot.measurements || null, relistedFrom, autoRelistMax, autoRelistCount
   ).run();
+  if (lot.gender || lot.age_group) { try { await env.DB.prepare("UPDATE lots SET gender = ?, age_group = ? WHERE id = ?").bind(lot.gender || null, lot.age_group || null, id).run(); } catch (_e) { /* columns arrive with migration 0073 */ } }
   try {
     const first = keys && String(keys).split(",").map((s) => s.trim()).filter(Boolean)[0];
     if (first) {

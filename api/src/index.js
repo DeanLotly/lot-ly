@@ -24,6 +24,7 @@ import { uspsEnabled, pollUspsShipments, loadShipmentEvents } from "./usps.js";
 import { labelsEnabled, createLabelProvider } from "./labels.js";
 import { shipLabelsEnabled } from "./ship-provider.js";
 import { orderColumnsSql, orderReturnSql, unpackOrder } from "./order-select.js";
+import { whoForError, saveWhoFor, normalizeGender, normalizeAgeGroup } from "./who-for.js";
 import { handleShipRoutes, buyDueLabels, buyLabelForOrder, voidOrderLabel, liveShipOverride, labelView } from "./ship-labels.js";
 import {
   normalizeImageKey, postThreadMessage, postThreadEvent, postOfferThreadMessage,
@@ -2852,6 +2853,9 @@ const handleRequest = async (request, env, ctx) => {
         if (body.color != null) { sets.push("color = ?"); binds.push(normalizeColor(body.color) || String(body.color).trim().slice(0, 40)); }
         if (body.material != null) { sets.push("material = ?"); binds.push(normalizeMaterial(body.material) || String(body.material).trim().slice(0, 40)); }
         str("measurements", "measurements", 200);
+        { const wf = whoForError(body); if (wf) return json({ error: wf }, 400); }
+        if (body.gender != null) { sets.push("gender = ?"); binds.push(normalizeGender(body.gender) || null); }
+        if (body.age_group != null) { sets.push("age_group = ?"); binds.push(normalizeAgeGroup(body.age_group) || null); }
         str("shipping", "shipping", 200);
         if (body.image_key != null || body.image_keys != null) {
           const imgs = normalizeImageKeys(body.image_keys != null ? body.image_keys : body.image_key);
@@ -3229,6 +3233,7 @@ const handleRequest = async (request, env, ctx) => {
         const condition = normalizeCondition(body.condition) || "good";
         const color = normalizeColor(body.color) || "";
         const material = normalizeMaterial(body.material) || "";
+        { const wf = whoForError(body); if (wf) return json({ error: wf }, 400); }
         const measurements = String(body.measurements || "").trim().slice(0, 200);
         let size = String(body.size || "").trim().slice(0, 40);
         if (!size && measurements) size = extractStructuredSize(category, measurements) || "";
@@ -3257,6 +3262,7 @@ const handleRequest = async (request, env, ctx) => {
         if (imgs.keys) await syncLotImageDims(env, id, imgs.keys, now, body);
         if (stockIn.touched && (stockIn.stock.dims || stockIn.stock.quantity != null)) await env.DB.batch(stockWriteStatements(env, id, stockIn.stock, [], now));
         try { await saveLotPackage(env, id, body); } catch (_e) { /* package columns may not exist yet during rollout */ }
+        await saveWhoFor(env, id, body);
         if (shipPreset && shippingType !== "pickup") await applyPresetToLot(env, await presetWithDefaultZip(env, shipPreset, sellerId), id, sellerId);
         else if (shippingType !== "pickup") {
           // Feature 45: no preset, so the listing ships from the seller's profile default (when they set one).
